@@ -205,7 +205,13 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
   .ink-window .ui button.ink-return{padding-block:6px}
 }
 .ui.new-work{background:transparent;color:var(--ui-ink);border:0;padding:0;width:min(528px,calc(100vw - 56px));border-radius:12px;box-shadow:0 18px 70px #0002}
-.ui.new-work::backdrop{background:#141d2c50}
+.ui.model-window{border:0;background:transparent;color:var(--ui-ink);padding:0;width:min(660px,calc(100vw - 48px));max-height:none;overflow:visible}
+.ui.model-window .sheet{width:100%;max-height:calc(100dvh - 42px)}
+.ui.model-window .sheet>.sheet-top{padding:12px 22px}
+.ui.model-window .sheet>.sheet-body{padding:0 22px;overscroll-behavior:contain}
+.ui.model-window h2{font-size:17px}
+.ui.model-window .model-notice{padding:10px 0;overflow-wrap:anywhere}
+.ui.new-work::backdrop,.ui.model-window::backdrop{background:#141d2c50}
 .ui.new-work label>span{display:flex;align-items:center;justify-content:space-between}
 .ui.new-work label small{font-variant-numeric:tabular-nums}
 .ui.new-work .sheet-body :is(input,textarea){width:100%}

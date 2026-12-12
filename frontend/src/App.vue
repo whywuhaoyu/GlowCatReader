@@ -35,11 +35,14 @@ function resizeRail(){wide.value=desktopRail.matches}
 const projectId=ref(''),chapterId=ref(''),sourceBookId=ref(''),references=ref<WritingReference[]>([]),editing=ref(false)
 const books=ref<Book[]>([]),comics=ref<Comic[]>([]),projects=ref<WritingProject[]>([])
 const workQuery=ref('')
-const view=ref<Page>(),assistant=ref<Page>(),config=ref<{unsaved:boolean;busy:boolean}>(),home=ref<HTMLElement>()
+const view=ref<Page>(),assistant=ref<Page&{refreshStatus:()=>Promise<void>}>(),home=ref<HTMLElement>()
+const config=ref<{unsaved:boolean;busy:boolean;requestLeave:(next:()=>void)=>void}>()
+const modelDialog=ref<HTMLDialogElement>()
 const immersive=computed(()=>reading.value||editing.value)
 const theme=ref(localStorage.getItem('inkdesk.theme')||'light')
 const archive=ref<{busy:boolean}>()
-const settings=ref<'appearance'|'data'|'models'>('appearance'),modelOpen=ref(false)
+type SettingsTab='appearance'|'data'|'models'
+const settings=ref<SettingsTab>('appearance'),modelOpen=ref(false)
 const createDialog=ref<HTMLDialogElement>(),name=ref(''),goal=ref('')
 const titleLength=computed(()=>Array.from(name.value.trim()).length)
 const goalLength=computed(()=>Array.from(goal.value.trim()).length)
@@ -96,8 +99,27 @@ async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='
   await nextTick()
   if(home.value)home.value.scrollTop=0
 }
+function leaveSettings(next:()=>void){
+  if(config.value)config.value.requestLeave(next)
+  else next()
+}
 function open(where:Tab,id='',chapter=''){
-  if(!archive.value?.busy)void run(()=>go(where,id,chapter))
+  if(archive.value?.busy||busy.value||(where==='settings'&&tab.value==='settings'))return
+  leaveSettings(()=>void run(()=>go(where,id,chapter)))
+}
+function switchSettings(section:SettingsTab){
+  if(settings.value!==section)leaveSettings(()=>{settings.value=section})
+}
+function showModels(){
+  notice.value='';modelOpen.value=true
+  modelDialog.value?.showModal()
+}
+function closeModels(){
+  leaveSettings(()=>{
+    modelDialog.value?.close()
+    modelOpen.value=false
+    void assistant.value?.refreshStatus()
+  })
 }
 function afterRestore(message:string){
   void run(async()=>{
@@ -149,12 +171,11 @@ function closeEditor(id?:string){
 }
 async function readyDesktop(){
   if(window.__TAURI__){
-    off=await window.__TAURI__.event.listen('inkdesk-close',()=>void run(close))
+    off=await window.__TAURI__.event.listen('inkdesk-close',()=>leaveSettings(()=>void run(close)))
     await native('mark_ready')
   }
 }
 function shortcut(e:KeyboardEvent){
-  if(e.key==='Escape'&&modelOpen.value&&!config.value?.unsaved)modelOpen.value=false
   if(e.defaultPrevented||e.isComposing||immersive.value||!e.ctrlKey||!['1','2','3','4'].includes(e.key))return
   e.preventDefault()
   if(!document.querySelector('dialog[open],[aria-modal=true]'))open(tabs[Number(e.key)-1].id)
@@ -196,7 +217,7 @@ onUnmounted(()=>{
       <div class="tools-page" v-else-if="tab==='shelf'">
         <Books :use-rail="useRail" :key="generation+'-'+bookId" ref="view" :generation="generation" :initial-book-id="bookId" :assistant-before-close="async()=>{await assistant?.flush()}" @view-change="reading=$event">
           <template #assistant="{book,chapter:pos,page,offset,selection,jump,close:hide,initialIntent,refreshNotes}">
-            <BookAssistant v-if="book" ref="assistant" :generation="generation" bank-id="" :book="book" :chapter="pos" :page="page" :position-offset="offset" :selection="selection" :jump="jump" :close="hide" :initial-intent="initialIntent" @note-saved="refreshNotes" @profile-changed="value=>Object.assign(book,value)" @model-settings="modelOpen=true" @writing="refs=>run(()=>go('writing','','',refs,book.id))"/>
+            <BookAssistant v-if="book" ref="assistant" :generation="generation" bank-id="" :book="book" :chapter="pos" :page="page" :position-offset="offset" :selection="selection" :jump="jump" :close="hide" :initial-intent="initialIntent" @note-saved="refreshNotes" @profile-changed="value=>Object.assign(book,value)" @model-settings="showModels" @writing="refs=>run(()=>go('writing','','',refs,book.id))"/>
           </template>
         </Books>
       </div>
@@ -212,9 +233,9 @@ onUnmounted(()=>{
         <div class="settings-body stack">
           <h1>设置</h1>
           <div class="switcher">
-            <button :disabled="busy||archive?.busy" :class="{active:settings==='appearance'}" @click="settings='appearance'">外观</button>
-            <button :disabled="busy||archive?.busy" :class="{active:settings==='data'}" @click="settings='data'">数据与备份</button>
-            <button :disabled="busy||archive?.busy" :class="{active:settings==='models'}" @click="settings='models'">阅读与写作助手</button>
+            <button :disabled="busy||archive?.busy||config?.busy" :class="{active:settings==='appearance'}" :aria-pressed="settings==='appearance'" @click="switchSettings('appearance')">外观</button>
+            <button :disabled="busy||archive?.busy||config?.busy" :class="{active:settings==='data'}" :aria-pressed="settings==='data'" @click="switchSettings('data')">数据与备份</button>
+            <button :disabled="busy||archive?.busy||config?.busy" :class="{active:settings==='models'}" :aria-pressed="settings==='models'" @click="switchSettings('models')">阅读与写作助手</button>
           </div>
           <template v-if="settings==='appearance'">
             <div class="option-row"><div>窗口外观<small>正文的字号、背景和翻页方式在阅读器中单独设置。</small></div>
@@ -254,9 +275,18 @@ onUnmounted(()=>{
       </div>
     </form>
   </dialog>
-  <div class="ui window-layer" v-if="modelOpen">
-    <div class="sheet"><div class="sheet-top"><h2>阅读与写作助手</h2><button class="compact" :disabled="config?.busy||config?.unsaved" aria-label="关闭" @click="modelOpen=false"><X/></button></div>
-    <div class="sheet-body"><ModelSettings ref="config" :generation="generation"/></div></div>
-  </div>
-  <div class="ui toastline" role="alert" v-if="notice&&!createDialog?.open">{{notice}}<button class="compact" aria-label="关闭提示" @click="notice=''"><X/></button></div>
+  <dialog class="ui model-window" ref="modelDialog" aria-labelledby="model-heading" :aria-modal="modelOpen||undefined"
+    @cancel.prevent="closeModels" @keydown.stop>
+    <section class="sheet">
+      <header class="sheet-top">
+        <h2 id="model-heading">阅读与写作助手</h2>
+        <button class="compact" :disabled="config?.busy" aria-label="关闭助手设置" autofocus @click="closeModels"><X/></button>
+      </header>
+      <div class="sheet-body">
+        <p v-if="notice" class="model-notice" role="alert">{{notice}}</p>
+        <ModelSettings v-if="modelOpen" ref="config" :generation="generation"/>
+      </div>
+    </section>
+  </dialog>
+  <div class="ui toastline" role="alert" v-if="notice&&!createDialog?.open&&!modelOpen">{{notice}}<button class="compact" aria-label="关闭提示" @click="notice=''"><X/></button></div>
 </template>
