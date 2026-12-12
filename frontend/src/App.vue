@@ -38,6 +38,7 @@ const workQuery=ref('')
 const view=ref<Page>(),assistant=ref<Page>(),config=ref<{unsaved:boolean;busy:boolean}>(),home=ref<HTMLElement>()
 const immersive=computed(()=>reading.value||editing.value)
 const theme=ref(localStorage.getItem('inkdesk.theme')||'light')
+const archive=ref<{busy:boolean}>()
 const settings=ref<'appearance'|'data'|'models'>('appearance'),modelOpen=ref(false)
 const createDialog=ref<HTMLDialogElement>(),name=ref(''),goal=ref('')
 const titleLength=computed(()=>Array.from(name.value.trim()).length)
@@ -95,7 +96,16 @@ async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='
   await nextTick()
   if(home.value)home.value.scrollTop=0
 }
-function open(where:Tab,id='',chapter=''){void run(()=>go(where,id,chapter))}
+function open(where:Tab,id='',chapter=''){
+  if(!archive.value?.busy)void run(()=>go(where,id,chapter))
+}
+function afterRestore(message:string){
+  void run(async()=>{
+    await initialize()
+    await go('recent')
+    notice.value=message
+  })
+}
 function showCreation(){
   notice.value=''
   createDialog.value?.showModal()
@@ -127,6 +137,7 @@ async function newProject(){
   await go('writing',project.id)
 }
 async function close(){
+  if(archive.value?.busy)throw new Error('数据操作正在进行，请稍后再关闭。')
   await flush()
   if(createDialog.value?.open&&(name.value||goal.value))throw new Error('新作品还没保存。请先创建作品或取消。')
   await api('/shutdown',{}).catch(async e=>{if(await api('/health').catch(()=>null))throw e})
@@ -166,11 +177,11 @@ onUnmounted(()=>{
   <div class="frame ink-window">
     <nav v-show="!immersive" class="ui nav-rail" :class="{narrow}" aria-label="导航">
       <div class="brand"><button class="compact" title="展开或收起侧栏" aria-label="展开或收起侧栏" @click="narrow=!narrow"><img :src="brandIcon" alt=""></button><b>光猫阅读</b></div>
-      <button v-for="n in tabs" :key="n.id" class="nav-link" :class="{active:n.id===tab}" :title="n.name" :aria-label="n.name" :disabled="!ready||busy" @click="open(n.id)">
+      <button v-for="n in tabs" :key="n.id" class="nav-link" :class="{active:n.id===tab}" :title="n.name" :aria-label="n.name" :disabled="!ready||busy||archive?.busy" @click="open(n.id)">
         <component :is="n.icon"/><span>{{n.name}}</span>
       </button>
       <div id="shelf-navigation" v-show="(tab==='shelf'||tab==='comics')&&!reading&&useRail"/>
-      <div class="foot"><button class="nav-link" :class="{active:tab==='settings'}" aria-label="设置" :disabled="!ready||busy" @click="open('settings')"><Settings2/><span>设置</span></button></div>
+      <div class="foot"><button class="nav-link" :class="{active:tab==='settings'}" aria-label="设置" :disabled="!ready||busy||archive?.busy" @click="open('settings')"><Settings2/><span>设置</span></button></div>
     </nav>
     <div class="content">
       <div v-if="!ready" class="ui panel"><div class="blank"><BookOpen/><h2>{{notice?'无法打开书库':'正在打开书库'}}</h2><button v-if="notice" @click="run(initialize)">重新加载</button></div></div>
@@ -201,9 +212,9 @@ onUnmounted(()=>{
         <div class="settings-body stack">
           <h1>设置</h1>
           <div class="switcher">
-            <button :class="{active:settings==='appearance'}" @click="settings='appearance'">外观</button>
-            <button :class="{active:settings==='data'}" @click="settings='data'">数据与备份</button>
-            <button :class="{active:settings==='models'}" @click="settings='models'">阅读与写作助手</button>
+            <button :disabled="busy||archive?.busy" :class="{active:settings==='appearance'}" @click="settings='appearance'">外观</button>
+            <button :disabled="busy||archive?.busy" :class="{active:settings==='data'}" @click="settings='data'">数据与备份</button>
+            <button :disabled="busy||archive?.busy" :class="{active:settings==='models'}" @click="settings='models'">阅读与写作助手</button>
           </div>
           <template v-if="settings==='appearance'">
             <div class="option-row"><div>窗口外观<small>正文的字号、背景和翻页方式在阅读器中单独设置。</small></div>
@@ -213,7 +224,7 @@ onUnmounted(()=>{
             <button @click="open('comics')">管理漫画<ArrowRight/></button></div>
             <div class="option-row"><div>光猫阅读<small>版本 0.1.0　·　Ctrl + 1 至 4 切换主要页面</small></div></div>
           </template>
-          <DataPanel v-else-if="settings==='data'" :generation="generation" :root="root" :flush="flush" @restored="run(async()=>{await initialize();await go('recent')})"/>
+          <DataPanel v-else-if="settings==='data'" ref="archive" :generation="generation" :root="root" :flush="flush" @restored="afterRestore"/>
           <div class="embedded-models" v-else><ModelSettings ref="config" :generation="generation"/></div>
         </div>
       </main>
@@ -247,5 +258,5 @@ onUnmounted(()=>{
     <div class="sheet"><div class="sheet-top"><h2>阅读与写作助手</h2><button class="compact" :disabled="config?.busy||config?.unsaved" aria-label="关闭" @click="modelOpen=false"><X/></button></div>
     <div class="sheet-body"><ModelSettings ref="config" :generation="generation"/></div></div>
   </div>
-  <div class="ui toastline" role="alert" v-if="notice&&!createDialog?.open">{{notice}}<button class="compact" @click="notice=''"><X/></button></div>
+  <div class="ui toastline" role="alert" v-if="notice&&!createDialog?.open">{{notice}}<button class="compact" aria-label="关闭提示" @click="notice=''"><X/></button></div>
 </template>
