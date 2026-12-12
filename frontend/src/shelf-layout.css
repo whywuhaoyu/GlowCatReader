@@ -1,17 +1,6 @@
 /* 书籍目录可能位于主导航，也可能在书架内。漫画目录沿用相同的行与操作区。 */
 #shelf-navigation{min-height:0;flex:1;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
 #shelf-navigation:empty{display:none}
-@media(max-height:800px){
-  .ink-window .ui.nav-rail:has(.shelf-dock){gap:2px}
-  .ink-window .ui.nav-rail:has(.shelf-dock) .brand{height:59px;margin-bottom:2px}
-  .ink-window .ui.nav-rail:has(.shelf-dock) .nav-link{height:34px}
-  .ink-window .ui.nav-rail:has(.shelf-dock) .foot{padding-top:9px}
-}
-#shelf-navigation .shelf-dock.cm-aside{flex:none;background:transparent;scrollbar-gutter:auto}
-#shelf-navigation .shelf-dock{
-  display:flex;flex-direction:column;gap:1px;width:100%;height:auto;overflow:visible;
-  padding:10px 2px 10px 0;border:0;border-top:1px solid var(--ui-line);margin-top:9px
-}
 .ink-window .library-nav{
   --nav-row:32px;--nav-inset:10px;
   font-size:calc(13px * var(--font-scale,1));color:var(--ui-muted);scrollbar-width:thin;scrollbar-gutter:stable

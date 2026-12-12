@@ -1,4 +1,4 @@
-import {computed, ref, watch} from 'vue'
+import {computed, nextTick, ref, watch} from 'vue'
 import {syncPreference} from './preferences_sync'
 
 export type ShelfView = 'grid' | 'cover' | 'rows' | 'table'
@@ -8,6 +8,36 @@ export const columnOptions = [
   {value:'compact', label:'紧凑'},
   {value:'spacious', label:'宽松'}
 ]
+
+/** 宫格、图文列表和表格行高不同，切换时跟随第一本在看的书。 */
+function viewport(gallery:HTMLElement){
+  const container=gallery.closest<HTMLElement>('.cm-main')??gallery
+  const pinned=container.querySelector<HTMLElement>('thead th,.cm-library-head')
+  const bounds=container.getBoundingClientRect()
+  return {container,top:Math.max(bounds.top,pinned?.getBoundingClientRect().bottom??0),bottom:bounds.bottom}
+}
+
+function leadingItem(gallery:HTMLElement){
+  const {container,top,bottom}=viewport(gallery)
+  if(container.scrollTop<=1)return
+  const cards=gallery.querySelectorAll<HTMLElement>('[data-book],[data-comic]')
+  for(let index=0;index<cards.length;index++){
+    const card=cards[index]
+    const rect=card.getBoundingClientRect()
+    if(rect.top>=bottom)break
+    if(rect.bottom-top>Math.min(54,rect.height/2))return card.dataset.book??card.dataset.comic
+  }
+}
+
+export function revealItem(gallery:HTMLElement,id:string,align:'start'|'nearest'){
+  const key=CSS.escape(id)
+  const row=gallery.querySelector<HTMLElement>('[data-book="'+key+'"],[data-comic="'+key+'"]')
+  if(!row)return
+  const {container,top,bottom}=viewport(gallery)
+  const rect=row.getBoundingClientRect()
+  if(align==='nearest'&&Math.min(rect.bottom,bottom)-Math.max(rect.top,top)>=Math.min(rect.height*.6,160))return
+  container.scrollTop+=rect.top-top-4
+}
 
 /** 仅保存展示偏好。按实际可用宽度限制列数，拉宽后恢复用户选择。 */
 export function useShelfLayout(section:'shelf'|'comics'){
@@ -52,5 +82,11 @@ export function useShelfLayout(section:'shelf'|'comics'){
     '--shelf-columns':columns.value||1,
     '--shelf-gap':gap.value+'px'
   }))
+  watch([view,density],async()=>{
+    const id=gallery.value&&leadingItem(gallery.value)
+    if(!id)return
+    await nextTick()
+    if(gallery.value)revealItem(gallery.value,id,'start')
+  })
   return {view,density,gallery,columns,gridStyle}
 }

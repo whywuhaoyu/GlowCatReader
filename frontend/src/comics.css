@@ -16,9 +16,12 @@
 .cm-layout{display:flex;flex:1;min-height:0}
 .cm-aside,.cm-main{overflow:auto;scrollbar-gutter:stable;min-height:0;overscroll-behavior:contain}
 .cm-aside{overflow-x:hidden;flex:0 0 clamp(180px,16vw,238px);border-right:1px solid var(--ui-line);padding:20px 10px 18px 15px;background:color-mix(in srgb,var(--ui-surface) 35%,transparent)}
-.cm-main{flex:1;min-width:0;padding:18px clamp(14px,2vw,32px) 35px}
+.cm-library{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+.cm-main{flex:1;min-width:0;padding:0 clamp(14px,2vw,32px) 35px}
+.cm-library-head{position:sticky;top:0;z-index:4;background:var(--ui-page)}
+.cm-continue[inert]{opacity:.6}
 .cm-end{margin-left:auto!important}
-.cm-continue{border-bottom:1px solid var(--ui-line);padding-bottom:20px;margin-bottom:16px}
+.cm-continue{border-bottom:1px solid var(--ui-line);padding:18px 0 20px}
 .cm-recent{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:14px}
 .cm-recent button{display:flex;align-items:stretch;gap:14px;min-width:0;padding:12px;height:124px;text-align:left;background:color-mix(in srgb,var(--cm-panel) 86%,transparent);border:1px solid var(--ui-line);border-radius:var(--radius-control)}
 .cm-recent img{height:100%;aspect-ratio:2/3;object-fit:cover;border-radius:4px}
@@ -40,9 +43,18 @@
 .cm-find{position:relative;flex:0 1 244px}
 .cm-find svg{position:absolute;top:50%;transform:translateY(-50%);left:10px;width:16px;height:16px;color:var(--ui-muted)}
 .cm-find input{width:100%;padding-left:34px!important}
-.cm-batch{margin:0 0 14px;padding:10px;border-radius:var(--radius-control);background:var(--ui-surface)}
-.cm-grid article{padding-bottom:5px;min-width:0;position:relative;display:flex;flex-direction:column;gap:10px;border-radius:6px;content-visibility:auto;contain-intrinsic-size:auto 310px}
-.cm-space .cm-cover{width:100%;display:grid;place-items:center;aspect-ratio:2/3;position:relative;overflow:hidden;padding:0;min-height:0;background:var(--ui-surface);border:1px solid var(--ui-line);cursor:grab}
+.cm-batch{
+  padding:9px clamp(12px,2vw,32px);flex:none;gap:6px;max-height:30vh;overflow:auto;
+  border-top:1px solid var(--ui-line);background:var(--ui-control);font-size:13px
+}
+.cm-batch>span{color:var(--ui-muted);margin-right:8px;white-space:nowrap}
+.cm-space .cm-batch>.app-select{width:96px;min-width:0}
+.cm-space .cm-batch button:not(.app-select-option){font-size:13px;min-height:32px;height:32px;padding:0 9px;gap:5px}
+.cm-space .cm-batch button.app-select-trigger{justify-content:space-between}
+.cm-batch .app-select-value span{color:var(--ui-ink)}
+.cm-space .cm-batch .app-select-option{justify-content:space-between;white-space:normal}
+.cm-grid article{padding-bottom:5px;min-width:0;position:relative;display:flex;flex-direction:column;gap:10px;border-radius:6px}
+.cm-space .cm-cover{content-visibility:auto;width:100%;display:grid;place-items:center;aspect-ratio:2/3;position:relative;overflow:hidden;padding:0;min-height:0;background:var(--ui-surface);border:1px solid var(--ui-line);cursor:grab}
 .cm-cover img{position:absolute;width:100%;height:100%;inset:0;object-fit:cover;object-position:center top;transition:transform .18s}
 .cm-cover:hover img{transform:scale(1.035)}
 .cm-cover span{padding:14px;white-space:normal;overflow-wrap:anywhere}
@@ -52,6 +64,12 @@
 .cm-grid article:hover .cm-heart,.cm-space .cm-heart:is([aria-pressed=true],:focus){opacity:1}
 .cm-mask,.cm-drop{display:grid;place-items:center;position:absolute;inset:0;z-index:35;background:#18150f42}
 .cm-drop{inset:14px 16px 14px clamp(190px,17vw,256px);pointer-events:none;border:2px dashed var(--ui-ink);background:color-mix(in srgb,var(--cm-panel) 94%,transparent);font-size:1.5em}
+dialog.cm-dialog{padding:0;margin:auto}
+.cm-space dialog.cm-dialog .cm-dialog-body>label:not(:has(input[type=checkbox])){align-items:stretch;gap:7px;flex-direction:column}
+.cm-space dialog.cm-dialog .cm-dialog-body>label :is(input:not([type=checkbox]),textarea){width:100%;flex:auto}
+dialog.cm-dialog:has([maxlength="60"]){width:min(410px,94%)}
+dialog.cm-dialog:not([open]){display:none}
+dialog.cm-dialog::backdrop{background:#18150f52}
 .cm-dialog{width:min(480px,94%);max-height:94%;background:var(--cm-panel);color:var(--ui-ink);border:1px solid var(--ui-line);box-shadow:0 16px 60px #0002;border-radius:var(--radius-control);display:flex;flex-direction:column;overflow:hidden}
 .cm-dialog>header,.cm-dialog>footer{padding:14px 22px;justify-content:space-between;border-bottom:1px solid var(--ui-line)}
 .cm-dialog>footer{border-top:1px solid var(--ui-line);border-bottom:0}
@@ -75,7 +93,14 @@
 .ink-window .cm-aside.library-nav:not(.shelf-dock){--nav-row:34px;padding:17px 10px 16px 14px;scrollbar-width:thin}
 .ink-window .cm-aside h1{font-family:var(--ink-serif);font-size:20px;color:var(--ui-ink);margin:2px 9px 13px}
 .ink-window .cm-aside p{margin:18px 10px 0;font-size:12px;line-height:1.8}
-.ink-window .cm-library-tools{flex-wrap:nowrap;gap:4px}
+.ink-window .cm-library-tools{
+  flex-wrap:nowrap;gap:4px;padding:15px 0 12px;margin:0 0 14px
+}
+.cm-grid.list article.readable{cursor:pointer}
+.cm-space .cm-no-results{border:none;background:none;gap:12px}
+.cm-space .cm-no-results>svg{width:34px;height:34px;stroke-width:1.6}
+.cm-space .cm-no-results :is(h2,p){max-width:min(480px,90%);overflow-wrap:anywhere}
+.cm-space .cm-no-results .cm-actions{flex-wrap:wrap;justify-content:center}
 .ink-window .cm-main{scrollbar-width:thin}
 .ink-window .cm-library-tools .cm-find{min-width:112px;flex:0 1 240px;margin-right:6px}
 .ink-window .cm-library-tools .cm-find input{height:34px;min-height:0;font-size:13px;background:var(--ui-surface)}
@@ -95,6 +120,8 @@
   content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
   box-shadow:inset 0 0 0 2px var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 12%,transparent)
 }
+/* 给卡片的键盘定位留出工具栏高度，工具栏本身始终原位。 */
+.cm-grid :is(.cm-cover,.cm-name,.cm-heart,.cm-restore){scroll-margin-top:80px}
 .cm-grid .cm-cover:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
 .cm-grid .cm-cover em:not(.cm-choice){max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .cm-grid article:is(:hover,:focus-within,:has(.cm-heart[aria-pressed=true])) .cm-cover em:not(.cm-choice){max-width:calc(100% - 54px)}
@@ -114,7 +141,7 @@
 .cm-grid.list{grid-template-columns:minmax(0,1fr);gap:0}
 .cm-grid.list article{
   flex-direction:row;align-items:center;max-width:none;padding:12px 10px;
-  border-bottom:1px solid var(--ui-line);gap:18px;contain-intrinsic-size:auto 112px
+  border-bottom:1px solid var(--ui-line);gap:18px
 }
 .cm-grid.list article:hover{background:var(--ui-surface)}
 .cm-grid.list .cm-cover{width:58px;flex-shrink:0}
@@ -128,6 +155,7 @@
 .cm-grid.list .cm-card-info progress{grid-area:2/2}
 .cm-grid.list .cm-heart{position:static;opacity:1;flex:none}
 @container shelf (max-width:885px){
+  .cm-grid :is(.cm-cover,.cm-name,.cm-heart,.cm-restore){scroll-margin-top:130px}
   .ink-window .cm-library-tools{display:grid;grid-template-columns:1fr auto auto auto;gap:8px 3px}
   .ink-window .cm-library-tools .books-segments{grid-area:1/1/2/4;justify-self:start}
   .ink-window .cm-library-tools .cm-find{grid-area:1/4;justify-self:end;width:100%;margin:0}

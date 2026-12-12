@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Cover from "./Cover.vue"
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,SlidersHorizontal,Trash2,Upload,X,ArrowDown,ArrowUp} from 'lucide-vue-next'
+import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,SlidersHorizontal,Trash2,Upload,X,ArrowDown,ArrowUp} from 'lucide-vue-next'
 import {api,native} from '../api'
 import type {Category} from '../material_types'
 import type {Book,BookGroup} from '../book_types'
@@ -9,7 +9,7 @@ import {useShelf,sorts,statusOptions,recentTime,displayDate,duration,type Shelf}
 import BookShelfFolders from './BookShelfFolders.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
 import ShelfViewPicker from './ShelfViewPicker.vue'
-import {useShelfLayout} from '../shelf_layout'
+import {revealItem,useShelfLayout} from '../shelf_layout'
 import BookShelfImport from './BookShelfImport.vue'
 import BookVersions from './BookVersions.vue'
 import BookDetails from './BookDetails.vue'
@@ -143,6 +143,7 @@ async function back(){
   const list=listArea(),side=sideArea()
   if(list)list.scrollTop=previousScroll
   if(side)side.scrollTop=previousSide
+  if(list)revealItem(list,lastOpened.value,'nearest')
   highlightBook(lastOpened.value,false)
 }
 function manageFlag(book:Book,key:'pin'|'favorite'|'later'|'paused'){
@@ -198,6 +199,15 @@ function progressText(value:number){
 }
 const idle=computed(()=>shelf.value==='all'&&selectedCategory.value==='all'&&selectedGroup.value==='all'&&!search.value&&!chips.value.length&&!organizing.value&&(view.value==='table'||!selectedBooks.value.length))
 const title=computed(()=>selectedCategory.value!=='all'?categoryName(selectedCategory.value):selectedGroup.value!=='all'?activeGroup.value?.name||'未分组':shelf.value==='imported'?'本次导入':tabs.value.find(t=>t.id===shelf.value)?.label)
+const inFolder=computed(()=>selectedCategory.value!=='all'||selectedGroup.value!=='all')
+const scoped=computed(()=>shelf.value!=='all'||inFolder.value)
+const noLibrary=computed(()=>showTrash.value?!trashBooks.value.length:!books.value.length)
+const hasConstraints=computed(()=>!!search.value.trim()||chips.value.length>0||direct.value)
+function searchEverywhere(){
+  const term=search.value
+  switchShelf('all')
+  search.value=term
+}
 const last=ref(''),undoToken=ref(''),metadataDialog=ref<InstanceType<typeof BookMetadata>>()
 function leave(event:DragEvent){
   if(event.relatedTarget instanceof Node&&(event.currentTarget as HTMLElement).contains(event.relatedTarget))return
@@ -225,11 +235,16 @@ function selectAll(toggle=false){
   last.value='';located.value=''
   selectedBooks.value=toggle&&selection.value.length===visible.value.length?[]:visible.value.map(b=>b.id)
 }
+watch([search,filters,direct,sort,direction],()=>listArea()?.scrollTo(0,0),{deep:true})
 watch(visible,list=>{
   const ids=new Set(list.map(b=>b.id))
   selectedBooks.value=selectedBooks.value.filter(id=>ids.has(id))
   if(!ids.has(last.value))last.value=''
 })
+function clickRow(event:MouseEvent,book:Book){
+  if(view.value!=='rows'||(event.target as Element).closest('button,input,label'))return
+  clickBook(event,book)
+}
 function clickBook(event:MouseEvent|KeyboardEvent,b:Book,checkbox=false){
   if(locked.value||performance.now()<suppress)return
   located.value=''
@@ -481,7 +496,7 @@ defineExpose({open,refresh:load,flush})
   <section v-else ref="shelfArea" class="books-space shelf-space" @mousedown.capture="rememberOrigin" @dragover="over" @drop="drop" @dragleave="leave">
     <header class="books-heading">
       <h1>{{showTrash?'回收站':'我的书架'}}</h1>
-      <small v-if="!loading" class="shelf-total">{{visible.length}} 本</small>
+      <small v-if="!loading" class="shelf-total" aria-live="polite">{{visible.length}} 本</small>
       <div class="books-heading-actions">
         <label class="books-search shelf-quick-search">
           <Search/><input ref="searchInput" v-model="search" placeholder="搜索书名、作者或分组" aria-label="搜索书架">
@@ -537,11 +552,11 @@ defineExpose({open,refresh:load,flush})
             </template>
           </div>
         </div>
-        <div v-if="chips.length||search||selectedCategory!=='all'||selectedGroup!=='all'||(!showTrash&&shelf!=='all')" class="shelf-chips">
-          <strong v-if="(!showTrash&&shelf!=='all')||selectedCategory!=='all'||selectedGroup!=='all'" :title="title">{{title}}</strong><span v-if="shelf==='added'">近 7 天</span>
+        <div v-if="chips.length||(!showTrash&&scoped)" class="shelf-chips">
+          <strong v-if="!showTrash&&scoped" :title="title">{{title}}</strong><span v-if="shelf==='added'">近 7 天</span>
           <label v-if="!['all','unclassified'].includes(selectedCategory)"><input v-model="direct" type="checkbox">仅当前分类</label>
           <button v-for="o in chips" :key="o.key+o.value" @click="filters[o.key]=filters[o.key].filter(v=>v!==o.value)">{{fields[o.key].label}} · {{o.label}}<X/></button>
-          <button v-if="chips.length||search" @click="resetFilters">清空筛选</button>
+          <button v-if="chips.length||direct" @click="resetFilters">清空筛选</button>
         </div>
         <section v-if="idle&&recent.length" class="shelf-recent">
           <button :aria-expanded="strip==='open'" @click="strip=strip==='open'?'closed':'open'"><ChevronDown/>继续阅读</button>
@@ -554,13 +569,31 @@ defineExpose({open,refresh:load,flush})
         </section>
         <div v-if="loading&&!books.length&&!trashBooks.length" class="books-empty">正在读取书籍…</div>
         <BookVersions v-else-if="shelf==='duplicates'" :books="books" :visible-ids="visible.map(b=>b.id)" :categories="categories" :generation="generation" :groups="groups" @close="switchShelf('all')" @open="open" @locate="locate" @edit="edit" @remove="requestRemove"/>
-        <div v-else-if="!visible.length" class="books-empty"><Trash2 v-if="showTrash"/><BookOpen v-else/>
-          <strong>{{showTrash&&!trashBooks.length?'回收站是空的':!books.length&&!showTrash?'还没有书籍':'没有符合条件的书籍'}}</strong>
-          <span>{{showTrash?'移入回收站的书籍可随时恢复。':'拖入 TXT、EPUB、PDF 或文件夹，或更换筛选条件。'}}</span>
-          <div v-if="!showTrash&&!books.length" class="books-empty-actions"><button class="primary" @click="startImport('file')">选择文件</button><button @click="startImport('folder')">选择文件夹</button></div>
+        <div v-else-if="!visible.length" class="books-empty shelf-no-results" role="status">
+          <template v-if="noLibrary">
+            <Trash2 v-if="showTrash"/><BookOpen v-else/>
+            <strong>{{showTrash?'回收站是空的':'还没有书籍'}}</strong>
+            <span>{{showTrash?'移入回收站的书籍可随时恢复。':'拖入 TXT、EPUB、PDF 或文件夹，开始阅读第一本书。'}}</span>
+            <div v-if="!showTrash" class="books-empty-actions"><button class="primary" @click="startImport('file')">选择文件</button><button @click="startImport('folder')">选择文件夹</button></div>
+          </template>
+          <template v-else-if="hasConstraints">
+            <Search/>
+            <strong>{{search.trim()?'没找到相关书籍':'没有符合筛选条件的书籍'}}</strong>
+            <span>当前范围为「{{title}}」。{{search.trim()?'可以换一个书名、作者或分组关键词。':'试试减少筛选条件。'}}</span>
+            <div class="books-empty-actions">
+              <button v-if="scoped&&search.trim()" class="primary" @click="searchEverywhere">在全部书籍中搜索</button>
+              <button :class="{primary:!scoped||!search.trim()}" @click="resetFilters">清空搜索和筛选</button>
+            </div>
+          </template>
+          <template v-else>
+            <Folder v-if="inFolder"/><BookOpen v-else/>
+            <strong>「{{title}}」里还没有书</strong>
+            <span v-if="inFolder">从全部书籍中拖动封面到左侧{{selectedCategory!=='all'?'分类':'分组'}}，也可以批量整理。</span>
+            <button @click="switchShelf('all')">查看全部书籍</button>
+          </template>
         </div>
         <div v-else-if="view!=='table'" ref="gallery" class="books-grid" :data-view="view" :data-density="density" :style="gridStyle" @scroll="context=null">
-          <article v-for="book in visible" :key="book.id" :data-book="book.id" class="books-item"
+          <article v-for="book in visible" :key="book.id" :data-book="book.id" class="books-item" @click="clickRow($event,book)"
             :class="{'is-selected':selectedSet.has(book.id),'shelf-just-read':!selecting&&located===book.id,'books-trash-card':showTrash}"
             :draggable="!showTrash" @dragstart="dragStart($event,book)" @contextmenu.prevent="more($event,book)">
             <div class="books-jacket">
@@ -592,7 +625,7 @@ defineExpose({open,refresh:load,flush})
             <div v-else-if="view!=='cover'" class="books-progress" aria-hidden="true"><span :style="{width:Math.max(0,Math.min(100,book.progress))+'%'}"></span></div>
           </article>
         </div>
-        <div v-else class="shelf-list" @scroll="context=null">
+        <div v-else ref="gallery" class="shelf-list" @scroll="context=null">
           <table><thead><tr><th><input type="checkbox" aria-label="全选结果" :checked="selection.length===visible.length" @click="selectAll(true)"></th>
             <th v-for="key in columns" :key="key" :aria-sort="sort!==key?'none':direction==='asc'?'ascending':'descending'"><button @click="setSort(key)">{{key==='recent'&&showTrash?'移入时间':sorts.find(o=>o.value===key)?.label}}{{sort===key?(direction==='asc'?' ↑':' ↓'):''}}</button></th><th>操作</th>
           </tr></thead>
