@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
 import {X} from 'lucide-vue-next'
+import {cycleDialogFocus} from '../shelf_layout'
 
 const props=defineProps<{
   kind:'分类'|'分组'
@@ -32,16 +33,6 @@ async function changeStep(remove:boolean){
 function save(){
   if(!props.busy&&!confirm.value&&name.value.trim())emit('save')
 }
-function keepFocus(e:KeyboardEvent){
-  if(e.defaultPrevented||!modal.value)return
-  const items=Array.from(modal.value.querySelectorAll<HTMLElement>('button:enabled,input:enabled'))
-    .filter(n=>n.tabIndex>=0&&n.getClientRects().length)
-  const first=items[0],last=items[items.length-1]
-  if(!first||(e.shiftKey?first:last)!==document.activeElement)return
-  e.preventDefault()
-  const target=e.shiftKey?last:first
-  target.focus()
-}
 onMounted(()=>{
   modal.value?.showModal()
   input.value?.select()
@@ -51,7 +42,7 @@ onBeforeUnmount(()=>modal.value?.close())
 
 <template>
   <dialog ref="modal" class="folder-editor" :aria-label="heading" aria-modal="true"
-    @cancel.prevent="close" @keydown.tab="keepFocus">
+    @cancel.prevent="close" @keydown.tab="cycleDialogFocus">
     <header>
       <h2>{{heading}}</h2>
       <button type="button" class="icon" :aria-label="'关闭'+kind+'编辑'" :disabled="busy" @click="close"><X/></button>

@@ -90,3 +90,15 @@ export function useShelfLayout(section:'shelf'|'comics'){
   })
   return {view,density,gallery,columns,gridStyle}
 }
+
+export function cycleDialogFocus(e:KeyboardEvent){
+  if(e.defaultPrevented)return
+  const dialog=e.currentTarget as HTMLDialogElement
+  const items=Array.from(dialog.querySelectorAll<HTMLElement>('button:enabled,input:enabled'))
+    .filter(n=>n.tabIndex>=0&&n.getClientRects().length)
+  const first=items[0],last=items[items.length-1]
+  if(!first||(e.shiftKey?first:last)!==document.activeElement)return
+  e.preventDefault()
+  const target=e.shiftKey?last:first
+  target.focus()
+}

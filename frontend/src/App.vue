@@ -121,7 +121,9 @@ async function readyDesktop(){
 }
 function shortcut(e:KeyboardEvent){
   if(e.key==='Escape'&&modelOpen.value&&!config.value?.unsaved)modelOpen.value=false
-  if(!immersive.value&&e.ctrlKey&&['1','2','3','4'].includes(e.key)){e.preventDefault();open(tabs[Number(e.key)-1].id)}
+  if(e.defaultPrevented||e.isComposing||immersive.value||!e.ctrlKey||!['1','2','3','4'].includes(e.key))return
+  e.preventDefault()
+  if(!document.querySelector('dialog[open],[aria-modal=true]'))open(tabs[Number(e.key)-1].id)
 }
 onMounted(async()=>{
   desktopRail.addEventListener('change',resizeRail)

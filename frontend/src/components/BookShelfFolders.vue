@@ -9,7 +9,7 @@ import AppSelect from './AppSelect.vue'
 import ShelfFolders from './ShelfFolders.vue'
 import FolderEditor from './FolderEditor.vue'
 const props=defineProps<{generation:string;categories:Category[];groups:BookGroup[];selectedCategory:string;selectedGroup:string;counts:Map<string,number>;ungrouped:number;ancestors:(id:string|null)=>Category[];path:(id:string|null)=>string;disabled:boolean}>()
-const emit=defineEmits<{category:[id:string];group:[id:string];manage:[group:BookGroup|null];changed:[deleted?:string];error:[message:string]}>()
+const emit=defineEmits<{category:[id:string];group:[id:string];manage:[group:BookGroup|null];changed:[deleted?:string,created?:string];error:[message:string]}>()
 const query=ref(''),folded=ref<string[]>([]),dialog=ref(false),editing=ref<Category|null>(null),name=ref(''),parent=ref(''),error=ref(''),busy=ref(false)
 const browser=ref<InstanceType<typeof ShelfFolders>>()
 const dirty=computed(()=>editing.value&&(editing.value.name!==name.value.trim()||(editing.value.parent_id||'')!==parent.value))
@@ -41,14 +41,14 @@ async function change(path:string,data:object,deleted?:string){
   if(busy.value||props.disabled)return
   busy.value=true;error.value=''
   try{
-    await api('/books/'+path,{generation:props.generation,...data})
+    const result=await api<{id?:string}>('/books/'+path,{generation:props.generation,...data})
     if(dialog.value&&!deleted){
       browser.value?.reveal('categories')
       if(parent.value)for(const c of props.ancestors(parent.value))expand(c.id)
     }
     dialog.value=false
     expand(parent.value)
-    emit('changed',deleted)
+    emit('changed',deleted,path==='categories'?result.id:undefined)
   }catch(e){
     const message=e instanceof Error?e.message:'保存失败，请重试。'
     if(dialog.value)error.value=message
@@ -100,7 +100,7 @@ function start(event:DragEvent,kind:string,id:string){
   event.dataTransfer.setData('application/x-inkdesk-'+kind,id)
   event.dataTransfer.effectAllowed='move'
 }
-defineExpose({expand,reorder,sibling,shift,revealGroup,dialog,busy,validParent})
+defineExpose({open,expand,reorder,sibling,shift,revealGroup,dialog,busy,validParent})
 </script>
 <template>
   <ShelfFolders ref="browser" v-model="query">
@@ -132,7 +132,7 @@ defineExpose({expand,reorder,sibling,shift,revealGroup,dialog,busy,validParent})
       <button v-if="match('未分组')" class="books-category" data-drop="group:ungrouped" :aria-pressed="selectedGroup==='ungrouped'" @click="emit('group','ungrouped')">
         <Layers/><span>未分组</span><small>{{ungrouped}}</small>
       </button>
-      <p v-if="!groups.length&&!query" class="books-groups-hint">一本书可加入多个分组。</p>
+      <p v-if="!groups.length&&!query" class="books-groups-hint">一本书可放入多组</p>
     </template>
   </ShelfFolders>
   <Teleport v-if="dialog" to=".shelf-space">
