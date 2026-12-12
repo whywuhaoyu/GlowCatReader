@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 import pypdfium2 as pdfium
 
 from inkdesk.app import create_app
-from scripts.demo import populate
+from scripts.demo import STORIES, populate
 from scripts.split_studydesk import package, select_rows
 
 
@@ -245,7 +245,14 @@ class LocalDesk(unittest.TestCase):
         data = self.root / 'example'
         data.mkdir()
         populate(self.client, data)
-        book = self.get('/books')['items'][0]
+        original = self.get('/books')['items']
+        self.assertCountEqual(STORIES, [item['title'] for item in original])
+        self.assertEqual({'want', 'reading'}, {item['status'] for item in original})
+
+        def reading_state(items):
+            return {item['id']: (item['title'], item['sha256'], item['status'], item['state']) for item in items}
+
+        book = original[0]
         notes = '/workbench/books/' + book['id'] + '/notes'
         self.send(notes, request_id=str(uuid4()), version=book['sha256'], title='阅读手记', body='灯光的位置')
         store = self.app.state.store
@@ -265,7 +272,9 @@ class LocalDesk(unittest.TestCase):
                 result = target.post('/api/migration/commit', json=req)
                 self.assertEqual(result.status_code, 200, result.text[:300])
                 self.assertEqual(result.json()['existing'], repeated)
-            self.assertEqual(6, len(target.get('/api/books').json()['items']))
+                restored = target.get('/api/books').json()['items']
+                self.assertEqual(len(original), len(restored))
+                self.assertEqual(reading_state(original), reading_state(restored))
             self.assertEqual(1, len(target.get('/api/comics').json()['items']))
             self.assertEqual('阅读手记', target.get('/api' + notes).json()[0]['title'])
             self.assertEqual(self.get(dest + '/revisions'), target.get('/api' + dest + '/revisions').json())
