@@ -201,20 +201,32 @@ def register_comics(app, store, backups):
             store.set_meta(db, 'comic_reader', body['reader'])
         return {'ok': True}
 
+    def folder_exists(db, field, names, name):
+        # 漫画详情中填写的分类不一定登记在独立目录中。
+        return name in names or bool(db.execute(
+            f'SELECT 1 FROM comics WHERE {field}=? AND trashed=0 LIMIT 1', (name,)).fetchone())
+
     @app.post('/api/comics/folders')
     def folder(body: dict):
-        kind, name = body.get('kind'), str(body.get('name', '')).strip()
-        previous = body.get('previous')
+        kind, name = body.get('kind'), str(body.get('name') or '').strip()
+        previous = body.get('previous') or ''
         if kind not in ('category', 'group_name') or not name or len(name) > 60:
             raise ValueError('请输入 1 至 60 个字符的分类或分组名称')
         with store.transaction() as db:
             groups = store.meta(db, 'comic_folders') or {'category': [], 'group_name': []}
-            if name in groups[kind]:
+            names = groups[kind]
+            if previous and (not isinstance(previous, str) or not folder_exists(db, kind, names, previous)):
+                raise ValueError('原分类或分组已变化，请刷新后再试')
+            if name == previous:
+                return {'ok': True}
+            if folder_exists(db, kind, names, name):
                 raise ValueError('名称已存在')
             if previous:
                 db.execute(f'UPDATE comics SET {kind}=? WHERE {kind}=?', (name, previous))
-                groups[kind] = [n for n in groups[kind] if n != previous]
-            groups[kind].append(name)
+            if previous in names:
+                names[names.index(previous)] = name
+            else:
+                names.append(name)
             store.set_meta(db, 'comic_folders', groups)
         return {'ok': True}
 
@@ -279,20 +291,44 @@ def register_comics(app, store, backups):
         with store.transaction() as db:
             rows = db.execute(f'SELECT id,{field} FROM comics WHERE {field}=? AND trashed=0', (name,)).fetchall()
             previous = {row['id']: row[field] for row in rows}
+            groups = store.meta(db, 'comic_folders') or {'category': [], 'group_name': []}
+            names = groups[field]
+            removed = None
+            if name in names:
+                removed = {'name': name, 'position': names.index(name)}
+                names.remove(name)
+                store.set_meta(db, 'comic_folders', groups)
+            elif not previous:
+                raise ValueError('分类或分组已变化，请刷新后再试')
             if previous:
                 db.execute(f'UPDATE comics SET {field}=? WHERE {field}=? AND trashed=0', ('', name))
-        return {'ok': True, 'affected': len(previous), 'previous': previous}
+        return {'ok': True, 'affected': len(previous), 'previous': previous, 'removed': removed}
+
+    @app.post('/api/comics/undo-organization')
     def undo_organization(body: dict):
-        field = body.get('field')
-        previous = body.get('previous')
-        if field not in ('category', 'group_name') or not isinstance(previous, dict) or not previous:
+        field, target = body.get('field'), body.get('target')
+        previous, removed = body.get('previous'), body.get('removed')
+        if (field not in ('category', 'group_name') or not isinstance(target, str)
+                or not isinstance(previous, dict) or not (previous or removed)):
             raise ValueError('请选择要撤销的漫画整理记录')
         with store.transaction() as db:
+            if removed is not None:
+                if not isinstance(removed, dict):
+                    raise ValueError('原目录记录无效')
+                name, position = removed.get('name'), removed.get('position')
+                if (target or not isinstance(name, str) or not name.strip() or len(name) > 60
+                        or type(position) is not int or position < 0 or any(old != name for old in previous.values())):
+                    raise ValueError('原目录记录无效')
+                groups = store.meta(db, 'comic_folders') or {'category': [], 'group_name': []}
+                if folder_exists(db, field, groups[field], name):
+                    raise ValueError('已存在同名分类或分组，无法撤销')
+                groups[field].insert(min(position, len(groups[field])), name)
+                store.set_meta(db, 'comic_folders', groups)
             for key, value in previous.items():
                 if not isinstance(value, str) or len(value) > 200:
                     raise ValueError('原分类或分组无效')
                 if not db.execute(f'UPDATE comics SET {field}=? WHERE id=? AND {field}=? AND trashed=0',
-                                  (value, key, body.get('target'))).rowcount:
+                                  (value, key, target)).rowcount:
                     raise ValueError('漫画或归类已变化，请刷新后再整理')
         return {'ok': True}
 

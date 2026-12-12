@@ -5996,6 +5996,44 @@
         }
       }
     },
+    "/api/comics/undo-organization": {
+      "post": {
+        "summary": "Undo Organization",
+        "operationId": "undo_organization_api_comics_undo_organization_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/comics/chapters/mark": {
       "post": {
         "summary": "Mark",

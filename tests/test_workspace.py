@@ -108,6 +108,55 @@ class LocalDesk(unittest.TestCase):
         self.assertFalse(stale.is_success)
         self.assertEqual(settings, self.get(route))
 
+    def test_comic_folder_removal_and_undo_preserve_order_and_trash(self):
+        for name in ('手绘', '旅行', '短篇'):
+            self.send('/comics/folders', kind='category', name=name)
+        with self.app.state.store.transaction() as db:
+            db.executemany("INSERT INTO comics(id,title,category,trashed) VALUES(?,?,'旅行',?)",
+                           [('a', '渡船', 0), ('b', '旧城', 1)])
+
+        def state():
+            data = self.get('/comics')
+            return data['folders']['category'], {c['id']: c['category'] for c in data['items']}
+
+        original = state()
+        removed = self.send('/comics/delete-organization', field='category', name='旅行')
+        self.assertEqual(1, removed['affected'])
+        self.assertEqual((['手绘', '短篇'], {'a': '', 'b': '旅行'}), state())
+        self.send('/comics/undo-organization', field='category', target='',
+                  previous=removed['previous'], removed=removed['removed'])
+        self.assertEqual(original, state())
+        empty = self.send('/comics/delete-organization', field='category', name='手绘')
+        self.assertEqual(0, empty['affected'])
+        self.assertNotIn('手绘', state()[0])
+        self.send('/comics/undo-organization', field='category', target='',
+                  previous={}, removed=empty['removed'])
+        self.assertEqual(original, state())
+
+    def test_comic_group_undo_is_atomic_and_rejects_conflicting_names(self):
+        with self.app.state.store.transaction() as db:
+            db.executemany('INSERT INTO comics(id,title,group_name) VALUES(?,?,?)',
+                           [('a', '渡船', '周末'), ('b', '青山', '')])
+        previous = {'a': '周末', 'b': ''}
+        undo = dict(field='group_name', target='旅途', previous=previous)
+        self.send('/comics/edit', ids=['a', 'b'], group_name='旅途')
+        self.send('/comics/undo-organization', **undo)
+
+        def groups():
+            return {c['id']: c['group_name'] for c in self.get('/comics')['items']}
+
+        self.assertEqual(previous, groups())
+        self.send('/comics/edit', ids=['a', 'b'], group_name='旅途')
+        self.send('/comics/edit', ids=['b'], group_name='睡前')
+        response = self.client.post('/api/comics/undo-organization', json=undo)
+        self.assertEqual(400, response.status_code)
+        self.assertEqual({'a': '旅途', 'b': '睡前'}, groups())
+        # 从漫画详情录入的名称也占用分组名，重命名时不能意外合并两组。
+        response = self.client.post('/api/comics/folders',
+                                    json=dict(kind='group_name', previous='旅途', name='睡前'))
+        self.assertEqual(400, response.status_code)
+        self.assertEqual({'a': '旅途', 'b': '睡前'}, groups())
+
     def test_source_off_pauses_queue_and_restore_does_not_reenable_network(self):
         route = '/comics/activity'
         network = self.app.state.comic_network
