@@ -167,10 +167,11 @@
 .ink-window .books-space.shelf-space{padding:26px clamp(22px,2.7vw,48px) 10px;gap:18px}
 .ink-window .shelf-space .books-heading{gap:12px;margin:0;padding:0;border:0;flex-wrap:nowrap}
 .ink-window .shelf-space .books-heading h1{
-  flex:none;font-family:var(--ink-serif);font-size:24px;line-height:1.45;letter-spacing:.5px
+  flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:var(--ink-serif);font-size:24px;line-height:1.45;letter-spacing:.5px
 }
-.ink-window .books-heading .shelf-total{color:var(--ui-muted);font-size:13px;white-space:nowrap;align-self:center}
-.ink-window .books-heading-actions{margin-left:auto;min-width:0;gap:10px;flex-wrap:nowrap}
+.ink-window .books-heading :is(.shelf-total,.shelf-period){flex:none;color:var(--ui-muted);font-size:13px;white-space:nowrap;align-self:center}
+.ink-window .books-heading-actions{margin-left:auto;flex:none;min-width:0;gap:10px;flex-wrap:nowrap}
 .ink-window .books-heading-actions>.books-action,.ink-window .books-heading-actions .books-import-wrap>button,
 .ink-window .books-heading-actions>.shelf-locate{
   height:36px;min-height:0;display:inline-flex;align-items:center;justify-content:center;
@@ -264,6 +265,7 @@
   .ink-window .books-space .books-toolbar{margin:0 0 5px;padding-bottom:6px}
   .ink-window .books-heading-actions{gap:6px}
   .ink-window .books-heading .shelf-quick-search{max-width:200px}
+  .ink-window .books-heading:has(.shelf-back) .shelf-quick-search{width:clamp(125px,18vw,180px)}
   .ink-window .shelf-space .books-heading h1{font-size:21px}
   .ink-window .books-space .books-footer{font-size:11px}
 }

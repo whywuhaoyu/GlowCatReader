@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import {Archive,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,HardDrive,Heart,Layers,PenLine,Plus,RefreshCw,Search,SlidersHorizontal,Sparkles,Trash2,X} from 'lucide-vue-next'
+import {Archive,ArrowLeft,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,HardDrive,Heart,Layers,PenLine,Plus,RefreshCw,Search,SlidersHorizontal,Sparkles,Trash2,X} from 'lucide-vue-next'
 import {api,native} from '../api'
 import {droppedBookPaths} from '../book_drop'
 import AppSelect from './AppSelect.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
 import ShelfViewPicker from './ShelfViewPicker.vue'
 import ShelfFolders from './ShelfFolders.vue'
+import FolderEditor from './FolderEditor.vue'
 import {revealItem,useShelfLayout} from '../shelf_layout'
 import ComicReader from './ComicReader.vue'
 import ComicImport from './ComicImport.vue'
@@ -172,39 +173,34 @@ function change(ids:string[],props:Record<string,unknown>){
   })
 }
 const dialog=ref<HTMLDialogElement>()
-const folderName=ref<HTMLInputElement>()
+const folderBrowser=ref<InstanceType<typeof ShelfFolders>>()
+const folderLabel=computed(()=>form.value.kind==='category'?'分类':'分组')
 watch(modal,async name=>{
   dialog.value?.close()
-  if(!name||name==='import')return
+  if(!name||name==='import'||name==='folder')return
   await nextTick()
   if(name!==modal.value)return
   dialog.value?.showModal()
-  folderName.value?.select()
 })
 function newFolder(kind:FolderType,previous=''){
   error.value=''
   form.value={kind,previous,name:previous}
   modal.value='folder'
 }
-function acceptName(e:KeyboardEvent){
-  if(e.isComposing)return
-  e.preventDefault()
-  void saveFolder()
-}
 function saveFolder(){
   if(!form.value.name.trim())return
   return run(async()=>{
     await api('/comics/folders',form.value)
     if(form.value.previous&&shelf.value===form.value.kind+':'+form.value.previous)shelf.value=form.value.kind+':'+form.value.name
-    folderQuery.value=''
+    folderBrowser.value?.reveal(form.value.kind==='category'?'categories':'groups')
     modal.value='';lastMove.value=undefined;await reload()
   })
 }
 function deleteFolder(kind:FolderType,name:string){
   const label=kind==='category'?'分类':'分组'
-  if(!window.confirm(`确定删除${label}「${name}」吗？该${label}下的漫画将移入未${label}，且可立即撤销。`))return
   return run(async()=>{
     const res=await api<{affected:number;previous:Record<string,string>;removed:RemovedFolder|null}>('/comics/delete-organization',{field:kind,name})
+    modal.value=''
     if(shelf.value===kind+':'+name)selectShelf('all')
     rememberMove({field:kind,target:'',previous:res.previous,removed:res.removed})
     await reload()
@@ -332,7 +328,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
       @dragleave="dragLeave">
       <h1 v-if="!useRail">漫画空间</h1>
       <ShelfShortcuts :items="links" :current="shelf" @select="selectShelf">
-        <ShelfFolders v-model="folderQuery" comic>
+        <ShelfFolders ref="folderBrowser" v-model="folderQuery" comic>
           <template #categoriesActions><button aria-label="新建漫画分类" title="新建漫画分类" @click="newFolder('category')"><Plus/></button></template>
           <template #groupsActions><button aria-label="新建漫画分组" title="新建漫画分组" @click="newFolder('group_name')"><Plus/></button></template>
           <template v-for="t in types" :key="t.key" #[t.slot]>
@@ -340,10 +336,8 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
               <button class="books-category" :aria-pressed="shelf===t.key+':'+name" :title="name||'未'+t.label" @click="selectShelf(t.key+':'+name)">
                 <component :is="t.icon"/><span>{{name||'未'+t.label}}</span><small>{{live.filter(c=>c[t.key]===name).length}}</small>
               </button>
-              <div v-if="name" class="folder-actions">
-                <button :aria-label="'重命名'+name" title="重命名" @click="newFolder(t.key,name)"><PenLine/></button>
-                <button :aria-label="'删除'+name" title="删除并移入未归类" @click="deleteFolder(t.key,name)"><Trash2/></button>
-              </div>
+              <button v-if="name" class="books-group-edit" :aria-label="'重命名'+name"
+                :title="'管理'+t.label" @click="newFolder(t.key,name)"><PenLine/></button>
             </div>
           </template>
         </ShelfFolders>
@@ -359,6 +353,11 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
           <img v-if="!failed.has(c.id)" :src="cover(c)" alt="" @error="failed.add(c.id)"/><BookOpen v-else/>
           <span><b>{{c.title}}</b><small>{{c.current_title}} · 第 {{(c.progress.page||0)+1}} 页</small><progress :value="c.read_count" :max="c.count"/><small>已读 {{c.read_count}} / {{c.count}} 话</small></span>
         </button></div>
+      </div>
+      <div v-if="shelf!=='all'" class="cm-scope">
+        <button class="shelf-back" title="返回全部漫画" aria-label="返回全部漫画" @click="selectShelf('all')"><ArrowLeft/></button>
+        <h2 :title="currentShelf">{{currentShelf}}</h2>
+        <small>{{visible.length}} 部</small>
       </div>
       <div class="cm-library-head">
       <div class="cm-actions cm-tools cm-library-tools">
@@ -381,7 +380,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
       <div v-if="!visible.length" class="cm-empty cm-no-results" role="status">
         <template v-if="q.trim()||activeFilters||status!=='all'">
           <Search/><h2>{{q.trim()?'没找到相关漫画':'没有符合筛选条件的漫画'}}</h2>
-          <p>当前范围为「{{currentShelf}}」。{{q.trim()?'可以换一个书名、作者或标签关键词。':'试试减少筛选条件。'}}</p>
+          <p>{{q.trim()?'试试其他书名、作者或标签。':'试试减少筛选条件。'}}</p>
           <div class="cm-actions">
             <button v-if="shelf!=='all'&&q.trim()" class="primary" @click="searchAll">在全部漫画中搜索</button>
             <button :class="{primary:shelf==='all'||!q.trim()}" @click="clearFilters">清空搜索和筛选</button>
@@ -394,7 +393,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
         <template v-else-if="shelf==='new'"><Sparkles/><h2>目前没有新增章节</h2><button @click="switchTab('updates')">前往我的追更</button></template>
         <template v-else>
           <Trash2 v-if="shelf==='trash'"/><Folder v-else/>
-          <h2>{{shelf==='trash'?'回收站是空的':'「'+currentShelf+'」里还没有漫画'}}</h2>
+          <h2>{{shelf==='trash'?'回收站是空的':'这里还没有漫画'}}</h2>
           <p v-if="shelf==='trash'">移入回收站的漫画可在这里恢复。</p>
           <p v-else-if="shelf.includes(':')">从全部漫画中拖动封面到左侧{{shelf.startsWith('category:')?'分类':'分组'}}，也可以批量整理。</p>
           <p v-else-if="shelf==='favorites'">点封面旁的爱心，收藏喜欢的漫画。</p>
@@ -443,12 +442,16 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
     <div v-if="over==='files'" class="cm-drop">松开即可预览漫画</div>
   </div>
   <ComicImport v-if="modal==='import'" ref="importer" :items="data" :categories="lists.category" :groups="lists.group_name" @close="closeModal" @finish="imported" @trash="locateTrash"/>
+  <FolderEditor v-else-if="modal==='folder'" v-model="form.name" comic :kind="folderLabel"
+    :original="form.previous" :hint="'每部漫画只能属于一个'+folderLabel+'。可从全部漫画拖动封面来整理。'"
+    :removal="'该'+folderLabel+'下的漫画将移入未'+folderLabel+'，漫画和阅读记录都会保留。'"
+    :busy="busy" :error="error" save-label="保存" @close="closeModal" @save="saveFolder"
+    @remove="deleteFolder(form.kind,form.previous)"/>
   <dialog v-else-if="modal" ref="dialog" class="cm-dialog" :class="{'cm-import':modal==='storage'}" aria-labelledby="cm-dialog-title" aria-modal="true" @cancel.prevent="closeModal">
-      <header><h2 id="cm-dialog-title">{{modal==='folder'?(form.previous?'重命名':'新建')+(form.kind==='category'?'分类':'分组'):modal==='edit'?'编辑漫画':'漫画存储'}}</h2><button class="icon" aria-label="关闭窗口" @click="closeModal"><X/></button></header>
+      <header><h2 id="cm-dialog-title">{{modal==='edit'?'编辑漫画':'漫画存储'}}</h2><button class="icon" aria-label="关闭窗口" @click="closeModal"><X/></button></header>
       <div class="cm-dialog-body">
         <div v-if="error" class="cm-error">{{error}}</div>
-        <label v-if="modal==='folder'">{{form.kind==='category'?'分类名称':'分组名称'}}<input ref="folderName" aria-label="名称" v-model.trim="form.name" maxlength="60" autofocus @keydown.enter="acceptName"/></label>
-        <template v-else-if="modal==='edit'">
+        <template v-if="modal==='edit'">
           <label v-for="(label,key) in {title:'漫画名称',author:'作者',tags:'标签',category:'分类',group_name:'分组'}" :key="key">{{label}}<input v-model.trim="form[key]" :list="'cm-'+key"/></label>
           <datalist v-for="t in types" :id="'cm-'+t.key"><option v-for="n in lists[t.key]" :value="n"/></datalist>
           <label>连载状态<select v-model="form.completed"><option :value="null">未标注</option><option :value="0">连载中</option><option :value="1">已完结</option></select></label>
@@ -458,7 +461,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
         </template>
         <ComicStorage v-else @refresh="failed.clear();refresh()"/>
       </div>
-      <footer><button class="cm-end" @click="closeModal">{{modal==='storage'?'关闭':'取消'}}</button><button v-if="modal!=='storage'" class="primary" :disabled="busy||(modal==='folder'&&!form.name.trim())" @click="modal==='edit'?change([form.id],form):saveFolder()">保存</button></footer>
+      <footer><button class="cm-end" @click="closeModal">{{modal==='storage'?'关闭':'取消'}}</button><button v-if="modal==='edit'" class="primary" :disabled="busy" @click="change([form.id],form)">保存</button></footer>
   </dialog>
 </section>
 </template>

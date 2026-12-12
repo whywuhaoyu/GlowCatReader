@@ -13,6 +13,7 @@ function reveal(id:'categories'|'groups'){
   query.value=''
   expanded.value[id]=true
 }
+defineExpose({reveal})
 const search=ref<HTMLInputElement>()
 function clear(){
   query.value=''

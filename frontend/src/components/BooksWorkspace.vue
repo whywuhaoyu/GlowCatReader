@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import Cover from "./Cover.vue"
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,SlidersHorizontal,Trash2,Upload,X,ArrowDown,ArrowUp} from 'lucide-vue-next'
+import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,SlidersHorizontal,Trash2,Upload,X,ArrowDown,ArrowUp,ArrowLeft} from 'lucide-vue-next'
 import {api,native} from '../api'
 import type {Category} from '../material_types'
 import type {Book,BookGroup} from '../book_types'
 import {useShelf,sorts,statusOptions,recentTime,displayDate,duration,type Shelf} from '../book_shelf'
 import BookShelfFolders from './BookShelfFolders.vue'
+import FolderEditor from './FolderEditor.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
 import ShelfViewPicker from './ShelfViewPicker.vue'
 import {revealItem,useShelfLayout} from '../shelf_layout'
@@ -26,7 +27,7 @@ const trashBusy=ref(false),removeTargets=ref<Book[]>([]),removeError=ref('')
 const removeDialog=ref<HTMLElement>(),removeCancel=ref<HTMLButtonElement>(),editRemove=ref<HTMLButtonElement>()
 let removeTrigger:HTMLElement|null=null,openRevision=0
 const reader=ref<InstanceType<typeof BookReader>>()
-const groupDialog=ref(false),editingGroup=ref<BookGroup|null>(null),groupName=ref(''),groupError=ref(''),confirmGroupDelete=ref(false)
+const groupDialog=ref(false),editingGroup=ref<BookGroup|null>(null),groupName=ref(''),groupError=ref('')
 const ungroupedCount=computed(()=>books.value.filter(book=>!book.group_ids.length).length)
 const editTitleInput=ref<HTMLInputElement>()
 const coverBusy=ref(false),editError=ref(''),coverNotice=ref(''),coverFailures=ref<Record<string,string>>({})
@@ -53,12 +54,26 @@ async function load(){
   }catch(e){if(revision===loadRevision)error.value=fail(e)}
   finally{if(revision===loadRevision)loading.value=false}
 }
-function startGroup(group:BookGroup|null=null){editingGroup.value=group;groupName.value=group?.name||'';groupError.value='';confirmGroupDelete.value=false;groupDialog.value=true}
+function startGroup(group:BookGroup|null=null){editingGroup.value=group;groupName.value=group?.name||'';groupError.value='';groupDialog.value=true}
 function closeGroup(){if(!groupBusy.value)groupDialog.value=false}
+const groupEdited=computed(()=>editingGroup.value?.name!==groupName.value.trim())
+const groupRemoval=computed(()=>{
+  const group=editingGroup.value
+  if(!group)return ''
+  const trashed=trashBooks.value.filter(b=>b.group_ids.includes(group.id)).length
+  return '将解除 '+group.count+' 本在架书籍及 '+trashed+' 本回收站书籍的分组关联。书籍、文件和阅读记录都会保留。'
+})
 async function saveGroup(){
   if(groupBusy.value||!groupName.value.trim())return
   groupBusy.value=true;groupError.value=''
-  try{const saved=await api<BookGroup>('/books/groups'+(editingGroup.value?'/'+idPath(editingGroup.value.id)+'/update':''),{generation:props.generation,name:groupName.value.trim()});await load();groupDialog.value=false;notice.value='分组已保存。'}catch(e){groupError.value=fail(e)}finally{groupBusy.value=false}
+  try{
+    const path=editingGroup.value?'/'+idPath(editingGroup.value.id)+'/update':''
+    await api('/books/groups'+path,{generation:props.generation,name:groupName.value.trim()})
+    await load()
+    folders.value?.revealGroup()
+    groupDialog.value=false
+    notice.value='分组已保存。'
+  }catch(e){groupError.value=fail(e)}finally{groupBusy.value=false}
 }
 async function deleteGroup(){
   if(!editingGroup.value||groupBusy.value)return
@@ -201,6 +216,12 @@ const idle=computed(()=>shelf.value==='all'&&selectedCategory.value==='all'&&sel
 const title=computed(()=>selectedCategory.value!=='all'?categoryName(selectedCategory.value):selectedGroup.value!=='all'?activeGroup.value?.name||'未分组':shelf.value==='imported'?'本次导入':tabs.value.find(t=>t.id===shelf.value)?.label)
 const inFolder=computed(()=>selectedCategory.value!=='all'||selectedGroup.value!=='all')
 const scoped=computed(()=>shelf.value!=='all'||inFolder.value)
+const heading=computed(()=>{
+  if(!scoped.value)return '我的书架'
+  if(selectedCategory.value!=='all')return categories.value.find(c=>c.id===selectedCategory.value)?.name||'未分类'
+  return title.value
+})
+const hasChildren=computed(()=>selectedCategory.value!=='all'&&categories.value.some(c=>c.parent_id===selectedCategory.value))
 const noLibrary=computed(()=>showTrash.value?!trashBooks.value.length:!books.value.length)
 const hasConstraints=computed(()=>!!search.value.trim()||chips.value.length>0||direct.value)
 function searchEverywhere(){
@@ -495,11 +516,13 @@ defineExpose({open,refresh:load,flush})
   </BookReader>
   <section v-else ref="shelfArea" class="books-space shelf-space" @mousedown.capture="rememberOrigin" @dragover="over" @drop="drop" @dragleave="leave">
     <header class="books-heading">
-      <h1>{{showTrash?'回收站':'我的书架'}}</h1>
+      <button v-if="scoped&&!showTrash" class="shelf-back" aria-label="返回全部书籍" title="返回全部书籍" @click="switchShelf('all')"><ArrowLeft/></button>
+      <h1 :title="scoped?title:undefined">{{heading}}</h1>
+      <small v-if="shelf==='added'" class="shelf-period">近 7 天</small>
       <small v-if="!loading" class="shelf-total" aria-live="polite">{{visible.length}} 本</small>
       <div class="books-heading-actions">
         <label class="books-search shelf-quick-search">
-          <Search/><input ref="searchInput" v-model="search" placeholder="搜索书名、作者或分组" aria-label="搜索书架">
+          <Search/><input ref="searchInput" v-model="search" :placeholder="useRail?'搜索书名、作者或分组':'搜索书籍'" title="可搜索书名、作者、格式、分类或分组" aria-label="搜索书架">
           <button v-if="search" aria-label="清空搜索" @click="search='';searchInput?.focus()"><X/></button>
         </label>
         <button v-if="lastOpened&&shelf!=='duplicates'&&visible.some(b=>b.id===lastOpened)" class="shelf-locate" @click="highlightBook(lastOpened)" title="定位上本书" aria-label="定位上本书"><LocateFixed/></button>
@@ -552,9 +575,8 @@ defineExpose({open,refresh:load,flush})
             </template>
           </div>
         </div>
-        <div v-if="chips.length||(!showTrash&&scoped)" class="shelf-chips">
-          <strong v-if="!showTrash&&scoped" :title="title">{{title}}</strong><span v-if="shelf==='added'">近 7 天</span>
-          <label v-if="!['all','unclassified'].includes(selectedCategory)"><input v-model="direct" type="checkbox">仅当前分类</label>
+        <div v-if="chips.length||hasChildren||direct" class="shelf-chips">
+          <label v-if="hasChildren||direct"><input v-model="direct" type="checkbox">仅当前分类</label>
           <button v-for="o in chips" :key="o.key+o.value" @click="filters[o.key]=filters[o.key].filter(v=>v!==o.value)">{{fields[o.key].label}} · {{o.label}}<X/></button>
           <button v-if="chips.length||direct" @click="resetFilters">清空筛选</button>
         </div>
@@ -579,7 +601,7 @@ defineExpose({open,refresh:load,flush})
           <template v-else-if="hasConstraints">
             <Search/>
             <strong>{{search.trim()?'没找到相关书籍':'没有符合筛选条件的书籍'}}</strong>
-            <span>当前范围为「{{title}}」。{{search.trim()?'可以换一个书名、作者或分组关键词。':'试试减少筛选条件。'}}</span>
+            <span>{{search.trim()?'试试其他书名、作者或分组。':'试试减少筛选条件。'}}</span>
             <div class="books-empty-actions">
               <button v-if="scoped&&search.trim()" class="primary" @click="searchEverywhere">在全部书籍中搜索</button>
               <button :class="{primary:!scoped||!search.trim()}" @click="resetFilters">清空搜索和筛选</button>
@@ -587,8 +609,10 @@ defineExpose({open,refresh:load,flush})
           </template>
           <template v-else>
             <Folder v-if="inFolder"/><BookOpen v-else/>
-            <strong>「{{title}}」里还没有书</strong>
-            <span v-if="inFolder">从全部书籍中拖动封面到左侧{{selectedCategory!=='all'?'分类':'分组'}}，也可以批量整理。</span>
+            <strong>{{inFolder?'这里还没有书':'暂无书籍'}}</strong>
+            <span v-if="inFolder">从全部书籍拖动书封到左侧{{selectedCategory!=='all'?'分类':'分组'}}，也可以批量整理。</span>
+            <span v-else-if="shelf==='favorite'">在书籍的更多菜单里收藏喜欢的书。</span>
+            <span v-else-if="shelf==='reading'">有阅读记录、未搁置的在读书籍会显示在这里。</span>
             <button @click="switchShelf('all')">查看全部书籍</button>
           </template>
         </div>
@@ -687,7 +711,16 @@ defineExpose({open,refresh:load,flush})
         </form>
       </section>
     </div>
-    <div v-if="groupDialog" class="books-modal-backdrop" @click.self="closeGroup" @keydown.esc.stop="closeGroup"><section class="books-modal books-group-dialog" role="dialog" aria-modal="true" :aria-label="editingGroup?'管理书籍分组':'新建书籍分组'"><header><div><h2>{{editingGroup?'管理分组':'新建分组'}}</h2><p>分组独立于分类，一本书可加入多个分组。</p></div><button aria-label="关闭分组编辑" :disabled="groupBusy" @click="closeGroup"><X/></button></header><form v-if="!confirmGroupDelete" @submit.prevent="saveGroup"><label>分组名称<input v-model="groupName" maxlength="100" placeholder="例如：睡前阅读、专业提升" :disabled="groupBusy" autofocus></label><div v-if="editingGroup" class="shelf-options"><button v-for="n in [-1,1]" :key="n" type="button" @click="folders?.shift('group',editingGroup.id,n);closeGroup()">{{n<0?'上移':'下移'}}</button></div><p v-if="groupError" class="books-error" role="alert">{{groupError}}</p><footer><button v-if="editingGroup" type="button" class="books-group-delete" :disabled="groupBusy" @click="confirmGroupDelete=true">删除分组</button><span class="books-grow"></span><button type="button" :disabled="groupBusy" @click="closeGroup">取消</button><button type="submit" class="primary" :disabled="groupBusy||!groupName.trim()">保存分组</button></footer></form><template v-else><p class="books-group-confirm">删除“{{editingGroup?.name}}”分组？将解除 {{editingGroup?.count}} 本在架书籍及 {{trashBooks.filter(b=>b.group_ids.includes(editingGroup!.id)).length}} 本回收站书籍的分组关联。书籍、文件和阅读记录都会保留。</p><p v-if="groupError" class="books-error" role="alert">{{groupError}}</p><footer><button :disabled="groupBusy" @click="confirmGroupDelete=false">返回</button><button class="primary" :disabled="groupBusy" @click="deleteGroup">确认删除分组</button></footer></template></section></div>
+    <FolderEditor v-if="groupDialog" v-model="groupName" kind="分组" :original="editingGroup?.name"
+      hint="一本书可以放进多个分组，原来的分类会保留。" :removal="groupRemoval" :busy="groupBusy"
+      :error="groupError" save-label="保存分组" @save="saveGroup" @remove="deleteGroup" @close="closeGroup">
+      <div v-if="editingGroup" class="folder-order">
+        <button v-for="n in [-1,1]" :key="n" type="button"
+          :disabled="groupBusy||groupEdited||!folders?.sibling('group',editingGroup.id,n)"
+          @click="folders?.shift('group',editingGroup.id,n);closeGroup()">{{n<0?'上移':'下移'}}</button>
+        <span v-if="groupEdited">请先保存更改</span>
+      </div>
+    </FolderEditor>
     <div v-if="editing&&!removeTargets.length" class="books-modal-backdrop" @click.self="closeEdit" @keydown.esc.stop="closeEdit"><section class="books-modal books-edit-dialog books-cover-dialog" role="dialog" aria-modal="true" aria-label="编辑书籍"><header><h2>编辑书籍</h2><button aria-label="关闭编辑书籍" :disabled="busy||coverBusy" @click="closeEdit"><X/></button></header><div class="books-edit-body"><aside class="books-cover-editor"><div class="books-cover-preview"><img v-if="editing.cover_url" :src="editing.cover_url" :alt="editing.title+'封面'"><template v-else><small>{{categoryName(editing.category_id)}}</small><strong>{{editTitle||editing.title}}</strong><span>{{editAuthor||'作者未知'}}</span></template></div><button :disabled="coverBusy||busy" @click="updateCover()"><Upload/>{{coverBusy?'正在处理…':'更换封面'}}</button><button class="books-cover-reset" :disabled="coverBusy||busy||!editing.cover_url" @click="updateCover(true)">恢复默认</button><p>封面单独保存，原始图片保留</p></aside><div class="books-edit-fields"><label>书名<input ref="editTitleInput" v-model="editTitle" :disabled="busy||coverBusy"></label><label>作者<input v-model="editAuthor" :disabled="busy||coverBusy"></label><label>分类<AppSelect v-model="editCategory" label="书籍分类" :disabled="busy||coverBusy" :options="categoryOptions"/></label><label>阅读状态<AppSelect v-model="editStatus" label="阅读状态" :disabled="busy||coverBusy" :options="[{value:'want',label:'想读'},{value:'reading',label:'在读'},{value:'read',label:'已读'}]"/></label><div v-if="groups.length" class="shelf-options"><span>分组</span><label v-for="g in groups" :key="g.id"><input type="checkbox" v-model="editGroups" :value="g.id" :disabled="busy||coverBusy">{{g.name}}</label></div><small>{{editing.format.toUpperCase()}} · 本机书籍</small></div></div><p v-if="editError" class="books-edit-feedback books-error" role="alert">{{editError}}</p><p v-if="coverNotice" class="books-edit-feedback books-muted" role="status">{{coverNotice}}</p><footer><button ref="editRemove" class="books-action" :disabled="busy||coverBusy||trashBusy" @click="requestRemove([editing])"><Trash2/>移入回收站</button><span class="books-grow"></span><button :disabled="busy||coverBusy||trashBusy" @click="closeEdit">取消</button><button class="primary" :disabled="busy||coverBusy||trashBusy||!editTitle.trim()" @click="saveBook">保存书籍</button></footer></section></div>
     <div v-if="removeTargets.length" class="books-modal-backdrop" @click.self="cancelRemove"><section ref="removeDialog" class="books-modal books-group-dialog books-trash-dialog" role="dialog" aria-modal="true" aria-labelledby="books-remove-heading" tabindex="-1" @keydown="removeKey"><header><h2 id="books-remove-heading">移入回收站</h2><button aria-label="关闭移入回收站确认" :disabled="trashBusy" @click="cancelRemove"><X/></button></header><p class="books-group-confirm">确定将 {{removeTargets.length}} 本书籍移入回收站？</p><ul class="books-trash-names"><li v-for="book in removeTargets" :key="book.id">{{book.title}}</li></ul><p class="books-group-confirm">可从回收站恢复，原始文件、分类、分组和阅读记录会保留。</p><p v-if="removeError" class="books-group-confirm books-error" role="alert">{{removeError}}</p><footer><span class="books-grow"></span><button ref="removeCancel" :disabled="trashBusy" @click="cancelRemove">取消</button><button class="primary" :disabled="trashBusy" @click="removeBooks">{{trashBusy?'正在移入…':'确认移入回收站'}}</button></footer></section></div>
   </section>

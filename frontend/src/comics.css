@@ -67,7 +67,6 @@
 dialog.cm-dialog{padding:0;margin:auto}
 .cm-space dialog.cm-dialog .cm-dialog-body>label:not(:has(input[type=checkbox])){align-items:stretch;gap:7px;flex-direction:column}
 .cm-space dialog.cm-dialog .cm-dialog-body>label :is(input:not([type=checkbox]),textarea){width:100%;flex:auto}
-dialog.cm-dialog:has([maxlength="60"]){width:min(410px,94%)}
 dialog.cm-dialog:not([open]){display:none}
 dialog.cm-dialog::backdrop{background:#18150f52}
 .cm-dialog{width:min(480px,94%);max-height:94%;background:var(--cm-panel);color:var(--ui-ink);border:1px solid var(--ui-line);box-shadow:0 16px 60px #0002;border-radius:var(--radius-control);display:flex;flex-direction:column;overflow:hidden}
