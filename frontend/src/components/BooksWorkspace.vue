@@ -30,7 +30,7 @@ const reader=ref<InstanceType<typeof BookReader>>()
 const groupDialog=ref(false),editingGroup=ref<BookGroup|null>(null),groupName=ref(''),groupError=ref('')
 const ungroupedCount=computed(()=>books.value.filter(book=>!book.group_ids.length).length)
 const editTitleInput=ref<HTMLInputElement>()
-const coverBusy=ref(false),editError=ref(''),coverNotice=ref(''),coverFailures=ref<Record<string,string>>({})
+const coverBusy=ref(false),editError=ref(''),coverNotice=ref('')
 const editing=ref<Book|null>(null),editTitle=ref(''),editAuthor=ref(''),editCategory=ref(''),editStatus=ref<Book['status']>('want')
 const fail=(e:unknown)=>e instanceof Error?e.message:'操作未完成，请重试。'
 const idPath=(id:string)=>encodeURIComponent(id)
@@ -89,7 +89,7 @@ async function updateCover(reset=false){
     const path=reset?null:await native<string|null>('pick_book_cover')
     if(!reset&&!path)return
     const book=await api<Book>('/books/'+idPath(editing.value.id)+'/cover'+(reset?'/reset':''),{generation:props.generation,...(reset?{}:{path})})
-    editing.value=book;books.value=books.value.map(item=>item.id===book.id?book:item);delete coverFailures.value[book.id]
+    editing.value=book;books.value=books.value.map(item=>item.id===book.id?book:item)
     coverNotice.value=reset?'已恢复默认封面。':'封面已保存。';emit('changed')
   }catch(e){editError.value=fail(e)}finally{coverBusy.value=false}
 }
@@ -211,6 +211,24 @@ function progressText(value:number){
   if(value>0&&value<1)return '<1%'
   if(value>99&&value<100)return '>99%'
   return Math.round(value)+'%'
+}
+function bookInfo(b:Book){
+  return [b.author,categoryName(b.category_id),groupNames(b),b.format.toUpperCase()].filter(Boolean).join(' · ')
+}
+function shortInfo(b:Book){
+  return [b.category_id&&categoryName(b.category_id),b.group_ids.length?groupNames(b):'',b.format.toUpperCase()].filter(Boolean).join(' · ')
+}
+function subtitle(b:Book){
+  if(showTrash.value)return removedDate(b)
+  const format=b.format.toUpperCase()
+  if(view.value==='rows')return [b.author,format,categoryName(b.category_id)].filter(Boolean).join(' · ')
+  if(b.author)return b.author
+  return b.format!=='pdf'&&b.chapter_count>1?format+' · '+b.chapter_count+' 章':format
+}
+function readLabel(b:Book){
+  if(b.status==='read')return '已读'
+  if(b.progress)return progressText(b.progress)
+  return b.status==='reading'&&recentTime(b)?'在读':'未读'
 }
 const idle=computed(()=>shelf.value==='all'&&selectedCategory.value==='all'&&selectedGroup.value==='all'&&!search.value&&!chips.value.length&&!organizing.value&&(view.value==='table'||!selectedBooks.value.length))
 const title=computed(()=>selectedCategory.value!=='all'?categoryName(selectedCategory.value):selectedGroup.value!=='all'?activeGroup.value?.name||'未分组':shelf.value==='imported'?'本次导入':tabs.value.find(t=>t.id===shelf.value)?.label)
@@ -584,7 +602,7 @@ defineExpose({open,refresh:load,flush})
           <button :aria-expanded="strip==='open'" @click="strip=strip==='open'?'closed':'open'"><ChevronDown/>继续阅读</button>
           <div v-if="strip==='open'">
             <button v-for="b in recent.slice(0,5)" :key="b.id" :title="b.title+' · '+displayDate(recentTime(b))+' · '+duration(b.duration_seconds)" @click="open(b.id)">
-              <img v-if="b.cover_url&&coverFailures[b.id]!==b.cover_url" loading="lazy" class="shelf-thumb" :src="b.cover_url" alt="" draggable="false" @error="coverFailures[b.id]=b.cover_url!"><span v-else class="shelf-thumb">{{b.title.slice(0,1)}}</span>
+              <Cover class="shelf-thumb" :book="b"/>
               <span class="shelf-current"><strong>{{b.title}}</strong><small>{{b.format==='pdf'?'第 '+b.state.page+' 页':'第 '+(b.state.chapter+1)+' 章'}} · {{progressText(b.progress)}} · {{duration(b.duration_seconds)}}</small><small>{{displayDate(recentTime(b))}}</small></span>
             </button>
           </div>
@@ -624,10 +642,10 @@ defineExpose({open,refresh:load,flush})
               <label v-if="selecting" class="books-card-select">
                 <input type="checkbox" :checked="selectedSet.has(book.id)" :disabled="locked" :aria-label="'选择书籍：'+book.title" @click="clickBook($event,book,true)">
               </label>
-              <button class="books-cover" :title="book.title" :disabled="locked" :class="{'has-image':!!book.cover_url&&coverFailures[book.id]!==book.cover_url}"
+              <button class="books-cover" :title="book.title" :disabled="locked"
                 :aria-label="(selecting||showTrash?'选择 ':'阅读 ')+book.title" :aria-pressed="selecting||showTrash?selectedSet.has(book.id):undefined" @click="clickBook($event,book)">
-                <img v-if="book.cover_url&&coverFailures[book.id]!==book.cover_url" :src="book.cover_url" :alt="book.title+'封面'" draggable="false" loading="lazy" @error="coverFailures[book.id]=book.cover_url!">
-                <Cover v-else :book="book"/>
+                <Cover :book="book"/>
+                <span v-if="view==='cover'" class="shelf-cover-caption" aria-hidden="true"><span>{{book.title}}</span></span>
                 <span v-if="!selecting&&located===book.id" class="shelf-ribbon" aria-hidden="true"></span>
                 <span v-else-if="!selecting&&!showTrash&&marked(book,'pin')" class="shelf-pin"><Pin/>置顶</span>
               </button>
@@ -638,8 +656,8 @@ defineExpose({open,refresh:load,flush})
               <button class="books-edit" :disabled="locked" :aria-label="'更多操作：'+book.title" title="更多操作" :aria-expanded="context?.book.id===book.id" @click="more($event,book)"><Ellipsis/></button>
             </div>
             <div v-if="view!=='cover'" class="books-item-meta">
-              <span :title="showTrash?removedTime(book):[book.author||'作者未知',categoryName(book.category_id),groupNames(book)].join(' · ')">{{showTrash?removedDate(book):book.author||'作者未知'}}<template v-if="view==='rows'"> · {{book.format.toUpperCase()}} · {{categoryName(book.category_id)}}</template></span>
-              <span><span v-if="book.status==='read'" class="shelf-badge">已读</span>{{book.progress?progressText(book.progress):book.status==='read'?'':'未读'}}</span>
+              <span :title="showTrash?removedTime(book):bookInfo(book)">{{subtitle(book)}}</span>
+              <span :title="'阅读进度 '+progressText(book.progress)">{{readLabel(book)}}</span>
             </div>
             <div v-if="view==='rows'&&!showTrash" class="shelf-row-position">
               <span>{{!recentTime(book)?'尚未开始':book.format==='pdf'?'第 '+Math.max(1,book.state.page||1)+' 页':'第 '+(book.state.chapter+1)+' 章 / 共 '+book.chapter_count+' 章'}}</span>
@@ -650,14 +668,33 @@ defineExpose({open,refresh:load,flush})
           </article>
         </div>
         <div v-else ref="gallery" class="shelf-list" @scroll="context=null">
-          <table><thead><tr><th><input type="checkbox" aria-label="全选结果" :checked="selection.length===visible.length" @click="selectAll(true)"></th>
+          <table><thead><tr><th><input type="checkbox" aria-label="全选结果" :disabled="locked" :checked="selection.length===visible.length" :indeterminate="selection.length>0&&selection.length<visible.length" @click="selectAll(true)"></th>
             <th v-for="key in columns" :key="key" :aria-sort="sort!==key?'none':direction==='asc'?'ascending':'descending'"><button @click="setSort(key)">{{key==='recent'&&showTrash?'移入时间':sorts.find(o=>o.value===key)?.label}}{{sort===key?(direction==='asc'?' ↑':' ↓'):''}}</button></th><th>操作</th>
           </tr></thead>
           <tbody><tr v-for="b in visible" :key="b.id" :data-book="b.id" :draggable="!showTrash" :class="{'is-selected':selectedSet.has(b.id),'shelf-just-read':!selecting&&located===b.id}" tabindex="0" @dragstart="dragStart($event,b)" @click="clickBook($event,b)" @dblclick="!modal&&!showTrash&&!organizing&&open(b.id)" @contextmenu.prevent="more($event,b)" @keydown.enter.self.stop.prevent="!modal&&(organizing||showTrash?clickBook($event,b,true):open(b.id))" @keydown.space.self.stop.prevent="!modal&&clickBook($event,b,true)">
-            <td @dblclick.stop><input type="checkbox" :aria-label="'选择书籍：'+b.title" :checked="selectedSet.has(b.id)" @click.stop="clickBook($event,b,true)"></td>
-            <td :title="b.title"><div class="shelf-list-title"><Pin v-if="!showTrash&&marked(b,'pin')" aria-label="置顶"/><img v-if="b.cover_url&&coverFailures[b.id]!==b.cover_url" loading="lazy" class="shelf-thumb" :src="b.cover_url" alt="" draggable="false" @error="coverFailures[b.id]=b.cover_url!"><span v-else class="shelf-thumb"><Cover :book="b"/></span><span>{{b.title}}</span></div></td><td :title="b.author">{{b.author||'作者未知'}}</td><td :title="categoryName(b.category_id)">{{categoryName(b.category_id)}}</td><td :title="groupNames(b)">{{groupNames(b)}}</td><td>{{b.format.toUpperCase()}}</td>
-            <td><span class="shelf-table-progress">{{progressText(b.progress)}}<progress :value="b.progress" max="100" aria-label="阅读进度"/></span></td><td>{{duration(b.duration_seconds)}}</td><td>{{showTrash?removedDate(b):displayDate(recentTime(b))}}</td>
-            <td @dblclick.stop><button v-if="showTrash" @click.stop="restoreBooks([b.id])">恢复</button><button v-else aria-label="更多操作" :aria-expanded="context?.book.id===b.id" @click.stop="more($event,b)"><Ellipsis/></button></td>
+            <td @dblclick.stop><input type="checkbox" :disabled="locked" :aria-label="'选择书籍：'+b.title" :checked="selectedSet.has(b.id)" @click.stop="clickBook($event,b,true)"></td>
+            <td :title="b.title">
+              <div class="shelf-list-title">
+                <Pin v-if="!showTrash&&marked(b,'pin')" aria-label="置顶"/>
+                <Cover class="shelf-thumb" :book="b"/>
+                <div class="shelf-book-copy">
+                  <span>{{b.title}}</span>
+                  <small :title="bookInfo(b)"><span v-if="b.author" class="shelf-inline-author">{{b.author}} · </span>{{shortInfo(b)}}</small>
+                </div>
+              </div>
+            </td>
+            <td :title="b.author||'未填写作者'" :class="{'books-muted':!b.author}">{{b.author||'—'}}</td>
+            <td :title="categoryName(b.category_id)" :class="{'books-muted':!b.category_id}">{{categoryName(b.category_id)}}</td>
+            <td :title="groupNames(b)" :class="{'books-muted':!b.group_ids.length}">{{groupNames(b)}}</td>
+            <td>{{b.format.toUpperCase()}}</td>
+            <td>
+              <span class="shelf-table-progress" :title="'阅读进度 '+progressText(b.progress)">
+                {{readLabel(b)}}<progress :value="b.progress" max="100" aria-label="阅读进度"/>
+              </span>
+            </td>
+            <td>{{duration(b.duration_seconds)}}</td>
+            <td>{{showTrash?removedDate(b):displayDate(recentTime(b))}}<small class="shelf-inline-time">{{duration(b.duration_seconds)}}</small></td>
+            <td @dblclick.stop><button v-if="showTrash" :disabled="locked" :aria-label="'恢复书籍：'+b.title" @click.stop="restoreBooks([b.id])">恢复</button><button v-else :disabled="locked" :aria-label="'更多操作：'+b.title" title="更多操作" :aria-expanded="context?.book.id===b.id" @click.stop="more($event,b)"><Ellipsis/></button></td>
           </tr></tbody></table>
         </div>
       </div>
@@ -721,7 +758,7 @@ defineExpose({open,refresh:load,flush})
         <span v-if="groupEdited">请先保存更改</span>
       </div>
     </FolderEditor>
-    <div v-if="editing&&!removeTargets.length" class="books-modal-backdrop" @click.self="closeEdit" @keydown.esc.stop="closeEdit"><section class="books-modal books-edit-dialog books-cover-dialog" role="dialog" aria-modal="true" aria-label="编辑书籍"><header><h2>编辑书籍</h2><button aria-label="关闭编辑书籍" :disabled="busy||coverBusy" @click="closeEdit"><X/></button></header><div class="books-edit-body"><aside class="books-cover-editor"><div class="books-cover-preview"><img v-if="editing.cover_url" :src="editing.cover_url" :alt="editing.title+'封面'"><template v-else><small>{{categoryName(editing.category_id)}}</small><strong>{{editTitle||editing.title}}</strong><span>{{editAuthor||'作者未知'}}</span></template></div><button :disabled="coverBusy||busy" @click="updateCover()"><Upload/>{{coverBusy?'正在处理…':'更换封面'}}</button><button class="books-cover-reset" :disabled="coverBusy||busy||!editing.cover_url" @click="updateCover(true)">恢复默认</button><p>封面单独保存，原始图片保留</p></aside><div class="books-edit-fields"><label>书名<input ref="editTitleInput" v-model="editTitle" :disabled="busy||coverBusy"></label><label>作者<input v-model="editAuthor" :disabled="busy||coverBusy"></label><label>分类<AppSelect v-model="editCategory" label="书籍分类" :disabled="busy||coverBusy" :options="categoryOptions"/></label><label>阅读状态<AppSelect v-model="editStatus" label="阅读状态" :disabled="busy||coverBusy" :options="[{value:'want',label:'想读'},{value:'reading',label:'在读'},{value:'read',label:'已读'}]"/></label><div v-if="groups.length" class="shelf-options"><span>分组</span><label v-for="g in groups" :key="g.id"><input type="checkbox" v-model="editGroups" :value="g.id" :disabled="busy||coverBusy">{{g.name}}</label></div><small>{{editing.format.toUpperCase()}} · 本机书籍</small></div></div><p v-if="editError" class="books-edit-feedback books-error" role="alert">{{editError}}</p><p v-if="coverNotice" class="books-edit-feedback books-muted" role="status">{{coverNotice}}</p><footer><button ref="editRemove" class="books-action" :disabled="busy||coverBusy||trashBusy" @click="requestRemove([editing])"><Trash2/>移入回收站</button><span class="books-grow"></span><button :disabled="busy||coverBusy||trashBusy" @click="closeEdit">取消</button><button class="primary" :disabled="busy||coverBusy||trashBusy||!editTitle.trim()" @click="saveBook">保存书籍</button></footer></section></div>
+    <div v-if="editing&&!removeTargets.length" class="books-modal-backdrop" @click.self="closeEdit" @keydown.esc.stop="closeEdit"><section class="books-modal books-edit-dialog books-cover-dialog" role="dialog" aria-modal="true" aria-label="编辑书籍"><header><h2>编辑书籍</h2><button aria-label="关闭编辑书籍" :disabled="busy||coverBusy" @click="closeEdit"><X/></button></header><div class="books-edit-body"><aside class="books-cover-editor"><Cover class="books-cover-preview" :book="{...editing,title:editTitle.trim()||editing.title,author:editAuthor.trim()}"/><button :disabled="coverBusy||busy" @click="updateCover()"><Upload/>{{coverBusy?'正在处理…':'更换封面'}}</button><button class="books-cover-reset" :disabled="coverBusy||busy||!editing.cover_url" @click="updateCover(true)">恢复默认</button><p>封面单独保存，原始图片保留</p></aside><div class="books-edit-fields"><label>书名<input ref="editTitleInput" v-model="editTitle" :disabled="busy||coverBusy"></label><label>作者<input v-model="editAuthor" :disabled="busy||coverBusy"></label><label>分类<AppSelect v-model="editCategory" label="书籍分类" :disabled="busy||coverBusy" :options="categoryOptions"/></label><label>阅读状态<AppSelect v-model="editStatus" label="阅读状态" :disabled="busy||coverBusy" :options="[{value:'want',label:'想读'},{value:'reading',label:'在读'},{value:'read',label:'已读'}]"/></label><div v-if="groups.length" class="shelf-options"><span>分组</span><label v-for="g in groups" :key="g.id"><input type="checkbox" v-model="editGroups" :value="g.id" :disabled="busy||coverBusy">{{g.name}}</label></div><small>{{editing.format.toUpperCase()}} · 本机书籍</small></div></div><p v-if="editError" class="books-edit-feedback books-error" role="alert">{{editError}}</p><p v-if="coverNotice" class="books-edit-feedback books-muted" role="status">{{coverNotice}}</p><footer><button ref="editRemove" class="books-action" :disabled="busy||coverBusy||trashBusy" @click="requestRemove([editing])"><Trash2/>移入回收站</button><span class="books-grow"></span><button :disabled="busy||coverBusy||trashBusy" @click="closeEdit">取消</button><button class="primary" :disabled="busy||coverBusy||trashBusy||!editTitle.trim()" @click="saveBook">保存书籍</button></footer></section></div>
     <div v-if="removeTargets.length" class="books-modal-backdrop" @click.self="cancelRemove"><section ref="removeDialog" class="books-modal books-group-dialog books-trash-dialog" role="dialog" aria-modal="true" aria-labelledby="books-remove-heading" tabindex="-1" @keydown="removeKey"><header><h2 id="books-remove-heading">移入回收站</h2><button aria-label="关闭移入回收站确认" :disabled="trashBusy" @click="cancelRemove"><X/></button></header><p class="books-group-confirm">确定将 {{removeTargets.length}} 本书籍移入回收站？</p><ul class="books-trash-names"><li v-for="book in removeTargets" :key="book.id">{{book.title}}</li></ul><p class="books-group-confirm">可从回收站恢复，原始文件、分类、分组和阅读记录会保留。</p><p v-if="removeError" class="books-group-confirm books-error" role="alert">{{removeError}}</p><footer><span class="books-grow"></span><button ref="removeCancel" :disabled="trashBusy" @click="cancelRemove">取消</button><button class="primary" :disabled="trashBusy" @click="removeBooks">{{trashBusy?'正在移入…':'确认移入回收站'}}</button></footer></section></div>
   </section>
 </template>

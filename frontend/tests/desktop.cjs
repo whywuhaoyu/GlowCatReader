@@ -80,6 +80,15 @@ async function test() {
     assert(await titleButton.evaluate(el =>
       el.parentElement.clientHeight >= 2 * parseFloat(getComputedStyle(el).lineHeight) - 1))
 
+    // 在编辑窗口预览横排书名，取消后不能改动书架上的原书名。
+    const originalTitle = await cover.getAttribute('title')
+    await firstBook.locator('.books-quick-edit').click()
+    const draftTitle = '海上的第九封信 · Paper Boat 03'
+    await page.locator('.books-edit-fields input').first().fill(draftTitle)
+    assert.equal(await page.locator('.books-cover-preview .ink-cover-title').textContent(), draftTitle)
+    await click('取消')
+    assert.equal(await cover.getAttribute('title'), originalTitle)
+
     const more = firstBook.locator('.books-edit')
     await more.click()
     assert.equal(await more.getAttribute('aria-expanded'), 'true')
@@ -180,6 +189,10 @@ async function test() {
     assert.equal(await grid.getAttribute('data-view'), 'cover')
     assert.equal(await grid.locator('.books-item-meta').count(), 0)
     assert.equal(await shelf.locator('input:checked').count(), 1)
+    await cover.focus()
+    const caption = firstBook.locator('.shelf-cover-caption')
+    assert.equal(await caption.innerText(), await cover.getAttribute('title'))
+    assert.equal(await caption.evaluate(el => getComputedStyle(el).opacity), '1')
     const listLeft = (await button('切换列表').boundingBox()).x
     await click('切换列表')
     await firstBook.locator('.shelf-row-position').waitFor()
@@ -200,6 +213,21 @@ async function test() {
     }))
     await click('切换表格')
     const rows = page.locator('.shelf-list tbody tr')
+    // 窄窗口优先留下书名、进度和行操作。合并显示的字段仍可在工具栏排序。
+    await page.setViewportSize({ width: 830, height: 580 })
+    const table = page.locator('.shelf-list')
+    assert(await table.evaluate(el => el.scrollWidth === el.clientWidth))
+    assert(await rows.first().locator('.shelf-table-progress').isVisible())
+    await rows.first().locator('td:last-child button').click()
+    await button('书籍详情').waitFor()
+    await page.keyboard.press('Escape')
+    await rows.first().locator('input').check()
+    assert(await field('全选结果').evaluate(el => el.indeterminate))
+    await field('全选结果').click()
+    assert.equal(await rows.locator('input:checked').count(), await rows.count())
+    await field('全选结果').click()
+    assert.equal(await rows.locator('input:checked').count(), 0)
+    await page.setViewportSize({ width: 1280, height: 720 })
     const lastRow = rows.last()
     await lastRow.scrollIntoViewIfNeeded()
     const rowBefore = await lastRow.boundingBox()
