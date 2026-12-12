@@ -38,3 +38,7 @@ node_modules/
 .pytest_cache/
 .ruff_cache/
 output/playwright/
+selection.json
+分拣结果.json
+书籍分拣.html
+*学习记录-*.json
