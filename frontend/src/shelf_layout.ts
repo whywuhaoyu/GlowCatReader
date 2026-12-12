@@ -35,8 +35,9 @@ export function revealItem(gallery:HTMLElement,id:string,align:'start'|'nearest'
   if(!row)return
   const {container,top,bottom}=viewport(gallery)
   const rect=row.getBoundingClientRect()
-  if(align==='nearest'&&Math.min(rect.bottom,bottom)-Math.max(rect.top,top)>=Math.min(rect.height*.6,160))return
+  if(align==='nearest'&&Math.min(rect.bottom,bottom)-Math.max(rect.top,top)>=Math.min(rect.height*.6,160))return row
   container.scrollTop+=rect.top-top-4
+  return row
 }
 
 /** 仅保存展示偏好。按实际可用宽度限制列数，拉宽后恢复用户选择。 */
@@ -88,7 +89,61 @@ export function useShelfLayout(section:'shelf'|'comics'){
     await nextTick()
     if(gallery.value)revealItem(gallery.value,id,'start')
   })
-  return {view,density,gallery,columns,gridStyle}
+  // 只跟踪由键盘打开的条目，鼠标返回时不常驻焦点框或悬浮工具。
+  const controls=comics?['.cm-cover','.cm-name']:['.books-cover','.books-item-title>button:not(.books-edit)','tr[data-book]']
+  const control=(el:Element)=>controls.find(selector=>el.matches(selector))
+  const target=(row:HTMLElement,selector:string)=>row.matches(selector)?row:row.querySelector<HTMLElement>(selector)
+  let previous:string|undefined
+  function rememberFocus(){
+    const el=document.activeElement
+    previous=el&&gallery.value?.contains(el)&&el.matches(':focus-visible')?control(el):undefined
+  }
+  function restoreFocus(row?:HTMLElement|null){
+    const selector=previous
+    previous=undefined
+    if(!selector||!row||document.activeElement!==document.body)return
+    target(row,selector)?.focus({preventScroll:true})
+  }
+
+  function moveByKey(e:KeyboardEvent){
+    const pane=gallery.value,el=e.target
+    if(!pane||!(el instanceof HTMLElement)||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing||e.defaultPrevented)return
+    const selector=control(el)
+    if(!selector)return
+    const linear=view.value==='rows'||view.value==='table'
+    if(linear&&(e.key==='ArrowLeft'||e.key==='ArrowRight'))return
+    const row=el.closest<HTMLElement>('[data-book],[data-comic]')
+    if(!row?.parentElement)return
+    // 宫格中的 article 和表格 tbody 中的 tr 都是同级项。长按方向键时避免反复复制整座书架。
+    const rows=row.parentElement.children
+    const index=Array.prototype.indexOf.call(rows,row),step=linear?1:Math.max(1,columns.value)
+    if(index<0)return
+    const last=rows.length-1
+    let next=index
+    switch(e.key){
+      case 'Home': next=0;break
+      case 'End': next=last;break
+      case 'ArrowUp': next-=step;break
+      case 'ArrowDown':
+        // 末行没排满时落在最后一本。已经在末行的按下键保持原位。
+        if(Math.floor(index/step)<Math.floor(last/step))next=Math.min(last,index+step)
+        break
+      case 'ArrowLeft': next--;break
+      case 'ArrowRight': next++;break
+      default: return
+    }
+    e.preventDefault()
+    const item=rows[next]
+    if(!(item instanceof HTMLElement)||index===next)return
+    const dest=target(item,selector)
+    if(!dest||dest.matches(':disabled'))return
+    dest.focus({preventScroll:true})
+    const {container,top,bottom}=viewport(pane)
+    const box=item.getBoundingClientRect()
+    if(box.top<top||box.height>bottom-top)container.scrollTop+=box.top-top-3
+    else if(box.bottom>bottom)container.scrollTop+=box.bottom-bottom+3
+  }
+  return {view,density,gallery,columns,gridStyle,moveByKey,rememberFocus,restoreFocus}
 }
 
 export function cycleDialogFocus(e:KeyboardEvent){

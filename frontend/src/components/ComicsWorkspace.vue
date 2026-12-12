@@ -39,7 +39,7 @@ function rememberMove(move:NonNullable<typeof lastMove.value>){
   undoTimer=window.setTimeout(()=>{lastMove.value=undefined},10000)
 }
 let undoTimer=0
-const {view,density,gallery,columns,gridStyle}=useShelfLayout('comics')
+const {view,density,gallery,columns,gridStyle,moveByKey,rememberFocus,restoreFocus}=useShelfLayout('comics')
 const folderQuery=ref('')
 function matchingFolders(t:typeof types[number]){
   const query=folderQuery.value.trim().toLocaleLowerCase()
@@ -153,16 +153,23 @@ function selectAll(){
 }
 function selectShelf(key:string){shelf.value=key;resetFilters();filtersOpen.value=false;reset();main.value?.scrollTo(0,0)}
 function switchTab(key:keyof typeof tabs){tab.value=key;detail.value=undefined;error.value=message.value='';reset();void refresh()}
-function open(id:string){return run(async()=>{scrollTop=main.value?.scrollTop||0;detail.value=await api('/comics/detail/'+id)})}
+function open(id:string){
+  return run(async()=>{
+    rememberFocus()
+    scrollTop=main.value?.scrollTop||0
+    detail.value=await api('/comics/detail/'+id)
+  })
+}
 async function back(){
   const id=detail.value?.id
   detail.value=undefined
   await nextTick()
   if(main.value)main.value.scrollTop=scrollTop
-  if(id&&gallery.value)revealItem(gallery.value,id,'nearest')
+  if(id&&gallery.value&&tab.value==='shelf')restoreFocus(revealItem(gallery.value,id,'nearest'))
 }
 function read(id:string,chapter?:string,page?:number,offset?:number){
   return run(async()=>{
+    if(!detail.value)rememberFocus()
     const comic=await api('/comics/detail/'+id)
     if(!comic.chapters.length)throw Error('还没有可阅读的章节')
     message.value='';reading.value={comic,chapter,page,offset};emit('viewChange',true)
@@ -174,7 +181,7 @@ async function closeReader(){
   emit('viewChange',false)
   await refresh()
   await nextTick()
-  if(id&&!detail.value&&gallery.value)revealItem(gallery.value,id,'nearest')
+  if(id&&!detail.value&&gallery.value)restoreFocus(revealItem(gallery.value,id,'nearest'))
 }
 function clickRow(c:Comic,e:MouseEvent){
   if(view.value==='rows'&&!(e.target as Element).closest('button,input,label'))toggle(c,e)
@@ -485,7 +492,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
           <button @click="selectShelf('all')">查看全部漫画</button>
         </template>
       </div>
-      <div v-else ref="gallery" class="cm-grid" :class="{list:view==='rows'}" :data-view="view" :style="gridStyle">
+      <div v-else ref="gallery" class="cm-grid" @keydown="moveByKey" :class="{list:view==='rows'}" :data-view="view" :style="gridStyle">
         <article v-for="c in visible" :key="c.id" :data-comic="c.id" :class="{selected:selected.includes(c.id)}"
           @click="clickRow(c,$event)" :draggable="!c.trashed" @dragstart="drag($event,c)">
           <button class="cm-cover" :aria-pressed="organizing||c.trashed?selected.includes(c.id):undefined" :title="c.title"

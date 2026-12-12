@@ -82,6 +82,19 @@ async function test() {
     assert(await titleButton.evaluate(el =>
       el.parentElement.clientHeight >= 2 * parseFloat(getComputedStyle(el).lineHeight) - 1))
 
+    // 键盘定位和批量选择相互独立，书架返回后继续操作同一本书。
+    await cover.press('ArrowRight')
+    assert(await shelf.nth(1).locator('.books-cover').evaluate(el => el === document.activeElement))
+    await page.keyboard.press('ArrowLeft')
+    assert(await cover.evaluate(el => el === document.activeElement))
+    await page.keyboard.press('Enter')
+    await page.locator('.book-chapter').first().waitFor()
+    await page.mouse.move(480, 5)
+    await button('返回书架').press('Enter')
+    await page.waitForFunction(() => document.activeElement?.matches('.shelf-just-read .books-cover'))
+    assert.equal(await page.locator('.books-batch-toolbar').count(), 0)
+    await cover.hover()
+
     // 在编辑窗口预览横排书名，取消后不能改动书架上的原书名。
     const originalTitle = await cover.getAttribute('title')
     await firstBook.locator('.books-quick-edit').click()
@@ -422,6 +435,12 @@ async function test() {
     }))
     await click('切换表格')
     const rows = page.locator('.shelf-list tbody tr')
+    await rows.first().press('End')
+    assert(await rows.last().evaluate(el => el === document.activeElement))
+    await page.keyboard.press('Home')
+    assert(await rows.first().evaluate(el =>
+      el === document.activeElement && el.getBoundingClientRect().top >= document.querySelector('.shelf-list th').getBoundingClientRect().bottom - 1
+    ))
     // 窄窗口优先留下书名、进度和行操作。合并显示的字段仍可在工具栏排序。
     await page.setViewportSize({ width: 830, height: 580 })
     const table = page.locator('.shelf-list')

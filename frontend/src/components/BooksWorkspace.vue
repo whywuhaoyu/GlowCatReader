@@ -230,8 +230,9 @@ async function back(){
   const list=listArea(),side=sideArea()
   if(list)list.scrollTop=previousScroll
   if(side)side.scrollTop=previousSide
-  if(list)revealItem(list,lastOpened.value,'nearest')
-  if(shelf.value==='duplicates')list?.querySelector<HTMLButtonElement>('[data-book="'+CSS.escape(lastOpened.value)+'"] .version-open')?.focus({preventScroll:true})
+  const row=list&&revealItem(list,lastOpened.value,'nearest')
+  if(shelf.value==='duplicates'&&document.activeElement===document.body)row?.querySelector<HTMLButtonElement>('.version-open')?.focus({preventScroll:true})
+  else restoreFocus(row)
   highlightBook(lastOpened.value,false)
 }
 function manageFlag(book:Book,key:'pin'|'favorite'|'later'|'paused'){
@@ -246,6 +247,7 @@ async function open(id:string,page?:number,offset?:number,quote=''){
     const book=books.value.find(item=>item.id===id)||trashBooks.value.find(item=>item.id===id)||await api<Book>('/books/'+idPath(id))
     if(revision!==openRevision)return
     if(!bookId.value){
+      rememberFocus()
       previousScroll=listArea()?.scrollTop||0
       previousSide=sideArea()?.scrollTop||0
     }
@@ -263,7 +265,7 @@ const {marked,toggleFlag,shelf,showTrash,imported,selectedCategory,selectedGroup
 const folders=ref<InstanceType<typeof BookShelfFolders>>(),importer=ref<InstanceType<typeof BookShelfImport>>()
 const detail=ref<Book|null>(null),detailTab=ref<'info'|'sessions'|'notes'>('info'),metadata=ref<Book[]>([])
 const sourcePage=ref<number>(),sourceOffset=ref<number>(),searchInput=ref<HTMLInputElement>(),panel=ref(false),depth=ref(1)
-const {view,density,gallery,columns:coverColumns,gridStyle}=useShelfLayout('shelf')
+const {view,density,gallery,columns:coverColumns,gridStyle,moveByKey,rememberFocus,restoreFocus}=useShelfLayout('shelf')
 const columns=['title','author','category','group','format','progress','duration','recent']
 const tabs=computed(()=>[
   {id:'all',label:'全部书籍',icon:BookOpen,n:books.value.length},
@@ -816,7 +818,7 @@ defineExpose({open,refresh:load,flush,requestExit})
             <button @click="switchShelf('all')">查看全部书籍</button>
           </template>
         </div>
-        <div v-else-if="view!=='table'" ref="gallery" class="books-grid" :data-view="view" :data-density="density" :style="gridStyle" @scroll="onShelfScroll">
+        <div v-else-if="view!=='table'" ref="gallery" class="books-grid" @keydown="moveByKey" :data-view="view" :data-density="density" :style="gridStyle" @scroll="onShelfScroll">
           <article v-for="book in visible" :key="book.id" :data-book="book.id" class="books-item" @click="clickRow($event,book)"
             :class="{'is-selected':selectedSet.has(book.id),'shelf-just-read':!selecting&&located===book.id,'books-trash-card':showTrash}"
             :draggable="!showTrash" @dragstart="dragStart($event,book)" @contextmenu.prevent="more($event,book)" @keydown.shift.f10.stop.prevent="more($event,book)">
@@ -849,7 +851,7 @@ defineExpose({open,refresh:load,flush,requestExit})
             <div v-else-if="view!=='cover'" class="books-progress" aria-hidden="true"><span :style="{width:Math.max(0,Math.min(100,book.progress))+'%'}"></span></div>
           </article>
         </div>
-        <div v-else ref="gallery" class="shelf-list" @scroll="onShelfScroll">
+        <div v-else ref="gallery" class="shelf-list" @keydown="moveByKey" @scroll="onShelfScroll">
           <table><thead><tr><th><input type="checkbox" aria-label="全选结果" :disabled="locked" :checked="selection.length===visible.length" :indeterminate="selection.length>0&&selection.length<visible.length" @click="selectAll(true)"></th>
             <th v-for="key in columns" :key="key" :aria-sort="sort!==key?'none':direction==='asc'?'ascending':'descending'"><button @click="setSort(key)">{{key==='recent'&&showTrash?'移入时间':sorts.find(o=>o.value===key)?.label}}{{sort===key?(direction==='asc'?' ↑':' ↓'):''}}</button></th><th>操作</th>
           </tr></thead>
