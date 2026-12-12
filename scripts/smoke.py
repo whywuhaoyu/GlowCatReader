@@ -53,6 +53,13 @@ def check(stage: Path, data: Path):
             if not connected:
                 raise RuntimeError('本机服务启动超时或已退出')
             assert query('/api/bootstrap')['generation']
+            assets = stage / 'backend' / '_internal' / APP.lower() / 'web' / 'assets'
+            workers = list(assets.glob('pdf.worker*.mjs'))
+            if len(workers) != 1:
+                raise RuntimeError('发行包必须包含一个 PDF.js 阅读模块')
+            with HTTP.open(origin + '/assets/' + workers[0].name, timeout=8) as module:
+                if module.headers.get_content_type() != 'text/javascript' or module.read() != workers[0].read_bytes():
+                    raise RuntimeError('阅读模块响应类型或文件内容不正确')
             if demo:
                 subprocess.run(['node', str(ROOT / 'frontend/tests/desktop.cjs'), origin],
                                timeout=180, check=True)

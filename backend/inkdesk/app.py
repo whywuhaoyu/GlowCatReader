@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 import json
 import logging
+import mimetypes
 import os
 from pathlib import Path
 import threading
@@ -181,5 +182,7 @@ def create_app(root=None, frontend=None):
 
     front = Path(frontend) if frontend else Path(__file__).parent / 'web'
     if front.is_dir():
+        # WebView2 按模块加载 PDF.js，不能沿用系统对 .mjs 的下载类型。
+        mimetypes.add_type('text/javascript', '.mjs')
         app.mount('/', StaticFiles(directory=front, html=True), name='web')
     return app
