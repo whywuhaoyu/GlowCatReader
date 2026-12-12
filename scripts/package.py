@@ -1,0 +1,110 @@
+"""从已验收的 Windows 目录创建便携包、文件清单和校验值。"""
+from hashlib import file_digest
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+import argparse
+import json
+import os
+import re
+import subprocess
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = 'InkDesk'
+SERVER = APP.lower() + '-server.exe'
+# 只允许发行程序的固定入口。禁止把安装后的数据目录重新压成发行包。
+ENTRIES = {f'{APP}.exe', f'backend/{SERVER}', 'LICENSE', 'third-party/README.md',
+           'third-party/Rust.txt', 'third-party/Frontend.txt', 'third-party/Python.txt'}
+NESTED = {'base_library.zip', 'certifi/cacert.pem'}
+REJECT = re.compile(r'(?i)\.(env|log|pem|key|token|pdb|sqlite\d*|db|zip|bak|deskpack|learncourse|docx|epub|cbz|cbr|pdf|mp4|webm|cmd|bat|ps1|exe)$')
+PRIVATE = re.compile(rb'(?i)github_pat_[a-z0-9_]{35}|gh[pousr]_[a-z0-9]{32}|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----')
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=ROOT, encoding='utf-8').strip()
+
+
+def sha(path):
+    with path.open('rb') as f:
+        return file_digest(f, 'sha256').hexdigest()
+
+
+def files_for_release(stage):
+    if (stage / APP).is_dir() or not (stage / 'backend' / '_internal').is_dir():
+        raise ValueError('指定的目录必须是 scripts/build.ps1 输出的程序目录')
+    for name in ENTRIES:
+        if not (stage / name).is_file():
+            raise ValueError(f'缺少必要文件 {name}')
+        if not name.endswith('.exe'):
+            source = ROOT / ('docs' if name.startswith('third-party/') else '') / name
+            if sha(source) != sha(stage / name):
+                raise ValueError('声明文件已更新，需要重新打包')
+    runtime = stage / 'backend' / '_internal'
+    prefixes = [os.getenv('USERPROFILE'), str(ROOT), os.getenv('CARGO_HOME')]
+    private = [s.lower().encode(charset) for s in prefixes if s and len(s) > 6 for charset in ('utf-8', 'utf-16le')]
+    result = {}
+    for file in sorted(stage.rglob('*')):
+        name = file.relative_to(stage).as_posix()
+        if file.is_symlink() or file.is_junction() or not file.resolve().is_relative_to(stage):
+            raise ValueError('目录中出现了外部链接')
+        if file.is_dir():
+            continue
+        if name not in ENTRIES:
+            if not file.is_relative_to(runtime):
+                raise ValueError('程序目录包含额外文件 ' + name)
+            rel = file.relative_to(runtime).as_posix()
+            if REJECT.search(rel) and rel not in NESTED:
+                raise ValueError('发现不在发行范围内的文件 ' + name)
+            if file.suffix in ('.lib', '.dylib', '.h', '.pxd', '.pxi', '.pyx'):
+                continue
+        if '__pycache__' in file.parts or any(part.startswith('.') for part in file.relative_to(stage).parts):
+            raise ValueError('存在隐藏文件或运行缓存 ' + name)
+        content = file.read_bytes().lower()
+        if any(p in content for p in private) or PRIVATE.search(content):
+            raise ValueError('需要复核本机路径或凭据 ' + name)
+        result[name] = {'bytes': file.stat().st_size, 'sha256': sha(file)}
+    return result
+
+
+def package(stage, output):
+    if git('status', '--porcelain'):
+        raise ValueError('请从干净检出目录构建')
+    desktop = json.loads((ROOT / 'desktop/tauri.conf.json').read_text(encoding='utf-8'))
+    version = desktop['version']
+    rust = tomllib.loads((ROOT / 'desktop/Cargo.toml').read_text(encoding='utf-8'))
+    frontend = json.loads((ROOT / 'frontend/package.json').read_text(encoding='utf-8'))
+    if desktop['productName'] != APP or not version == rust['package']['version'] == frontend['version']:
+        raise ValueError('产品名称或版本不一致')
+    tag = 'v' + version
+    template = f'{APP}-{tag}'
+    stage = stage.resolve(strict=True)
+    files = files_for_release(stage)
+    output = output.resolve()
+    if output.is_relative_to(stage):
+        raise ValueError('输出目录不能位于待打包目录中')
+    output.mkdir(parents=True, exist_ok=False)
+    bundle = output / f'{template}-windows-x64.zip'
+    manifest = output / f'{template}-manifest.json'
+    with ZipFile(bundle, 'x', compression=ZIP_DEFLATED, compresslevel=7) as z:
+        for name in files:
+            z.write(stage / name, f'{APP}/{name}')
+    with ZipFile(bundle) as z:
+        for name, expected in files.items():
+            with z.open(f'{APP}/{name}') as handle:
+                if file_digest(handle, 'sha256').hexdigest() != expected['sha256']:
+                    raise ValueError('压缩后文件校验不一致 ' + name)
+    meta = dict(product=APP, version=version, tag=tag, platform='windows-x64',
+                commit=git('rev-parse', 'HEAD'), archive=bundle.name,
+                bytes=bundle.stat().st_size, sha256=sha(bundle), files=files)
+    manifest.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+    sums = output / f'{template}-SHA256SUMS.txt'
+    sums.write_text(''.join(f'{sha(f)}  {f.name}\n' for f in (bundle, manifest)), encoding='utf-8', newline='\n')
+    print(template, len(files), '个文件', bundle.stat().st_size, '字节', meta['sha256'])
+
+
+if __name__ == '__main__':
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('stage', type=Path, help='编译生成的完整程序目录')
+    cli.add_argument('output', type=Path, help='尚不存在的输出目录')
+    args = cli.parse_args()
+    package(args.stage, args.output)
