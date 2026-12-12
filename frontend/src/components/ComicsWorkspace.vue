@@ -46,6 +46,7 @@ function matchingFolders(t:typeof types[number]){
   return [...lists.value[t.key],''].filter(name=>(name||'未'+t.label).toLocaleLowerCase().includes(query))
 }
 const data=ref<Comic[]>([]),folders=ref<Record<FolderType,string[]>>({category:[],group_name:[]})
+const detailPane=ref<InstanceType<typeof ComicDetail>>()
 const detail=ref<any>(),reading=ref<any>(),reader=ref<InstanceType<typeof ComicReader>>()
 const main=ref<HTMLElement>(),importer=ref<InstanceType<typeof ComicImport>>(),modal=ref(''),form=ref<any>({})
 const selected=ref<string[]>([]),organizing=ref(false),anchor=ref(''),over=ref(''),dragging=ref<string[]>([])
@@ -340,6 +341,8 @@ async function locateTrash(id:string){
 }
 function shortcuts(e:KeyboardEvent){
   if(e.defaultPrevented||e.isComposing||reading.value||modal.value||batch.value||document.querySelector('.settings-open,[aria-modal="true"],dialog[open]'))return
+  detailPane.value?.shortcuts(e)
+  if(e.defaultPrevented)return
   if(e.target===findInput.value&&e.key==='Escape'&&q.value){e.preventDefault();q.value='';return}
   if(tab.value==='shelf'&&!detail.value&&!busy.value&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&
     !(e.target as Element)?.closest('input,textarea,select,[contenteditable],.app-select,.app-select-menu')){
@@ -397,7 +400,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
     <span v-if="message">{{message}}</span>
     <button v-if="lastMove&&tab==='shelf'&&!detail" :disabled="busy" @click="undoOrganization">撤销上次整理</button>
   </div>
-  <ComicDetail v-if="detail" :comic="detail" @back="back" @read="(ch?:string,p?:number,o?:number)=>read(detail.id,ch,p,o)" @edit="edit" @rescan="showImport(undefined,undefined,'',detail.id)" @relink="relink(detail.id)" @refresh="refresh" @notice="notify"/>
+  <ComicDetail v-if="detail" ref="detailPane" :comic="detail" @back="back" @read="(ch?:string,p?:number,o?:number)=>read(detail.id,ch,p,o)" @edit="edit" @rescan="showImport(undefined,undefined,'',detail.id)" @relink="relink(detail.id)" @refresh="refresh" @notice="notify"/>
   <ComicNetwork v-if="tab!=='shelf'" v-show="!detail" :tab="tab" :library="data" @refresh="refresh" @open="open" @read="read" @trash="locateTrash"/>
   <div v-else v-show="!detail" class="cm-layout">
     <Teleport to="#shelf-navigation" :disabled="!useRail">

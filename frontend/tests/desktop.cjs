@@ -402,6 +402,48 @@ async function test() {
     assert.match(await comicRow.locator('.cm-current small').innerText(), /^第 \d+ 页$/)
     assert.match(await readMeter.locator('.cm-meter-label').innerText(), /已读 \d+ \/ \d+ 话/)
     const meterBefore = await readMeter.boundingBox()
+    // 长篇目录使用独立响应，不改变用于备份和恢复验收的单话样本。
+    const comicId = (await (await page.request.get(origin + '/api/comics')).json()).items[0].id
+    const detailUrl = origin + '/api/comics/detail/' + comicId
+    const serial = await (await page.request.get(detailUrl)).json()
+    serial.chapters = Array.from({ length: 247 }, (_, position) => ({
+      ...serial.chapters[0], id: 'test-' + position, position, page_count: 7, title: '第' + (position + 1) + '话'
+    }))
+    serial.progress = { chapter_id: 'test-136', page: 3, offset: 0 }
+    const art = await page.request.get(origin + '/api/comics/cover/' + comicId)
+    const pages = '**/api/comics/chapters/test-*/pages/**'
+    await page.route(detailUrl, r => r.fulfill({ json: serial }))
+    await page.route(pages, r => r.fulfill({ response: art }))
+    await page.route('**/api/comics/progress', r => r.fulfill({ json: { ok: true } }))
+    await click('查看详情 归岸')
+    const currentChapter = page.locator('.cd-chapters [aria-current=true]')
+    await click('1–100')
+    assert.equal(await currentChapter.count(), 0)
+    await click('定位本话')
+    await currentChapter.waitFor()
+    assert(await currentChapter.evaluate(el => {
+      const row = el.getBoundingClientRect(), list = el.parentElement.getBoundingClientRect()
+      return row.top >= list.top && row.bottom <= list.bottom
+    }))
+    await click('批量选择')
+    await currentChapter.click()
+    await currentChapter.press('Control+a')
+    assert.equal(await page.locator('.cd-batch strong').innerText(), '已选 247 话')
+    await page.keyboard.press('Escape')
+    await button('批量选择').waitFor()
+    await field('搜索章节').fill('第 137 话')
+    await click('书签')
+    await click('章节目录')
+    assert.equal(await field('搜索章节').inputValue(), '第 137 话')
+    await currentChapter.click()
+    assert.equal(await page.locator('.cr-pages').innerText(), '4 / 7 页')
+    await page.mouse.move(480, 5)
+    await click('返回漫画空间')
+    await currentChapter.waitFor()
+    await click('返回漫画空间')
+    await page.unroute(detailUrl)
+    await page.unroute(pages)
+    await page.unroute('**/api/comics/progress')
     await click('整理漫画')
     await comicCover.click()
     const meterAfter = await readMeter.boundingBox()
