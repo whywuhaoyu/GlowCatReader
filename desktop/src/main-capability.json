@@ -1,0 +1,32 @@
+{
+  "identifier": "desktop-main",
+  "description": "仅限本次启动的主窗口与本机端口",
+  "webviews": [
+    "main"
+  ],
+  "local": false,
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:APPPORT/*"
+    ]
+  },
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "allow-pick-file",
+    "allow-pick-book-files",
+    "allow-pick-book-folder",
+    "allow-pick-book-cover",
+    "allow-pick-font-file",
+    "allow-list-system-fonts",
+    "allow-open-web-link",
+    "allow-open-data",
+    "allow-storage-info",
+    "allow-open-storage-location",
+    "allow-save-markdown-export",
+    "allow-finish-exit",
+    "allow-mark-ready",
+    "allow-pick-comics"
+  ]
+}
