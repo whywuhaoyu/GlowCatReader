@@ -1,0 +1,71 @@
+# 在 Windows 构建闲卷 InkDesk
+
+使用 Windows x64、PowerShell 7、Git、Python 3.12 x64、Node.js 22（含 npm）、Rust stable 的 `x86_64-pc-windows-msvc` 工具链。安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」和 Windows SDK。运行桌面端需要 Microsoft Edge WebView2 Runtime，浏览器回归测试另需 Microsoft Edge。
+
+## 1. 准备干净的源码和环境
+
+首次构建会下载依赖。在仓库根目录的同一个 PowerShell 窗口执行下面的命令。
+
+```powershell
+git clone https://github.com/whywuhaoyu/InkDesk.git
+Set-Location InkDesk
+py -3.12 -m venv .venv
+$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $python -m pip install -r requirements-lock.txt
+& $python -m pip check
+$env:PYTHONUTF8 = "1"
+$env:PYTHONPATH = "$PWD\backend"
+$env:CARGO_TARGET_DIR = "$PWD\build\cargo"
+```
+
+示例数据来自 `scripts/demo.py` 和 `examples/media`。正式程序不会在首次运行时导入演示书架。 本地库与本机模型不参与构建。
+
+## 2. 验证并构建
+
+```powershell
+& $python -m unittest discover -s tests -v
+cargo test --manifest-path desktop/Cargo.toml --locked --release
+$lines = & ./scripts/build.ps1 -Python $python
+$lines
+$line = $lines | Where-Object { $_ -like 'PACKAGE=*' } | Select-Object -Last 1
+if (-not $line) { throw '未取得构建目录，请先检查上方的错误' }
+$stage = $line.Substring(8)
+```
+
+脚本按锁文件安装前端依赖，执行 TypeScript 检查和 Vite 构建，再构建 Rust 窗口、打包 Python 服务、复制许可证。`$stage` 是完整程序目录。只复制 `InkDesk.exe` 会导致本机服务无法启动。机器已缓存依赖时，可给 `build.ps1` 加 `-Offline`，此选项只约束 npm 和 Cargo。
+
+## 3. 从空库到真实窗口
+
+```powershell
+$run = Join-Path "$PWD\build" ([guid]::NewGuid().ToString("N"))
+& $python scripts/smoke.py $stage "$run\check"
+& $python scripts/demo.py "$run\demo"
+$env:INKDESK_DATA = "$run\demo"
+& "$stage\${n}.exe"
+```
+
+`smoke.py` 会先启动打包后的服务，核对产品、版本、进程和空库，再用单独的演示库在 Edge 中操作页面。最后两行用于人工检查桌面窗口。请先正常退出已打开的闲卷，同一标识的第二个进程会唤起原窗口。环境变量只在当前终端及子进程生效。再次测试时重新生成 `$run`。
+
+从最近打开小说，切换黑夜和护眼主题，确认书页边线与排版选项联动。再打开漫画，编辑章节并从历史中恢复。 另外检查外部文件选择、最小窗口和退出后的服务状态。浏览器回归不覆盖这些系统交互。
+
+## 4. 生成发行附件
+
+```powershell
+git status --short
+& $python scripts/package.py $stage "$run\release"
+Get-FileHash "$run\release\*.zip" -Algorithm SHA256
+```
+
+从目标提交的干净检出构建，核对版本、源码提交和测试结果后再打包。产物为 Windows x64 ZIP、逐文件 `manifest.json` 和 `SHA256SUMS.txt`，三个文件均带产品名和版本。打包器逐项复读 ZIP 检查摘要。发行目录中不要放本机 `.env`、数据库、缓存或用户资料。
+
+## 排查
+
+| 现象 | 检查方法 |
+| --- | --- |
+| 找不到链接器或 Windows 头文件 | 核对 MSVC x64、C++ 工作负载及 Windows SDK，并重新打开终端 |
+| 依赖安装失败 | 核对 Python 版本、处理器架构、锁文件和下载来源。离线缓存缺项时先完成一次正常安装 |
+| 测试提示目录已存在 | 为本轮验证创建新的 `$run`，保留之前的结果 |
+| 启动后界面为空 | 检查 WebView2、完整的 `backend` 目录、数据目录写权限和本机日志 |
+| 发行扫描报错 | 按报错文件核对来源和摘要，不要关闭扫描或把整个目录加入例外 |
+
+参见 [Windows CI](.github/workflows/ci.yml)、[贡献约定](CONTRIBUTING.md)和[第三方声明](docs/third-party/README.md)。
