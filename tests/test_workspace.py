@@ -42,6 +42,14 @@ class LocalDesk(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text[:150])
         return response.json()
 
+    def test_backup_list_uses_the_original_timestamp(self):
+        saved = self.client.post('/api/backups', json={}).json()
+        items = self.client.get('/api/backups').json()
+        entry = next(item for item in items if item['path'] == saved['path'])
+        self.assertEqual(entry['created_at'], saved['created_at'])
+        self.assertEqual(entry['label'], '手动备份')
+        self.assertEqual(entry['bytes'], saved['bytes'])
+
     def test_restore_does_not_reuse_assistant_consent(self):
         store = self.app.state.store
         engine = self.app.state.workbench.bridge

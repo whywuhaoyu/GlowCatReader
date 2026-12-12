@@ -303,7 +303,7 @@ class Backups:
             if rollback and rollback.get('preservation'):
                 issues = rollback['preservation']['issues']
                 missing = sum(item['status'] == 'missing' for item in issues)
-                message += f' 恢复前已保全当前数据，但有 {len(issues)} 本书籍文件异常（其中 {missing} 本缺失、未能备份）；保全归档不能直接恢复，详见保全记录。'
+                message += f' 恢复前有 {len(issues)} 本书的原件异常，其中 {missing} 本缺失。请检查保全记录，这份保全归档无法直接恢复。'
             return {'generation': generation, 'rollback': rollback, 'message': message}
 
     def list(self):
@@ -321,6 +321,12 @@ class Backups:
                     manifest = json.loads(archive.read(info))
                     if not isinstance(manifest, dict):
                         raise ValueError('归档清单无效')
+                    if manifest.get('format') != 'inkdesk-backup':
+                        raise ValueError('这份归档不属于当前应用')
+                    if isinstance(manifest.get('created_at'), str):
+                        item['created_at'] = manifest['created_at']
+                    if isinstance(manifest.get('label'), str):
+                        item['label'] = manifest['label']
                     marked = marked or 'preservation' in manifest
                     marker = manifest.get('preservation')
                     if marked:
