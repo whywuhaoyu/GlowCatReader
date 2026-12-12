@@ -104,6 +104,7 @@ const rows=computed(()=>chars.value.length>6?Math.ceil(chars.value.length/2):cha
 
 <style scoped>
 .ink-book-cover {width:100%;aspect-ratio:172/248;display:block;flex:none;position:relative;box-shadow:1px 1px 0 #0002,3px 6px 10px #17261d22;background:#e8e5dd;overflow:hidden}
+.ink-book-cover>img{pointer-events:none}
 .ink-book-cover>:is(svg,img){position:absolute;inset:0;width:100%!important;height:100%!important;object-fit:cover}
 .ink-cover-title,.ink-cover-author{display:block;text-align:center;overflow:hidden}
 .ink-cover-block{align-content:center}

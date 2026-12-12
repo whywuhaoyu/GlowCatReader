@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {X} from 'lucide-vue-next'
 import {cycleDialogFocus} from '../shelf_layout'
 
@@ -37,6 +37,12 @@ onMounted(()=>{
   modal.value?.showModal()
   input.value?.select()
 })
+watch(()=>props.error,message=>{
+  if(message&&!props.busy){
+    if(confirm.value)back.value?.focus()
+    else input.value?.select()
+  }
+},{flush:'post'})
 onBeforeUnmount(()=>modal.value?.close())
 </script>
 

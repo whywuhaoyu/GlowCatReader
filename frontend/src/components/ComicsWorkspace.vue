@@ -14,6 +14,7 @@ import ComicImport from './ComicImport.vue'
 import ComicStorage from './ComicStorage.vue'
 import ComicNetwork from './ComicNetwork.vue'
 import ComicDetail from './ComicDetail.vue'
+import ComicBatchDialog from './ComicBatchDialog.vue'
 import '../books.css'
 import '../comics.css'
 
@@ -150,6 +151,27 @@ function toggle(c:Comic,e:MouseEvent,info=false){
   else choice.add(c.id)
   selected.value=[...choice];anchor.value=c.id
 }
+const picked=computed(()=>{
+  const ids=new Set(selected.value)
+  return visible.value.filter(c=>ids.has(c.id))
+})
+type BatchField=FolderType|'status'|'trashed'
+const batch=ref<{field:BatchField;items:Comic[]}>()
+const batchDialog=ref<InstanceType<typeof ComicBatchDialog>>()
+const batchFolder=computed(()=>types.find(t=>t.key===batch.value?.field)?.key)
+function organize(field:BatchField){
+  if(busy.value||!picked.value.length)return
+  error.value=''
+  batch.value={field,items:picked.value}
+}
+function submitBatch(ids:string[],value:boolean|string){
+  if(batch.value)void change(ids,{[batch.value.field]:value})
+}
+function closeBatch(){
+  if(busy.value)return
+  batch.value=undefined
+  error.value=''
+}
 function undoOrganization(){
   const move=lastMove.value
   if(!move)return
@@ -169,7 +191,11 @@ function change(ids:string[],props:Record<string,unknown>){
     if(field&&Object.keys(previous).length)rememberMove({field,target,previous})
     if(props.trashed)detail.value=undefined
     if(modal.value)modal.value=''
-    ids.forEach(id=>failed.value.delete(id));reset();await reload();notify('已更新 '+ids.length+' 部漫画')
+    batch.value=undefined
+    ids.forEach(id=>failed.value.delete(id));reset();await reload()
+    if(field)notify(ids.length+' 部漫画已移至「'+(target||(field==='category'?'未分类':'未分组'))+'」')
+    else if('trashed' in props)notify(ids.length+(props.trashed?' 部漫画已移入回收站':' 部漫画已恢复'))
+    else notify('已更新 '+ids.length+' 部漫画')
   })
 }
 const dialog=ref<HTMLDialogElement>()
@@ -187,14 +213,16 @@ function newFolder(kind:FolderType,previous=''){
   form.value={kind,previous,name:previous}
   modal.value='folder'
 }
-function saveFolder(){
-  if(!form.value.name.trim())return
-  return run(async()=>{
+async function saveFolder(){
+  const name=form.value.name.trim()
+  if(!name||busy.value)return
+  await run(async()=>{
     await api('/comics/folders',form.value)
     if(form.value.previous&&shelf.value===form.value.kind+':'+form.value.previous)shelf.value=form.value.kind+':'+form.value.name
     folderBrowser.value?.reveal(form.value.kind==='category'?'categories':'groups')
     modal.value='';lastMove.value=undefined;await reload()
   })
+  if(batch.value&&!modal.value&&!error.value)await batchDialog.value?.reveal(name)
 }
 function deleteFolder(kind:FolderType,name:string){
   const label=kind==='category'?'分类':'分组'
@@ -231,13 +259,13 @@ function drag(event:DragEvent,c:Comic){
 }
 function dragLeave(e:DragEvent){if(!(e.relatedTarget instanceof Node)||(e.currentTarget instanceof HTMLElement&&!e.currentTarget.contains(e.relatedTarget)))over.value=''}
 function dragOver(e:DragEvent,target=''){
-  if(modal.value||tab.value!=='shelf'||detail.value||reading.value)return
+  if(modal.value||batch.value||tab.value!=='shelf'||detail.value||reading.value)return
   const files=e.dataTransfer?.types.includes('Files')
   if(files||target&&dragging.value.length){e.preventDefault();e.stopPropagation();over.value=target||'files';if(e.dataTransfer)e.dataTransfer.dropEffect=files?'copy':'move'}
 }
 async function drop(e:DragEvent,kind?:FolderType,name=''){
   e.preventDefault();e.stopPropagation();over.value=''
-  if(modal.value||detail.value||reading.value||tab.value!=='shelf')return
+  if(modal.value||batch.value||detail.value||reading.value||tab.value!=='shelf')return
   if(e.dataTransfer?.types.includes('Files')){
     try{
       const {paths}=await droppedBookPaths(e)
@@ -274,19 +302,29 @@ async function locateTrash(id:string){
   row?.scrollIntoView({block:'center'});row?.querySelector<HTMLButtonElement>('.cm-restore')?.focus({preventScroll:true})
 }
 function shortcuts(e:KeyboardEvent){
-  if(e.defaultPrevented||reading.value||modal.value||document.querySelector('.settings-open,[aria-modal="true"],dialog[open]'))return
-  if(organizing.value&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'&&
-    !(e.target as Element)?.closest('input,textarea,select,[contenteditable]')){
-    e.preventDefault()
-    anchor.value=''
-    selected.value=visible.value.map(c=>c.id)
-  }else if(e.ctrlKey&&e.key.toLowerCase()==='f'){
+  if(e.defaultPrevented||e.isComposing||reading.value||modal.value||batch.value||document.querySelector('.settings-open,[aria-modal="true"],dialog[open]'))return
+  if(tab.value==='shelf'&&!detail.value&&!busy.value&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&
+    !(e.target as Element)?.closest('input,textarea,select,[contenteditable],.app-select,.app-select-menu')){
+    if(e.key.toLowerCase()==='a'&&visible.value.length){
+      e.preventDefault()
+      organizing.value=true
+      anchor.value=''
+      selected.value=visible.value.map(c=>c.id)
+      return
+    }
+    if(e.key.toLowerCase()==='z'&&lastMove.value){
+      e.preventDefault()
+      void undoOrganization()
+      return
+    }
+  }
+  if(e.ctrlKey&&e.key.toLowerCase()==='f'){
     const target=detail.value?document.querySelector<HTMLInputElement>('.cd-search input'):tab.value==='shelf'?findInput.value:document.querySelector<HTMLInputElement>('.cn-search input')
     if(target){e.preventDefault();target.focus();target.select()}
   }else if(e.key==='Escape'&&!(e.target instanceof HTMLInputElement)){
     if(detail.value)void back()
+    else if(filtersOpen.value)filtersOpen.value=false
     else if(organizing.value)reset()
-    else filtersOpen.value=false
   }
 }
 onMounted(()=>{
@@ -295,7 +333,8 @@ onMounted(()=>{
   void refresh()
   if(props.initialComicId)void read(props.initialComicId)
 })
-watch([status,q,sort,tagFilter,authorFilter,sourceFilter,serialFilter],()=>{
+watch(sort,()=>main.value?.scrollTo(0,0))
+watch([status,q,tagFilter,authorFilter,sourceFilter,serialFilter],()=>{
   selected.value=[]
   anchor.value=''
   main.value?.scrollTo(0,0)
@@ -315,8 +354,8 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
         <button class="primary" @click="showImport()"><Plus/>导入漫画</button></template>
     </div>
   </header>
-  <div v-if="error&&!modal" class="cm-error" role="alert">{{error}}<button class="icon" @click="error=''"><X/></button></div>
-  <div v-if="(message||lastMove&&tab==='shelf'&&!detail)&&!modal" class="cm-toast cm-actions" role="status">
+  <div v-if="error&&!modal&&!batch" class="cm-error" role="alert">{{error}}<button class="icon" @click="error=''"><X/></button></div>
+  <div v-if="(message||lastMove&&tab==='shelf'&&!detail)&&!modal&&!batch" class="cm-toast cm-actions" role="status">
     <span v-if="message">{{message}}</span>
     <button v-if="lastMove&&tab==='shelf'&&!detail" :disabled="busy" @click="undoOrganization">撤销上次整理</button>
   </div>
@@ -420,27 +459,26 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
       </div>
     </div>
     <div v-if="organizing" class="cm-batch cm-actions" role="group" aria-label="批量整理漫画">
-      <button :disabled="!visible.length" @click="selectAll">{{visible.length&&selected.length===visible.length?'取消全选':'全选'}}</button>
-      <span aria-live="polite">已选 {{selected.length}} 部</span>
+      <strong aria-live="polite">已选 {{selected.length}} 部</strong>
+      <button :disabled="!visible.length||busy" @click="selectAll">{{visible.length&&selected.length===visible.length?'取消全选':'全选'}}</button>
       <template v-if="selected.length">
-        <button v-if="shelf==='trash'" @click="change(selected,{trashed:false})">恢复漫画</button>
+        <button v-if="shelf==='trash'" :disabled="busy" @click="change(selected,{trashed:false})">恢复漫画</button>
         <template v-else>
-          <AppSelect v-for="t in types" :key="t.key" :model-value="null" :label="'批量'+t.label"
-            :placeholder="t.label" :searchable="lists[t.key].length>6"
-            :options="[{value:'',label:'未'+t.label},...lists[t.key].map(n=>({value:n,label:n}))]"
-            @update:model-value="value=>change(selected,{[t.key]:value})"/>
-          <AppSelect :model-value="null" label="批量修改状态" placeholder="阅读状态"
-            :options="[{value:'want',label:'想看'},{value:'reading',label:'在看'},{value:'done',label:'已看完'}]"
-            @update:model-value="value=>change(selected,{status:value})"/>
-          <button @click="change(selected,{favorite:true})">收藏</button>
-          <button @click="change(selected,{favorite:false})">取消收藏</button>
-          <button class="cm-end" @click="change(selected,{trashed:true})"><Trash2/>移入回收站</button>
+          <button v-for="t in types" :key="t.key" :disabled="busy" @click="organize(t.key)">移至{{t.label}}</button>
+          <button :disabled="busy" @click="organize('status')">阅读状态</button>
+          <button v-if="picked.some(c=>!c.favorite)" :disabled="busy" @click="change(selected,{favorite:true})">收藏</button>
+          <button v-if="picked.some(c=>c.favorite)" :disabled="busy" @click="change(selected,{favorite:false})">取消收藏</button>
+          <button class="cm-remove" aria-label="移入回收站" title="移入回收站" :disabled="busy" @click="organize('trashed')"><Trash2/><span>移入回收站</span></button>
         </template>
       </template>
+      <button class="icon cm-end" aria-label="退出漫画整理" title="退出整理" :disabled="busy" @click="reset"><X/></button>
     </div>
     </div>
     <div v-if="over==='files'" class="cm-drop">松开即可预览漫画</div>
   </div>
+  <ComicBatchDialog v-if="batch" ref="batchDialog" :field="batch.field" :items="batch.items" :busy="busy"
+    :folders="batchFolder?lists[batchFolder]:[]" :error="modal?'':error" @create="batchFolder&&newFolder(batchFolder)"
+    @close="closeBatch" @save="submitBatch"/>
   <ComicImport v-if="modal==='import'" ref="importer" :items="data" :categories="lists.category" :groups="lists.group_name" @close="closeModal" @finish="imported" @trash="locateTrash"/>
   <FolderEditor v-else-if="modal==='folder'" v-model="form.name" comic :kind="folderLabel"
     :original="form.previous" :hint="'每部漫画只能属于一个'+folderLabel+'。可从全部漫画拖动封面来整理。'"
