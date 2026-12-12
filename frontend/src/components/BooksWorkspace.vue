@@ -13,6 +13,7 @@ import ShelfViewPicker from './ShelfViewPicker.vue'
 import ShelfFilter from './ShelfFilter.vue'
 import {cycleDialogFocus,revealItem,useShelfLayout} from '../shelf_layout'
 import BookShelfImport from './BookShelfImport.vue'
+import BookGroupPicker from './BookGroupPicker.vue'
 import BookVersions from './BookVersions.vue'
 import BookDetails from './BookDetails.vue'
 import BookMetadata from './BookMetadata.vue'
@@ -91,7 +92,22 @@ async function deleteGroup(){
   groupBusy.value=true;groupError.value=''
   try{const id=editingGroup.value.id;await api('/books/groups/'+idPath(id)+'/delete',{generation:props.generation});if(selectedGroup.value===id)selectedGroup.value='all';await load();groupDialog.value=false;notice.value='分组已删除，书籍仍保留在书架中。'}catch(e){groupError.value=fail(e)}finally{groupBusy.value=false}
 }
-function edit(book:Book){if(showTrash.value||book.removed||trashBusy.value)return;editError.value='';coverNotice.value='';editing.value=book;editTitle.value=book.title;editAuthor.value=book.author;editCategory.value=book.category_id||'';editStatus.value=book.status;editGroups.value=[...book.group_ids];void nextTick(()=>editTitleInput.value?.focus())}
+const titleLength=computed(()=>Array.from(editTitle.value.trim()).length)
+const authorLength=computed(()=>Array.from(editAuthor.value.trim()).length)
+const titleProblem=computed(()=>!titleLength.value?'请输入书名':titleLength.value>200?'书名超出 '+(titleLength.value-200)+' 个字':'')
+const authorProblem=computed(()=>authorLength.value>200?'作者超出 '+(authorLength.value-200)+' 个字':'')
+function edit(book:Book){
+  if(showTrash.value||book.removed||trashBusy.value)return
+  editError.value=''
+  coverNotice.value=''
+  editing.value=book
+  editTitle.value=book.title
+  editAuthor.value=book.author
+  editCategory.value=book.category_id||''
+  editStatus.value=book.status
+  editGroups.value=[...book.group_ids]
+  void nextTick(()=>editTitleInput.value?.focus())
+}
 function closeEdit(){if(!busy.value&&!coverBusy.value&&!trashBusy.value)editing.value=null}
 async function updateCover(reset=false){
   if(!editing.value||coverBusy.value||busy.value)return
@@ -104,7 +120,22 @@ async function updateCover(reset=false){
     coverNotice.value=reset?'已恢复默认封面。':'封面已保存。';emit('changed')
   }catch(e){editError.value=fail(e)}finally{coverBusy.value=false}
 }
-async function saveBook(){if(!editing.value||busy.value||coverBusy.value)return;busy.value=true;editError.value='';try{await api('/books/'+idPath(editing.value.id)+'/update',{generation:props.generation,title:editTitle.value,author:editAuthor.value,category_id:editCategory.value||null,status:editStatus.value,group_ids:editGroups.value});editing.value=null;await load();emit('changed')}catch(e){editError.value=fail(e)}finally{busy.value=false}}
+async function saveBook(){
+  if(!editing.value||busy.value||coverBusy.value||trashBusy.value||titleProblem.value||authorProblem.value)return
+  busy.value=true
+  editError.value=''
+  try{
+    const saved=await api<Book>('/books/'+idPath(editing.value.id)+'/update',{
+      generation:props.generation,title:editTitle.value.trim(),author:editAuthor.value.trim(),
+      category_id:editCategory.value||null,status:editStatus.value,group_ids:editGroups.value
+    })
+    books.value=books.value.map(book=>book.id===saved.id?saved:book)
+    editing.value=null
+    await load()
+    emit('changed')
+  }catch(e){editError.value=fail(e)}
+  finally{busy.value=false}
+}
 function removedDate(book:Book){return book.removed_at?new Date(book.removed_at).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})+' 移入':'已移入回收站'}
 function removedTime(book:Book){return book.removed_at?new Date(book.removed_at).toLocaleString('zh-CN'):'移入时间未记录'}
 function requestRemove(items:Book[]){
@@ -606,7 +637,8 @@ function drop(e:DragEvent){
 function keypress(e:KeyboardEvent){
   if(bookId.value||e.defaultPrevented||e.isComposing||locked.value)return
   const el=e.target as HTMLElement
-  if(el.closest('dialog[open],.filter-sheet'))return
+  // 勾选项被移除、按钮变为禁用时，焦点可能暂时回到 body。交给最上层原生窗口处理 Esc。
+  if(document.querySelector('dialog[open]')||el.closest('.filter-sheet'))return
   if(el===searchInput.value){
     if(e.key==='Escape'&&search.value){e.preventDefault();search.value=''}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();searchInput.value?.select()}
@@ -616,8 +648,6 @@ function keypress(e:KeyboardEvent){
     resetDrag()
     if(removeTargets.value.length)cancelRemove()
     else if(groupDialog.value)closeGroup()
-    else if(editing.value)closeEdit()
-    else if(importer.value?.dialog)importer.value.close()
     else if(!modal.value){
       if(context.value||panel.value||menu.value){
         if(context.value)returnFromMenu()
@@ -946,7 +976,48 @@ defineExpose({open,refresh:load,flush})
     </FolderEditor>
     <dialog v-if="editing&&!removeTargets.length" v-shelf-modal class="books-modal books-edit-dialog books-cover-dialog"
       aria-modal="true" aria-label="编辑书籍" @cancel.prevent="closeEdit" @keydown.tab="cycleDialogFocus">
-      <header><h2>编辑书籍</h2><button aria-label="关闭编辑书籍" :disabled="busy||coverBusy" @click="closeEdit"><X/></button></header><div class="books-edit-body"><aside class="books-cover-editor"><Cover class="books-cover-preview" :book="{...editing,title:editTitle.trim()||editing.title,author:editAuthor.trim()}"/><button :disabled="coverBusy||busy" @click="updateCover()"><Upload/>{{coverBusy?'正在处理…':'更换封面'}}</button><button class="books-cover-reset" :disabled="coverBusy||busy||!editing.cover_url" @click="updateCover(true)">恢复默认</button><p>封面单独保存，原始图片保留</p></aside><div class="books-edit-fields"><label>书名<input ref="editTitleInput" v-model="editTitle" :disabled="busy||coverBusy"></label><label>作者<input v-model="editAuthor" :disabled="busy||coverBusy"></label><label>分类<AppSelect v-model="editCategory" label="书籍分类" :disabled="busy||coverBusy" :options="categoryOptions"/></label><label>阅读状态<AppSelect v-model="editStatus" label="阅读状态" :disabled="busy||coverBusy" :options="[{value:'want',label:'想读'},{value:'reading',label:'在读'},{value:'read',label:'已读'}]"/></label><div v-if="groups.length" class="shelf-options"><span>分组</span><label v-for="g in groups" :key="g.id"><input type="checkbox" v-model="editGroups" :value="g.id" :disabled="busy||coverBusy">{{g.name}}</label></div><small>{{editing.format.toUpperCase()}} · 本机书籍</small></div></div><p v-if="editError" class="books-edit-feedback books-error" role="alert">{{editError}}</p><p v-if="coverNotice" class="books-edit-feedback books-muted" role="status">{{coverNotice}}</p><footer><button ref="editRemove" class="books-action" :disabled="busy||coverBusy||trashBusy" @click="requestRemove([editing])"><Trash2/>移入回收站</button><span class="books-grow"></span><button :disabled="busy||coverBusy||trashBusy" @click="closeEdit">取消</button><button class="primary" :disabled="busy||coverBusy||trashBusy||!editTitle.trim()" @click="saveBook">保存书籍</button></footer>
+      <header>
+        <h2>编辑书籍</h2>
+        <span>{{editing.format.toUpperCase()}} · 本机书籍</span>
+        <button aria-label="关闭编辑书籍" :disabled="busy||coverBusy" @click="closeEdit"><X/></button>
+      </header>
+      <div class="books-edit-body">
+        <aside class="books-cover-editor">
+          <Cover class="books-cover-preview" :book="{...editing,title:editTitle.trim()||editing.title,author:editAuthor.trim()}"/>
+          <button :disabled="coverBusy||busy" @click="updateCover()"><Upload/>{{coverBusy?'正在处理…':'更换封面'}}</button>
+          <button v-if="editing.cover_url" class="books-cover-reset" :disabled="coverBusy||busy" @click="updateCover(true)">恢复默认封面</button>
+          <p role="status">{{coverNotice||'封面更改会单独保存'}}</p>
+        </aside>
+        <div class="books-edit-fields">
+          <label>
+            <span>书名<small :class="{'field-error':titleProblem}" aria-live="polite">{{titleProblem||(titleLength>=160?titleLength+' / 200':'')}}</small></span>
+            <input ref="editTitleInput" v-model="editTitle" aria-label="书名" :aria-invalid="!!titleProblem" :disabled="busy||coverBusy" @keydown.enter="!$event.isComposing&&saveBook()">
+          </label>
+          <label>
+            <span>作者<small :class="{'field-error':authorProblem}" aria-live="polite">{{authorProblem||(authorLength>=160?authorLength+' / 200':'')}}</small></span>
+            <input v-model="editAuthor" aria-label="作者" :aria-invalid="!!authorProblem" :disabled="busy||coverBusy" placeholder="选填" @keydown.enter="!$event.isComposing&&saveBook()">
+          </label>
+          <div class="book-edit-pair">
+            <div>分类
+              <AppSelect v-model="editCategory" label="书籍分类" :disabled="busy||coverBusy" :options="categoryOptions" searchable/>
+            </div>
+            <div>阅读状态
+              <AppSelect v-model="editStatus" label="阅读状态" :disabled="busy||coverBusy"
+                :options="[{value:'want',label:'想读'},{value:'reading',label:'在读'},{value:'read',label:'已读'}]"/>
+            </div>
+          </div>
+          <div v-if="groups.length" class="book-edit-groups">分组
+            <BookGroupPicker v-model="editGroups" purpose="书籍" :groups="groups" :disabled="busy||coverBusy"/>
+          </div>
+        </div>
+      </div>
+      <p v-if="editError" class="books-edit-feedback field-error" role="alert">{{editError}}</p>
+      <footer>
+        <button ref="editRemove" class="books-action" :disabled="busy||coverBusy||trashBusy" @click="requestRemove([editing])"><Trash2/>移入回收站</button>
+        <span class="books-grow"></span>
+        <button :disabled="busy||coverBusy||trashBusy" @click="closeEdit">{{coverNotice?'放弃资料修改':'取消'}}</button>
+        <button class="primary" :disabled="busy||coverBusy||trashBusy||!!titleProblem||!!authorProblem" @click="saveBook">{{busy?'正在保存…':'保存书籍'}}</button>
+      </footer>
     </dialog>
     <div v-if="removeTargets.length" class="books-modal-backdrop" @click.self="cancelRemove"><section ref="removeDialog" class="books-modal books-group-dialog books-trash-dialog" role="dialog" aria-modal="true" aria-labelledby="books-remove-heading" tabindex="-1" @keydown="removeKey"><header><h2 id="books-remove-heading">移入回收站</h2><button aria-label="关闭移入回收站确认" :disabled="trashBusy" @click="cancelRemove"><X/></button></header><p class="books-group-confirm">确定将 {{removeTargets.length}} 本书籍移入回收站？</p><ul class="books-trash-names"><li v-for="book in removeTargets" :key="book.id">{{book.title}}</li></ul><p class="books-group-confirm">可从回收站恢复，原始文件、分类、分组和阅读记录会保留。</p><p v-if="removeError" class="books-group-confirm books-error" role="alert">{{removeError}}</p><footer><span class="books-grow"></span><button ref="removeCancel" :disabled="trashBusy" @click="cancelRemove">取消</button><button class="primary" :disabled="trashBusy" @click="removeBooks">{{trashBusy?'正在移入…':'确认移入回收站'}}</button></footer></section></div>
   </section>

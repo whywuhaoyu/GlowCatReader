@@ -7,6 +7,7 @@ import {api,native} from '../api'
 import {droppedBookPaths} from '../book_drop'
 import type {Book,BookGroup} from '../book_types'
 import AppSelect from './AppSelect.vue'
+import BookGroupPicker from './BookGroupPicker.vue'
 const props=defineProps<{generation:string;groups:BookGroup[];categories:{value:string;label:string}[]}>()
 const emit=defineEmits<{changed:[];locate:[id:string];imported:[ids:string[]];error:[message:string]}>()
 interface Row {
@@ -19,16 +20,8 @@ const encodings=[{value:'utf-8',label:'UTF-8'},{value:'utf-8-sig',label:'UTF-8�
 const dialog=ref(false),choosing=ref(false),scope=ref(false),depth=ref(1),category=ref(''),targetGroups=ref<string[]>([])
 const rows=ref<Row[]>([]),checked=ref(new Set<string>()),paths=ref<string[]>([]),error=ref(''),notice=ref(''),progress=ref('')
 const scanId=ref(''),pending=ref(false),cancelled=ref(false),encodingPath=ref(''),working=computed(()=>choosing.value||pending.value||!!encodingPath.value)
-const sheet=ref<HTMLDialogElement>(),groupDialog=ref<HTMLDialogElement>(),list=ref<HTMLElement>()
-const draft=ref<string[]>([]),groupQuery=ref(''),query=ref(''),expanded=ref('')
-
-const groupNames=computed(()=>props.groups.filter(g=>targetGroups.value.includes(g.id)).map(g=>g.name))
-const availableGroups=computed(()=>props.groups.filter(g=>normalize(g.name).includes(normalize(groupQuery.value))))
-function editGroups(){
-  draft.value=[...targetGroups.value]
-  groupQuery.value=''
-  groupDialog.value?.showModal()
-}
+const sheet=ref<HTMLDialogElement>(),list=ref<HTMLElement>()
+const query=ref(''),expanded=ref('')
 
 type Subset='all'|'issues'|'duplicates'|'ready'|'imported'
 const subset=ref<Subset>('all')
@@ -209,9 +202,7 @@ defineExpose({start,dialog,working,close,depths})
         <div v-if="scope">扫描范围<AppSelect v-model="depth" label="扫描范围" :options="depths"/></div>
         <div>目标分类<AppSelect v-model="category" label="导入分类" :options="categories" searchable/></div>
         <div v-if="groups.length">加入分组
-          <button aria-label="选择导入分组" aria-haspopup="dialog" :title="groupNames.join('、')" @click="editGroups">
-            <span>{{groupNames.length>1?groupNames.length+' 个分组':groupNames[0]||'不加入分组'}}</span><ChevronDown/>
-          </button>
+          <BookGroupPicker v-model="targetGroups" purpose="导入" :groups="groups" :disabled="working"/>
         </div>
       </div>
       <template v-if="!scope">
@@ -272,36 +263,19 @@ defineExpose({start,dialog,working,close,depths})
         <button v-else-if="checked.size" class="primary" :disabled="working" @click="save">导入 {{checked.size}} 本</button>
       </footer>
     </template>
-    <dialog ref="groupDialog" class="import-groups" :class="{searchable:groups.length>6}" aria-modal="true" aria-label="选择导入分组" @keydown.tab.stop="cycleDialogFocus">
-      <header><h2>加入分组</h2><span>已选 {{draft.length}} 个</span></header>
-      <label v-if="groups.length>6" class="import-find"><Search/><input v-model="groupQuery" type="search" aria-label="查找导入分组" placeholder="查找分组"></label>
-      <div>
-        <label v-for="g in availableGroups" :key="g.id">
-          <input v-model="draft" type="checkbox" :value="g.id" :disabled="draft.length>=200&&!draft.includes(g.id)">
-          <span :title="g.name">{{g.name}}</span>
-        </label>
-        <p v-if="!availableGroups.length">没有匹配的分组</p>
-      </div>
-      <footer>
-        <button class="quiet" :disabled="!draft.length" @click="draft=[]">清空选择</button>
-        <span class="books-grow"></span>
-        <button @click="groupDialog?.close()">取消</button>
-        <button class="primary" @click="targetGroups=[...draft];groupDialog?.close()">确认分组</button>
-      </footer>
-    </dialog>
   </dialog>
 </template>
 <style scoped>
-.shelf-import,.import-groups{
+.shelf-import{
   color:var(--ui-ink);background:var(--ui-control);padding:0;margin:auto;
   width:min(800px,calc(100vw - 36px));max-width:none;max-height:min(740px,calc(100dvh - 36px));
   overflow:hidden;border:1px solid var(--ui-line);border-radius:12px;box-shadow:0 16px 52px #0002;font-size:14px
 }
 .shelf-import.bulk{height:min(740px,calc(100dvh - 36px))}
 .shelf-import label{flex-direction:row;letter-spacing:normal;font-size:inherit;margin:0}
-.shelf-import[open],.import-groups[open]{display:flex;flex-direction:column}
-.shelf-import::backdrop,.import-groups::backdrop{background:#10181566}
-.shelf-import>:is(header,footer),.import-groups>:is(header,footer){display:flex;gap:10px;align-items:center;flex:none;padding:15px 22px}
+.shelf-import[open]{display:flex;flex-direction:column}
+.shelf-import::backdrop{background:#10181566}
+.shelf-import>:is(header,footer){display:flex;gap:10px;align-items:center;flex:none;padding:15px 22px}
 .shelf-import header h2{font-size:18px;margin:0}
 .shelf-import header>span,.shelf-import footer>span,.shelf-import>p,.import-state{color:var(--ui-muted);font-size:13px}
 .shelf-import>p{margin:0 22px 8px;max-height:50px;overflow:auto;overflow-wrap:anywhere}
@@ -314,14 +288,13 @@ defineExpose({start,dialog,working,close,depths})
 .import-state{display:flex;min-height:114px;justify-content:center;align-items:center;gap:12px}
 .import-target{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:0 22px 14px;gap:20px}
 .import-target>div{display:flex;gap:12px;align-items:center;white-space:nowrap;font-size:13px;color:var(--ui-muted)}
-.import-target>div>:is(button,.app-select){flex:1;min-width:0}
-.import-target button,.import-target :deep(.app-select-trigger),.import-details :deep(.app-select-trigger){
+.import-target>div>.app-select{flex:1;min-width:0}
+.import-target :deep(.app-select-trigger),.import-details :deep(.app-select-trigger){
   display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--ui-control);color:var(--ui-ink);
   min-height:34px;height:34px;font-size:13px;border:1px solid var(--ui-line);border-radius:6px;padding:0 10px
 }
-.import-target button span,.item-line :is(strong,small),.import-groups label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.import-target button svg{color:var(--ui-muted)}
-.import-tabs,.import-selection,.import-selection label,.import-groups label,.import-find{display:flex;align-items:center;gap:9px}
+.item-line :is(strong,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.import-tabs,.import-selection,.import-selection label,.import-find{display:flex;align-items:center;gap:9px}
 .import-tabs{padding:4px 22px 11px;gap:4px;border-bottom:1px solid var(--ui-line)}
 .shelf-import .import-tabs button{color:var(--ui-muted);border-radius:6px}
 .shelf-import .import-tabs button[aria-pressed=true]{background:color-mix(in srgb,var(--ui-accent) 10%,transparent);color:var(--ui-accent);font-weight:600}
@@ -351,13 +324,6 @@ defineExpose({start,dialog,working,close,depths})
 .import-details>div{display:flex;align-items:flex-start;gap:16px;background:var(--ui-surface);padding:12px;border-radius:6px}
 .import-details .app-select{width:152px;flex:none}
 .import-details>div>span{white-space:pre-wrap;color:var(--ui-ink);max-height:110px;overflow:auto;font-size:13px;flex:1}
-.import-groups{width:min(390px,92vw);max-height:min(530px,90dvh)}
-.import-groups .import-find{margin:0 22px 8px;flex:none}
-.import-groups.searchable{height:min(530px,90dvh)}
-.import-groups>div{flex:auto;overflow:auto;padding:0 12px 10px}
-.import-groups>div label{padding:9px 10px;border-radius:5px}
-.import-groups>div label:hover{background:var(--ui-surface)}
-.import-groups p{color:var(--ui-muted);margin:18px 10px}
 @media(max-height:600px){
   .shelf-import>:is(header,footer){padding-block:10px}
   .import-target{padding-bottom:8px}

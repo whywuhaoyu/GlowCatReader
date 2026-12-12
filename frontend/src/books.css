@@ -72,19 +72,41 @@
 .books-group-dialog input{width:100%;min-width:0}
 .books-group-dialog form>p,.books-group-confirm{margin:0 24px 20px;line-height:1.7}
 .books-group-confirm{margin-top:22px}
-.books-space .books-cover-dialog{width:min(680px,100%);max-width:680px}
-.books-edit-body{display:grid;grid-template-columns:172px minmax(0,1fr);gap:24px;padding:24px;overflow:auto;min-height:0}
-.books-cover-editor{display:flex;flex-direction:column;align-items:stretch;gap:8px;min-width:0;padding-right:20px;border-right:1px solid var(--ui-line)}
+.books-space .books-cover-dialog{width:min(690px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);border-radius:12px;background:var(--ui-control)}
+.books-cover-dialog>header{align-items:center;justify-content:flex-start;gap:12px;padding:18px 24px 12px}
+.books-cover-dialog>header>span{font-size:13px;color:var(--ui-muted)}
+.books-cover-dialog>header>button{margin-left:auto;padding:6px;min-height:30px}
+.books-edit-body{display:grid;grid-template-columns:168px minmax(0,1fr);align-items:start;gap:24px;padding:10px 24px 20px;overflow:auto;min-height:0}
+.books-cover-editor{display:flex;flex-direction:column;align-items:stretch;gap:9px;min-width:0;padding-right:22px;border-right:1px solid var(--ui-line)}
 .books-cover-editor .books-cover-preview{border-radius:5px}
-.books-cover-editor>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;border-radius:min(var(--radius-control),6px)!important}
-.books-cover-editor>button.books-cover-reset{border:0;background:transparent;color:var(--ui-muted);box-shadow:none}
-.books-cover-editor>p{margin:0;color:var(--ui-muted);font-size:11px;line-height:1.6}
-.books-edit-fields{display:grid;align-content:start;gap:16px;min-width:0}
-.books-edit-fields>label{display:grid;gap:7px;min-width:0}
-.books-edit-fields input,.books-edit-fields .app-select{width:100%;min-width:0}
-.books-edit-fields>small{color:var(--ui-muted)}
-.books-edit-feedback{margin:0 24px 16px;overflow-wrap:anywhere}
-@media(max-width:580px){.books-edit-body{grid-template-columns:minmax(0,1fr);padding:18px;gap:18px}.books-cover-editor{width:160px;justify-self:center;padding:0;border:0}}
+.books-cover-editor>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;font-size:13px;border-radius:min(var(--radius-control),6px)!important}
+.books-cover-editor>button.books-cover-reset{border:0;background:transparent;color:var(--ui-muted);box-shadow:none;min-height:24px;padding:1px}
+.books-cover-editor>p{margin:0;color:var(--ui-muted);font-size:12px;line-height:1.5;text-align:center}
+.books-edit-fields{display:grid;align-content:start;gap:13px;min-width:0;font-size:13px}
+.books-edit-fields>label,.book-edit-pair>div,.book-edit-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0;font-size:13px}
+.books-edit-fields>label>span{display:flex;align-items:baseline;justify-content:space-between}
+.books-edit-fields>label small{color:var(--ui-muted);font-size:12px}
+.books-cover-dialog .field-error{color:light-dark(#aa352b,#f69783)}
+.books-cover-dialog .books-edit-fields>label>input,.books-cover-dialog .books-edit-fields .app-select-trigger,.books-cover-dialog .pick-book-groups{
+  width:100%;min-width:0;min-height:35px;height:35px;font-size:14px;padding:0 10px;border-radius:6px
+}
+.books-cover-dialog .books-edit-fields>label>input[aria-invalid=true]{border-color:light-dark(#aa352b,#f69783)}
+.book-edit-pair{display:grid;grid-template-columns:minmax(0,3fr) minmax(128px,2fr);gap:14px}
+.books-edit-feedback{margin:0 24px 12px;overflow-wrap:anywhere;max-height:54px;overflow:auto;font-size:13px}
+.books-cover-dialog>footer{border-top:1px solid var(--ui-line);padding:13px 24px}
+.books-cover-dialog>footer>.books-action{display:inline-flex;align-items:center;gap:6px;color:var(--ui-muted);border:0;background:transparent}
+.books-cover-dialog>footer>.books-action:hover{color:light-dark(#aa352b,#f69783);background:var(--ui-hover)}
+@media(max-height:590px){
+  .books-cover-dialog>header{padding-block:11px 6px}
+  .books-edit-body{grid-template-columns:155px minmax(0,1fr);padding-block:6px 14px}
+  .books-cover-editor{gap:6px}
+  .books-edit-fields{gap:10px}
+  .books-cover-dialog>footer{padding-block:10px}
+}
+@media(max-width:580px){
+  .books-edit-body{grid-template-columns:minmax(0,1fr);padding:18px;gap:18px}
+  .books-cover-editor{width:160px;justify-self:center;padding:0;border:0}
+}
 .books-space .books-modal footer>label{flex-direction:row;align-items:center;gap:10px}
 .books-space .books-modal .app-select-trigger{border-radius:min(var(--radius-control),6px)!important}
 .books-space .books-menu{background:var(--ui-control);border-radius:min(var(--radius-control),6px)}
