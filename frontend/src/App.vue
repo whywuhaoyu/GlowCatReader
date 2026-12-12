@@ -184,8 +184,8 @@ onUnmounted(()=>{
       </main>
       <div class="tools-page" v-else-if="tab==='shelf'">
         <Books :use-rail="useRail" :key="generation+'-'+bookId" ref="view" :generation="generation" :initial-book-id="bookId" :assistant-before-close="async()=>{await assistant?.flush()}" @view-change="reading=$event">
-          <template #assistant="{book,chapter:pos,page,offset,selection,jump,close:hide,initialIntent}">
-            <BookAssistant v-if="book" ref="assistant" :generation="generation" bank-id="" :book="book" :chapter="pos" :page="page" :position-offset="offset" :selection="selection" :jump="jump" :close="hide" :initial-intent="initialIntent" @profile-changed="value=>Object.assign(book,value)" @model-settings="modelOpen=true" @writing="refs=>run(()=>go('writing','','',refs,book.id))"/>
+          <template #assistant="{book,chapter:pos,page,offset,selection,jump,close:hide,initialIntent,refreshNotes}">
+            <BookAssistant v-if="book" ref="assistant" :generation="generation" bank-id="" :book="book" :chapter="pos" :page="page" :position-offset="offset" :selection="selection" :jump="jump" :close="hide" :initial-intent="initialIntent" @note-saved="refreshNotes" @profile-changed="value=>Object.assign(book,value)" @model-settings="modelOpen=true" @writing="refs=>run(()=>go('writing','','',refs,book.id))"/>
           </template>
         </Books>
       </div>

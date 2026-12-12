@@ -417,7 +417,15 @@ async function setLeft(panel:'toc'|'bookmarks'|'notes'|'search'|'sessions'){
     focusOpenPanel('left')
   }catch(e){error.value=fail(e)}
 }
-async function loadRelatedNotes(){try{relatedNotes.value=await api<MaterialItem[]>('/workbench/books/'+encodeURIComponent(props.bookId)+'/notes')}catch(e){error.value=fail(e)}}
+let relatedLoad=0
+async function loadRelatedNotes(){
+  if(left.value!=='notes')return
+  const current=++relatedLoad
+  try{
+    const items=await api<MaterialItem[]>('/workbench/books/'+encodeURIComponent(props.bookId)+'/notes')
+    if(!disposed&&current===relatedLoad)relatedNotes.value=items
+  }catch(e){if(!disposed&&current===relatedLoad)error.value=fail(e)}
+}
 async function loadSessions(){try{sessions.value=(await api<{items:typeof sessions.value}>(path()+'/sessions')).items}catch(e){error.value=fail(e)}}
 async function loadFont(font:BookFont){
   if(fontFamilies[font.id])return
@@ -1358,7 +1366,7 @@ defineExpose({flush,jump})
       </div>
       <footer role="status">{{scopeBusy?'正在读取排版设置…':(scope==='book'?'仅本书':'全部书籍')+' · 设置自动保存到本机'}}</footer>
     </aside>
-    <aside v-if="right==='assistant'" ref="rightPane" class="book-reader-assistant" tabindex="-1" aria-label="阅读助手"><slot name="assistant" :book="book" :chapter="chapter" :page="page" :offset="analysisOffset" :selection="selection" :initial-intent="initialAssistantIntent" :jump="jump" :close="closeAssistant"><div class="book-side-empty">阅读助手正在准备中。</div></slot></aside>
+    <aside v-if="right==='assistant'" ref="rightPane" class="book-reader-assistant" tabindex="-1" aria-label="阅读助手"><slot name="assistant" :refreshNotes="loadRelatedNotes" :book="book" :chapter="chapter" :page="page" :offset="analysisOffset" :selection="selection" :initial-intent="initialAssistantIntent" :jump="jump" :close="closeAssistant"><div class="book-side-empty">阅读助手正在准备中。</div></slot></aside>
   </main>
   <section v-if="operationsOpen&&!isPdf" class="book-operation-popover" :aria-busy="scopeBusy" :inert="scopeBusy" role="region" aria-label="阅读操作与按键行为" @keydown.esc.stop="operationsOpen=false">
     <header><strong><Settings2/> 阅读操作与按键行为</strong><button aria-label="关闭阅读操作设置" title="关闭" @click="operationsOpen=false"><X/></button></header>

@@ -180,6 +180,28 @@ class LocalDesk(unittest.TestCase):
         self.assertFalse(any(item['enabled'] for item in self.get('/comics/sources')))
         self.assertEqual('paused', self.get('/comics/downloads')[0]['status'])
 
+    def test_book_note_append_retry_and_stale_revision(self):
+        path = self.root / '灯塔.txt'
+        path.write_text('第1章 灯塔\n\n邮船绕过一座小岛。', encoding='utf-8')
+        source = {'path': str(path), 'sha256': sha256(path.read_bytes()).hexdigest()}
+        book = self.send('/books/import', items=[source])['items'][0]['book']
+        notes = f"/workbench/books/{book['id']}/notes"
+        note = self.send(notes, request_id=str(uuid4()), version=book['sha256'],
+                         title='灯塔笔记', body='第一段')['material']
+        reading = f"/workbench/materials/{note['id']}/reading"
+        revision = self.get(reading)['note_revision']
+        request = dict(request_id=str(uuid4()), version=book['sha256'], title=note['title'],
+                       target_note_id=note['id'], expected_revision=revision, body='第二段')
+        result = self.send(notes, **request)
+        self.assertEqual(result, self.send(notes, **request))
+        stale = self.client.post('/api' + notes, json={**request, 'generation': self.generation,
+                                                        'request_id': str(uuid4()), 'body': '不应写入'})
+        self.assertEqual(stale.status_code, 409)
+        current = self.get(reading)
+        self.assertEqual('第一段\n\n第二段', current['body'])
+        self.assertEqual(revision + 1, current['note_revision'])
+        self.assertEqual([note['id']], [item['id'] for item in self.get(notes)])
+
     def test_book_formats(self):
         epub = self.root / '海岛.epub'
         with zipfile.ZipFile(epub, 'x') as book:
