@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import {BookOpen, ChevronRight, Pencil, X} from 'lucide-vue-next'
+import {BookOpen, ChevronRight, Pencil, Search, X} from 'lucide-vue-next'
 import {api} from '../api'
 import type {Book, BookDetail, BookGroup} from '../book_types'
 import {categoryOptions, type Category, type MaterialItem} from '../material_types'
 import {bookSummaries, formatBytes, groupNames, timeRead, type BookSummary} from '../book_extras'
 import {date} from '../types'
-import {recentTime} from '../book_shelf'
+import {normalize, recentTime} from '../book_shelf'
+import Cover from './Cover.vue'
 
 type Tab='info'|'sessions'|'bookmarks'|'notes'
 type Session={id:string;started_at:string;updated_at:string;duration_seconds:number}
@@ -15,17 +16,61 @@ const emit=defineEmits<{close:[];open:[id:string,page?:number,offset?:number,quo
 const dialog=ref<HTMLDialogElement>(),tab=ref<Tab>(props.initialTab||'info')
 const tabs={info:'书籍信息',sessions:'阅读记录',bookmarks:'书签',notes:'摘录与笔记'} as const
 const detail=ref<BookDetail & {sessions:Session[]}>(),summary=ref<BookSummary>(),notes=ref<MaterialItem[]>([])
-const loading=ref(false),coverMissing=ref(false),issues=ref<string[]>([]),retry=ref(0)
+const loading=ref(false),issues=ref<string[]>([]),retry=ref(0)
 const category=computed(()=>categoryOptions(props.categories).find(item=>item.id===props.book.category_id)?.path||'未分类')
 const sessions=computed(()=>detail.value?.sessions.filter(row=>row.duration_seconds>0)||[])
 const readingStatus={want:'想读',reading:'在读',read:'已读'}
 const lastRead=computed(()=>recentTime(props.book))
 const location=computed(()=>props.book.format==='pdf'?'第 '+props.book.state.page+' 页':chapterLabel(props.book.state.chapter))
-function chapterLabel(index:number){
-  return props.book.format==='pdf'?'第 '+(index+1)+' 页':detail.value?.chapters.find(row=>row.index===index)?.title||'第 '+(index+1)+' 章'
+const section=ref<HTMLElement>(),filterField=ref<HTMLInputElement>()
+const keywords=ref({bookmarks:'',notes:''})
+const criterion=computed(()=>tab.value==='bookmarks'||tab.value==='notes'?tab.value:null)
+const query=computed({
+  get:()=>criterion.value?keywords.value[criterion.value]:'',
+  set:(value:string)=>{if(criterion.value)keywords.value[criterion.value]=value}
+})
+const term=computed(()=>normalize(query.value))
+const labels=computed(()=>new Map(detail.value?.chapters.map(row=>[row.index,row.title])))
+const bookmarks=computed(()=>detail.value?.bookmarks.filter(item=>
+  !term.value||normalize(item.title+' '+chapterLabel(item.chapter)).includes(term.value))||[])
+const annotations=computed(()=>detail.value?.annotations.filter(item=>
+  !term.value||normalize(item.body+' '+item.quote+' '+chapterLabel(item.chapter)).includes(term.value))||[])
+const linkedNotes=computed(()=>notes.value.filter(item=>!term.value||normalize(item.title).includes(term.value)))
+const total=computed(()=>tab.value==='bookmarks'?detail.value?.bookmarks.length??0:
+  (detail.value?.annotations.length??0)+notes.value.length)
+const hits=computed(()=>tab.value==='bookmarks'?bookmarks.value.length:annotations.value.length+linkedNotes.value.length)
+const placeholder=computed(()=>tab.value==='bookmarks'?'搜索书签或章节':'搜索摘录、心得、章节或笔记名')
+const chapterLabel=(index:number)=>props.book.format==='pdf'?'第 '+(index+1)+' 页':labels.value.get(index)||'第 '+(index+1)+' 章'
+
+function clearQuery(){
+  query.value=''
+  filterField.value?.focus()
 }
-onMounted(()=>dialog.value?.showModal())
-onBeforeUnmount(()=>dialog.value?.close())
+function shortcuts(event:KeyboardEvent){
+  if(event.isComposing||event.defaultPrevented)return
+  if(event.key==='Escape'&&query.value){
+    event.preventDefault()
+    event.stopPropagation()
+    clearQuery()
+  }else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'&&filterField.value){
+    event.preventDefault()
+    event.stopPropagation()
+    filterField.value.select()
+  }
+}
+watch(query,()=>{if(section.value)section.value.scrollTop=0})
+const name=ref<HTMLElement>(),author=ref<HTMLElement>()
+const longTitle=ref(false),longAuthor=ref(false)
+const measure=new ResizeObserver(()=>{
+  if(name.value)longTitle.value=name.value.scrollHeight>name.value.clientHeight+1
+  if(author.value)longAuthor.value=author.value.scrollWidth>author.value.clientWidth+1
+})
+onMounted(()=>{
+  dialog.value?.showModal()
+  if(name.value)measure.observe(name.value)
+  if(author.value)measure.observe(author.value)
+})
+onBeforeUnmount(()=>{measure.disconnect();dialog.value?.close()})
 watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,onCleanup)=>{
   const controller=new AbortController(),signal=controller.signal
   onCleanup(()=>controller.abort())
@@ -35,7 +80,6 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
   detail.value=undefined
   summary.value=undefined
   notes.value=[]
-  coverMissing.value=false
   const [info,stats,linked]=await Promise.allSettled([
     api<BookDetail & {sessions:Session[]}>('/books/'+path,undefined,signal),
     bookSummaries(generation,[id],signal),
@@ -56,34 +100,45 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
 </script>
 
 <template>
-  <dialog ref="dialog" class="shelf-detail" aria-label="书籍详情" @cancel.prevent="emit('close')" @click.self="emit('close')">
+  <dialog ref="dialog" class="shelf-detail" aria-label="书籍详情" @keydown="shortcuts" @cancel.prevent="emit('close')" @click.self="emit('close')">
     <article>
       <header>
         <h2>书籍详情</h2>
         <button aria-label="关闭书籍详情" @click="emit('close')"><X/></button>
       </header>
       <div class="detail-top">
-        <div class="detail-cover">
-          <img v-if="book.cover_url&&!coverMissing" :src="book.cover_url" alt="书籍封面" @error="coverMissing=true">
-          <template v-else><span>{{book.title}}</span><small>{{book.format.toUpperCase()}}</small></template>
-        </div>
+        <Cover class="detail-cover" :book="book"/>
         <div>
-          <h3 :title="book.title">{{book.title}}</h3>
-          <p>{{book.author||'作者未知'}}</p>
-          <div class="detail-progress"><span>{{readingStatus[book.status]}}</span><progress max="100" :value="book.progress" aria-label="阅读进度"/>{{book.progress.toFixed(1)}}%</div>
-          <small>{{lastRead?location:'尚未打开'}}</small>
+          <h3 ref="name" :title="book.title">{{book.title}}</h3>
+          <p ref="author" :title="book.author">{{book.author||'作者未知'}}</p>
+          <div class="detail-progress">
+            <span>{{readingStatus[book.status]}}</span>
+            <progress max="100" :value="book.progress" aria-label="阅读进度"/>
+            <span>{{book.progress.toFixed(1)}}%</span>
+          </div>
+          <small :title="lastRead?location:''">{{lastRead?location:'尚未打开'}}</small>
         </div>
       </div>
       <nav aria-label="详情栏目">
         <button v-for="(label,key) in tabs" :key="key" :aria-pressed="tab===key" @click="tab=key">{{label}}</button>
       </nav>
-      <section :key="tab" :aria-label="tabs[tab]" tabindex="0">
+      <div v-if="criterion&&total" class="detail-search">
+        <div class="detail-field">
+          <Search aria-hidden="true"/>
+          <input ref="filterField" v-model="query" :aria-label="placeholder" :placeholder="placeholder"/>
+          <button v-if="query" aria-label="清空查找" @click="clearQuery"><X/></button>
+        </div>
+        <span aria-live="polite">{{term?hits+' / '+total:'共 '+total+' 条'}}</span>
+      </div>
+      <section ref="section" :key="tab" :aria-label="tabs[tab]" tabindex="0">
         <p v-if="loading" role="status">正在读取书籍信息…</p>
         <div v-else-if="issues.length" role="alert">
           <p v-for="issue in new Set(issues)" :key="issue">{{issue}}</p>
           <button @click="retry++">重新读取</button>
         </div>
         <dl v-if="tab==='info'">
+          <template v-if="longTitle"><dt>书名</dt><dd>{{book.title}}</dd></template>
+          <template v-if="longAuthor"><dt>作者</dt><dd>{{book.author}}</dd></template>
           <dt>分类</dt><dd>{{category}}</dd>
           <dt>分组</dt><dd>{{groupNames(book,groups)}}</dd>
           <dt>格式</dt><dd>{{book.format.toUpperCase()}} · {{summary?.chapter_count??book.chapter_count}} {{book.format==='pdf'?'页':'章'}}<template v-if="summary"> · {{formatBytes(summary.size_bytes)}}</template></dd>
@@ -103,24 +158,34 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
           <div v-for="item in sessions" :key="item.id" class="detail-session"><time>{{date(item.started_at,'compact')}}</time><strong>{{timeRead(item.duration_seconds)}}</strong></div>
           <p v-if="detail&&!sessions.length">还没有阅读记录。</p>
         </template>
+        <p v-else-if="term&&!hits" class="detail-empty">没有匹配的{{tab==='bookmarks'?'书签':'摘录或笔记'}}。
+          <button @click="clearQuery">清空查找</button>
+        </p>
         <template v-else-if="tab==='bookmarks'">
-          <button v-for="item in detail?.bookmarks" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset)">
-            <span>{{item.title||chapterLabel(item.chapter)}}<small v-if="book.format!=='pdf'">章内位置 {{item.offset+1}}</small><small>{{date(item.created_at,'compact')}}</small></span><ChevronRight/>
+          <button v-for="item in bookmarks" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset)">
+            <span>
+              <strong :title="item.title">{{item.title||chapterLabel(item.chapter)}}</strong>
+              <small>{{chapterLabel(item.chapter)}}<template v-if="book.format!=='pdf'&&item.offset"> · 章内位置 {{item.offset+1}}</template> · {{date(item.created_at,'compact')}}</small>
+            </span><ChevronRight/>
           </button>
-          <p v-if="detail&&!detail.bookmarks.length">还没有书签。</p>
+          <p v-if="detail&&!detail.bookmarks.length" class="detail-empty">还没有书签。阅读时可以把想重读的位置加入书签。</p>
         </template>
         <template v-else>
-          <template v-if="notes.length">
+          <template v-if="linkedNotes.length">
             <h4>关联笔记</h4>
-            <button v-for="item in notes" :key="item.id" class="detail-link" @click="emit('open-material',item.id)">
-              <span>{{item.title}}<small>{{date(item.updated_at,'compact')}}</small></span><ChevronRight/>
+            <button v-for="item in linkedNotes" :key="item.id" class="detail-link" @click="emit('open-material',item.id)">
+              <span><strong :title="item.title">{{item.title}}</strong><small>{{date(item.updated_at,'compact')}}</small></span><ChevronRight/>
             </button>
           </template>
-          <h4 v-if="detail?.annotations.length">书中摘录</h4>
-          <button v-for="item in detail?.annotations" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset,item.quote)">
-            <span><strong v-if="item.body">{{item.body}}</strong>{{item.quote}}<small>{{chapterLabel(item.chapter)}} · {{date(item.created_at,'compact')}}</small></span><ChevronRight/>
+          <h4 v-if="annotations.length">书中摘录</h4>
+          <button v-for="item in annotations" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset,item.quote)">
+            <span>
+              <strong v-if="item.body">{{item.body}}</strong>
+              <span class="quote">{{item.quote}}</span>
+              <small>{{chapterLabel(item.chapter)}} · {{date(item.created_at,'compact')}}</small>
+            </span><ChevronRight/>
           </button>
-          <p v-if="detail&&!issues.length&&!detail.annotations.length&&!notes.length">还没有摘录或关联笔记。</p>
+          <p v-if="detail&&!issues.length&&!total" class="detail-empty">还没有摘录或关联笔记。阅读时选中一段文字，就可以摘录。</p>
         </template>
       </section>
       <footer>
@@ -134,48 +199,78 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
 <style scoped>
 .shelf-detail {
   color:var(--ui-ink);background:var(--ui-control);padding:0;border:0;
-  width:min(430px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;
+  width:min(460px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;
   margin:0 0 0 auto;box-shadow:-8px 0 28px #0002;overflow:hidden;
   font:inherit;overflow-wrap:anywhere
 }
 .shelf-detail::backdrop {background:rgb(0 0 0 / 18%)}
-article {display:flex;flex-direction:column;height:100%;min-height:0;overflow:auto}
-header,footer,nav,.detail-top,.detail-stats,.detail-session,.detail-progress,.detail-link {
+article {display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden;font-size:14px;--gutter:24px}
+header,footer,nav,.detail-top,.detail-stats,.detail-session,.detail-progress,.detail-link,.detail-search,.detail-search .detail-field {
   display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none
 }
-header,footer {padding:12px 20px}
-header button,nav button,.detail-link {border:0;background:transparent;color:var(--ui-muted)}
+header,footer {padding:12px var(--gutter)}
+header button,nav button,.detail-link,.detail-search button {border:0;background:transparent;color:var(--ui-muted)}
+header button,.detail-search button{display:grid;place-items:center;width:30px;height:30px;flex:none;padding:0}
+header button:hover,.detail-search button:hover {background:var(--ui-surface);color:var(--ui-ink)}
+svg {width:16px;height:16px;flex:none}
 h2,h3,h4,p,dl,dd {margin:0}
-h2,h3 {font-size:1.22em;line-height:1.5}
+h2 {font-size:15px;line-height:1.5}
+h3 {line-height:1.42;font-size:18px}
 p,small,dt {color:var(--ui-muted);line-height:1.6}
-small {display:block;font-size:.92em}
-.detail-top {align-items:flex-start;padding:4px 20px 20px;gap:18px}
-.detail-top>div:last-child {flex:1;display:grid;gap:6px;min-width:0}
-.detail-top :is(h3,p,small) {max-height:4.5em;overflow:auto}
-.detail-cover {
-  width:88px;height:124px;background:var(--ui-surface);border:1px solid var(--ui-line);
-  border-left:5px solid var(--ui-line);border-radius:4px;overflow:hidden;
-  display:flex;flex-direction:column;justify-content:space-between;flex:none
-}
-.detail-cover img {width:100%;height:100%;object-fit:contain}
-.detail-cover span,.detail-cover small {padding:8px;overflow:hidden}
-.detail-progress {gap:8px;font-variant-numeric:tabular-nums}
-progress {flex:1;min-width:0;height:7px;accent-color:var(--ui-accent)}
-nav {gap:2px;border-block:1px solid var(--ui-line);padding:4px 10px}
-nav button {flex:1;padding-inline:3px;white-space:nowrap}
-nav button[aria-pressed=true] {background:var(--ui-surface);color:var(--ui-ink);font-weight:600}
-section {flex:1;min-height:100px;overflow:auto;padding:18px 20px;overscroll-behavior:contain}
-section>p,[role=alert],h4 {margin-block:0 12px}
-dl {display:grid;grid-template-columns:max-content 1fr;gap:14px 22px;line-height:1.6}
+small {display:block;font-size:12px}
+.detail-top {padding:6px var(--gutter) 14px;gap:19px;justify-content:flex-start}
+.detail-top>div {flex:1;min-width:0}
+.detail-top :is(p,small),.detail-link small {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.detail-top p {font-size:13px;margin-top:4px}
+.detail-top h3,.detail-link strong,.quote {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.detail-top :is(h3,p,small),dd {user-select:text}
+.detail-top .detail-cover {width:82px;border-radius:3px}
+.detail-progress {gap:10px;font-size:12px;font-variant-numeric:tabular-nums;margin:12px 0 2px}
+progress {flex:1;min-width:0;height:4px;border:0;appearance:none;border-radius:4px;overflow:hidden}
+progress::-webkit-progress-bar {background:var(--ui-line)}
+progress::-webkit-progress-value {background:var(--ui-accent)}
+nav {gap:18px;border-bottom:1px solid var(--ui-line);padding-inline:var(--gutter);justify-content:flex-start}
+nav button {font-size:14px;white-space:nowrap;padding:0 2px;height:40px;border-radius:0;position:relative}
+nav button:hover,nav button[aria-pressed=true] {background:none;color:var(--ui-accent)}
+nav button[aria-pressed=true] {font-weight:600}
+nav button[aria-pressed=true]::after {content:"";height:2px;background:currentColor;position:absolute;inset:auto 0 -1px}
+.detail-search {padding:14px var(--gutter) 6px;font-size:12px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.detail-search .detail-field {flex:1;min-width:0;border-radius:7px;gap:8px;padding:1px 3px 1px 10px;background:var(--ui-surface);border:1px solid var(--ui-line)}
+.detail-search .detail-field:focus-within {border-color:var(--ui-accent)}
+.detail-search input {flex:1;min-width:0;height:30px;min-height:0;font:inherit;font-size:13px;background:transparent;color:var(--ui-ink);padding:0;border:0;box-shadow:none;outline:none}
+section {flex:1;min-height:0;overflow:auto;padding:18px var(--gutter);overscroll-behavior:contain;scrollbar-width:thin}
+.detail-search+section {padding-top:4px}
+section>p,[role=alert] {margin-block:0 12px}
+.detail-empty {font-size:13px;margin-top:16px}
+.detail-empty button {color:var(--ui-accent);padding:2px 0;border:0;background:none}
+dl {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:14px 22px;line-height:1.65}
+dt {font-size:13px}
+h4 {color:var(--ui-muted);font-size:12px;margin-top:8px;font-weight:500}
 .detail-stats {align-items:stretch;padding:14px 10px;background:var(--ui-surface);border-radius:var(--radius-control);margin-bottom:14px}
 .detail-stats>div {flex:1;text-align:center}
 .detail-stats strong {display:block;margin-top:5px}
 .detail-session,.detail-link {padding:12px 0;border-bottom:1px solid var(--ui-line);border-radius:0}
-.detail-link {width:100%;text-align:left;white-space:normal;line-height:1.65;color:var(--ui-ink)}
-.detail-link span {min-width:0;overflow-wrap:anywhere;white-space:pre-line}
-.detail-link small,.detail-link strong {display:block;margin-block:4px}
+.detail-link {width:100%;font-size:14px;text-align:left;white-space:normal;line-height:1.6;color:var(--ui-ink)}
+.detail-link>span {min-width:0;overflow-wrap:anywhere;white-space:pre-line}
+.detail-link svg {color:var(--ui-muted)}
+.detail-link strong {font-weight:600}
+.detail-link small,.detail-link strong+.quote {margin-top:4px}
 .detail-link:hover {background:var(--ui-surface)}
 .detail-link+h4 {margin-top:20px}
 footer {border-top:1px solid var(--ui-line)}
 footer button {display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1}
+@media (max-height:680px) {
+  article {--gutter:20px}
+  header,footer {padding-block:8px}
+  .detail-top {padding-block:2px 8px;gap:16px}
+  .detail-top .detail-cover {width:62px}
+  .detail-top h3 {font-size:16px;-webkit-line-clamp:1}
+  .detail-top p {margin-top:2px}
+  .detail-progress {margin-top:6px}
+  nav button {height:36px}
+  .detail-search {padding-top:10px}
+  section {padding-block:12px}
+  dl {row-gap:9px}
+  .detail-link {padding-block:9px}
+}
 </style>

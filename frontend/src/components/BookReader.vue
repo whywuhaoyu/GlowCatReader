@@ -5,6 +5,7 @@ import {api,native} from '../api'
 import type {ReaderPosition,ReaderSelection} from '../pdf_reader'
 import type {BookDetail,BookAnnotation,BookFont,BookGroup,BookMark,BookSelection,ChapterContent,ReaderSettings} from '../book_types'
 import type {MaterialItem} from '../material_types'
+import {normalize} from '../book_shelf'
 import {date} from '../types'
 import {defaultReaderSettings} from '../book_types'
 import {contrastRatio,readerThemes,toHexColor,type ReaderTheme} from '../reader_themes'
@@ -418,7 +419,6 @@ async function setLeft(panel:'toc'|'bookmarks'|'notes'|'search'|'sessions'){
 }
 async function loadRelatedNotes(){try{relatedNotes.value=await api<MaterialItem[]>('/workbench/books/'+encodeURIComponent(props.bookId)+'/notes')}catch(e){error.value=fail(e)}}
 async function loadSessions(){try{sessions.value=(await api<{items:typeof sessions.value}>(path()+'/sessions')).items}catch(e){error.value=fail(e)}}
-async function openMaterial(id:string){try{await flush();await setReaderFullscreen(false);emit('open-material',id)}catch(e){error.value=fail(e)}}
 async function loadFont(font:BookFont){
   if(fontFamilies[font.id])return
   const family='InkDeskBookFont'+font.id.replace(/[^a-zA-Z0-9]/g,'')
@@ -882,6 +882,9 @@ function readingWheel(event:WheelEvent){
 function readerKey(event:KeyboardEvent){
   if(event.defaultPrevented||event.isComposing)return
   if(removeNoteDialog.value?.open||finishDialog.value?.open)return
+  if(event.key==='Escape'&&left.value==='notes'&&noteQuery.value&&(event.target as HTMLElement)?.matches('.book-side-input')){
+    event.preventDefault();noteQuery.value='';return
+  }
   if(modal.value==='annotation'&&event.key==='Escape'){event.preventDefault();cancelAnnotation();return}
   if(!modal.value&&!document.querySelector('[aria-modal="true"],:popover-open')&&!(event.target as HTMLElement)?.closest('textarea,[contenteditable=true],.book-reader-assistant')){
     if(event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){
@@ -937,7 +940,10 @@ async function addBookmark(){
 const undoMark=ref<BookMark>(),annotationBusy=ref(false),annotationError=ref('')
 const noteDraft=ref<BookSelection>(),noteId=ref(''),noteQuery=ref(''),removeNote=ref<BookAnnotation>()
 const removeNoteDialog=ref<HTMLDialogElement>(),noteDialog=ref<HTMLDialogElement>()
-const matchingNotes=computed(()=>book.value?.annotations.filter(item=>[item.quote,item.body,book.value?.chapters[item.chapter]?.title].join(' ').toLowerCase().includes(noteQuery.value.trim().toLowerCase()))||[])
+const noteTerm=computed(()=>normalize(noteQuery.value))
+const matchingNotes=computed(()=>book.value?.annotations.filter(item=>!noteTerm.value||
+  normalize([item.quote,item.body,book.value?.chapters[item.chapter]?.title].join(' ')).includes(noteTerm.value))||[])
+const matchingRelated=computed(()=>relatedNotes.value.filter(item=>!noteTerm.value||normalize(item.title).includes(noteTerm.value)))
 let undoTimer:number,noteTimer:number,noteRequest=''
 const searched=ref('')
 watch(notice,value=>{
@@ -1243,7 +1249,7 @@ defineExpose({flush,jump})
         </div>
       </template>
       <template v-else-if="left==='notes'">
-        <input v-model="noteQuery" type="search" class="book-side-input" aria-label="搜索本书摘录" placeholder="搜索摘录、心得或章节"/>
+        <input v-model="noteQuery" type="search" class="book-side-input" aria-label="搜索本书摘录" placeholder="搜索摘录、心得、章节或笔记名"/>
         <button class="book-side-add" :disabled="!book.annotations.length" @click="exportNotes">导出全部摘录为 Markdown</button>
         <div class="book-side-list">
           <div class="book-side-heading">阅读摘录 · {{matchingNotes.length}}</div>
@@ -1253,9 +1259,9 @@ defineExpose({flush,jump})
             <button aria-label="编辑心得" @click="editNote(item)"><Highlighter/></button>
             <button aria-label="删除摘录" @click="requestDeleteNote(item)"><X/></button>
           </div>
-          <div class="book-side-heading">关联笔记</div>
-          <div v-if="!relatedNotes.length" class="book-side-empty">暂无关联笔记。</div>
-          <button v-for="item in relatedNotes" :key="item.id" @click="openMaterial(item.id)"><strong>{{item.title}}</strong><small>{{date(item.updated_at,'date')}}</small></button>
+          <div class="book-side-heading">关联笔记 · {{matchingRelated.length}}</div>
+          <div v-if="!matchingRelated.length" class="book-side-empty">{{noteTerm?'没有匹配的笔记。':'暂无关联笔记。'}}</div>
+          <button v-for="item in matchingRelated" :key="item.id" @click="emit('open-material',item.id)"><strong>{{item.title}}</strong><small>{{date(item.updated_at,'date')}}</small></button>
         </div>
       </template>
       <template v-else-if="left==='sessions'"><div v-if="!sessions.length" class="book-side-empty">暂无阅读记录。</div><div v-else class="book-side-list"><div v-for="item in sessions" :key="item.id" class="book-side-entry"><span>{{date(item.started_at,'full')}}<small>阅读约 {{Math.floor(item.duration_seconds/60)}} 分钟</small></span></div></div></template>

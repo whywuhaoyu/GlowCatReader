@@ -139,8 +139,43 @@ async function test() {
     await page.keyboard.press('Escape')
     await more.click()
     assert.equal(await menuTitle.innerText(), originalTitle)
-    await click('书籍详情')
-    await page.locator('dialog.shelf-detail').waitFor()
+
+    // 保存一条关联笔记，再从详情里查找。预览按纯文本显示，退出时保留搜索和焦点。
+    {
+      const detail = page.locator('dialog.shelf-detail')
+      const generation = (await (await page.request.get(origin + '/api/bootstrap')).json()).generation
+      const bookId = await firstBook.getAttribute('data-book')
+      const endpoint = origin + '/api/books/' + bookId
+      const book = await (await page.request.get(endpoint)).json()
+      const mark = await page.request.post(endpoint + '/annotations', {
+        data: { generation, chapter: 0, offset: 0, quote: '候船室', body: '想重读这一段' }
+      })
+      assert(mark.ok())
+      const annotation = (await (await page.request.get(endpoint)).json()).annotations.find(item => item.body === '想重读这一段')
+      const body = '船已靠岸。\n\n<em>给自己留的笔记</em>'
+      const saved = await page.request.post(origin + '/api/workbench/books/' + bookId + '/notes', {
+        data: { generation, annotation_id: annotation.id, request_id: require('node:crypto').randomUUID(),
+          version: book.sha256, title: '码头上的信', body }
+      })
+      assert(saved.ok())
+      await click('书籍详情')
+      await detail.waitFor()
+      await detail.getByRole('button', { name: '摘录与笔记' }).click()
+      const input = detail.locator('.detail-search input')
+      await input.fill('《码头》')
+      const target = detail.locator('.detail-link')
+      await target.click()
+      const text = page.locator('dialog.book-note-preview section')
+      await text.filter({ hasText: '船已靠岸' }).waitFor()
+      assert.equal(await text.textContent(), body)
+      assert.equal(await text.locator('em').count(), 0)
+      await page.keyboard.press('Escape')
+      assert(await target.evaluate(focused))
+      assert.equal(await input.inputValue(), '《码头》')
+      await page.keyboard.press('Escape')
+      assert.equal(await input.inputValue(), '')
+      assert.equal(await target.count(), 2)
+    }
     await page.keyboard.press('Escape')
     await page.locator('dialog.shelf-detail').waitFor({ state: 'hidden' })
     assert(await more.evaluate(focused))

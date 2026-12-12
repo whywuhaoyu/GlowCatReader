@@ -16,6 +16,7 @@ import BookShelfImport from './BookShelfImport.vue'
 import BookGroupPicker from './BookGroupPicker.vue'
 import BookVersions from './BookVersions.vue'
 import BookDetails from './BookDetails.vue'
+import BookNotePreview from './BookNotePreview.vue'
 import BookMetadata from './BookMetadata.vue'
 import BookReader from './BookReader.vue'
 import AppSelect from './AppSelect.vue'
@@ -23,7 +24,8 @@ import '../books.css'
 import '../book-shelf.css'
 
 const props=defineProps<{useRail?:boolean;generation:string;initialBookId?:string;initialSourcePage?:number;initialSourceOffset?:number;initialAssistantIntent?:'question'|'outline'|'draft';assistantBeforeClose?:()=>Promise<void>}>()
-const emit=defineEmits<{changed:[];'open-material':[id:string];'view-change':[reading:boolean]}>()
+const emit=defineEmits<{changed:[];'view-change':[reading:boolean]}>()
+const noteId=ref('')
 const books=ref<Book[]>([]),trashBooks=ref<Book[]>([]),categories=ref<Category[]>([]),bookId=ref('')
 const trashBusy=ref(false),removeTargets=ref<Book[]>([]),removeError=ref('')
 const removeDialog=ref<HTMLElement>(),removeCancel=ref<HTMLButtonElement>(),editRemove=ref<HTMLButtonElement>()
@@ -688,7 +690,7 @@ defineExpose({open,refresh:load,flush})
 </script>
 
 <template>
-  <BookReader v-if="bookId" :key="bookId" ref="reader" :book-id="bookId" :generation="generation" :groups="groups" :initial-source-page="sourcePage" :initial-source-offset="sourceOffset" :initial-source-quote="sourceQuote" :initial-assistant-intent="initialAssistantIntent" :assistant-before-close="assistantBeforeClose" @back="back" @changed="emit('changed')" @open-material="id=>emit('open-material',id)">
+  <BookReader v-if="bookId" :key="bookId" ref="reader" :book-id="bookId" :generation="generation" :groups="groups" :initial-source-page="sourcePage" :initial-source-offset="sourceOffset" :initial-source-quote="sourceQuote" :initial-assistant-intent="initialAssistantIntent" :assistant-before-close="assistantBeforeClose" @back="back" @changed="emit('changed')" @open-material="noteId=$event">
     <template #assistant="slotProps"><slot name="assistant" v-bind="slotProps"/></template>
     <template #window-controls><slot name="window-controls"/></template>
   </BookReader>
@@ -903,7 +905,7 @@ defineExpose({open,refresh:load,flush})
       </template>
     </div>
     <BookShelfImport ref="importer" :generation="generation" :categories="categoryOptions" :groups="groups" @changed="refresh" @locate="locate" @error="msg=>error=msg" @imported="ids=>{imported=ids;switchShelf('imported')}"/>
-    <BookDetails v-if="detail" :book="detail" :initial-tab="detailTab" :groups="groups" :categories="categories" :generation="generation" @close="detail=null" @edit="b=>{detail=null;edit(b)}" @open="open" @open-material="id=>{detail=null;emit('open-material',id)}"/>
+    <BookDetails v-if="detail" :book="detail" :initial-tab="detailTab" :groups="groups" :categories="categories" :generation="generation" @close="detail=null" @edit="b=>{detail=null;edit(b)}" @open="open" @open-material="noteId=$event"/>
     <BookMetadata ref="metadataDialog" v-if="metadata.length" :books="metadata" :groups="groups" :categories="categories" :generation="generation" @close="metadata=[]" @changed="count=>{notice=count+' 本书籍信息已更新';refresh()}"/>
     <dialog v-if="assignment" ref="assignDialog" v-shelf-modal class="folder-editor shelf-assign"
       :aria-label="labels[assignment.action]" aria-modal="true" @cancel.prevent="closeAssignment" @keydown.tab="cycleDialogFocus">
@@ -1021,4 +1023,5 @@ defineExpose({open,refresh:load,flush})
     </dialog>
     <div v-if="removeTargets.length" class="books-modal-backdrop" @click.self="cancelRemove"><section ref="removeDialog" class="books-modal books-group-dialog books-trash-dialog" role="dialog" aria-modal="true" aria-labelledby="books-remove-heading" tabindex="-1" @keydown="removeKey"><header><h2 id="books-remove-heading">移入回收站</h2><button aria-label="关闭移入回收站确认" :disabled="trashBusy" @click="cancelRemove"><X/></button></header><p class="books-group-confirm">确定将 {{removeTargets.length}} 本书籍移入回收站？</p><ul class="books-trash-names"><li v-for="book in removeTargets" :key="book.id">{{book.title}}</li></ul><p class="books-group-confirm">可从回收站恢复，原始文件、分类、分组和阅读记录会保留。</p><p v-if="removeError" class="books-group-confirm books-error" role="alert">{{removeError}}</p><footer><span class="books-grow"></span><button ref="removeCancel" :disabled="trashBusy" @click="cancelRemove">取消</button><button class="primary" :disabled="trashBusy" @click="removeBooks">{{trashBusy?'正在移入…':'确认移入回收站'}}</button></footer></section></div>
   </section>
+  <BookNotePreview v-if="noteId" :id="noteId" @close="noteId=''"/>
 </template>
