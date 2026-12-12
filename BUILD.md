@@ -18,7 +18,7 @@ $env:PYTHONPATH = "$PWD\backend"
 $env:CARGO_TARGET_DIR = "$PWD\build\cargo"
 ```
 
-示例数据来自 `scripts/demo.py` 和 `examples/media`。正式程序不会在首次运行时导入演示书架。 本地库与本机模型不参与构建。
+演示内容来自 `scripts/demo.py` 和 `examples/media`，包括 6 本在读、6 本想读的书，一部示例漫画和两部写作样稿。主页演示的分类和分组在临时书库里另行整理。首次运行的正式书架为空，本地库与本机模型不参与构建。
 
 ## 2. 验证并构建
 

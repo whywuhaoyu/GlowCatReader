@@ -8,6 +8,12 @@ from fastapi.testclient import TestClient
 from inkdesk.app import create_app
 
 STORIES = {
+    '花影': ('柏舟', '母亲把最后一盆栀子花送给了楼下的理发师。', '从此每次经过那扇窗，我都能认出她打的结。'),
+    '寄往南方的信笺': ('陈南', '我在旧货摊买了一沓写好地址的信封。', '每到一个地方，就有一家人等在门外。'),
+    '松林深处': ('沈遥', '伐木人家的狗衔来一只小木船。', '可我们住的山上，连一条小溪也没有。'),
+    '最后一趟南行列车': ('顾和', '我把旧车票夹在书里，墨迹慢慢洇到下一页。', '下一站的名字恰好压住了那句再见。'),
+    '雪线': ('乔岁', '风吹开防雪帘，门外是一排邮差留下的脚印。', '来信只有两行字，说山下的梨花开了。'),
+    '长夜未央': ('宋岑', '每年最长的那个晚上，海边的小店都不关门。', '今晚柜台上多了一把钥匙。'),
     '长日短笺': ('云灯', '我把今年最长的一天抄在车票背面。', '旧书店一关门，屋檐下的雨便变得很轻。'),
     '山林手记': ('青石', '雨后第一次上山，我在溪边认出了昨天的脚印。', '溪流改道了。放在树下的铅笔盒却还在。'),
     '潮痕': ('方白', '城南渡口有一排被潮水漫过的台阶。', '第十九级上蹲着一只很老的猫。'),
@@ -46,7 +52,9 @@ def populate(client, assets):
         return response.json()
 
     generation = client.get('/api/bootstrap').json()['generation']
-    for n, (name, (author, first, second)) in enumerate(STORIES.items()):
+    # 未开始的书保留在“想读”，示例进度按书名绑定，调整排列不会改变续读章节。
+    positions = {'长日短笺': 1, '山林手记': 0, '潮痕': 3, '纸上山河': 2, '过了冬至': 4, '雾港来信': 6}
+    for name, (author, first, second) in STORIES.items():
         path = assets / (name + '.txt')
         pages = []
         for number, title in enumerate(CHAPTERS, 1):
@@ -59,9 +67,12 @@ def populate(client, assets):
             raise ValueError(imported.get('error', '导入失败'))
         book = imported['book']
         prefix = '/books/' + book['id']
-        send(prefix + '/update', dict(generation=generation, title=name, author=author, status='reading'))
+        status = 'reading' if name in positions else 'want'
+        send(prefix + '/update', dict(generation=generation, title=name, author=author, status=status))
+        if status == 'want':
+            continue
         send(prefix + '/open', dict(generation=generation))
-        chapter = min([1, 0, 3, 2, 4, 6][n], book['chapter_count'] - 1)
+        chapter = min(positions[name], book['chapter_count'] - 1)
         send(prefix + '/state', dict(generation=generation, chapter=chapter, offset=0,
              session_id=str(uuid4()), request_id=str(uuid4()), duration_seconds=12))
     for title, goal in [('海边旧事', '一间只在退潮时开门的裁缝铺。'), ('风走过的地方', '一张寄自明天的明信片。')]:

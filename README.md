@@ -14,13 +14,13 @@ Windows 桌面 · 私人书架 · 沉浸阅读 · 离线漫画 · 章节历史
 [![下载](https://img.shields.io/github/downloads/whywuhaoyu/InkDesk/total?label=downloads&style=flat-square&labelColor=252a25&color=6c5b7b)](https://github.com/whywuhaoyu/InkDesk/releases)
 [![许可](https://img.shields.io/badge/license-MIT-815f36?style=flat-square&labelColor=252a25)](LICENSE)
 
-[下载与安装](#下载与安装) · [小说阅读](#安静地读一本书) · [漫画](#在本机读漫画) · [原创写作](#从灵感写到成稿) · [使用说明](docs/使用说明.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/whywuhaoyu/InkDesk/issues)
+[下载与安装](#下载与安装) · [书架](#按你习惯的方式找书) · [小说阅读](#安静地读一本书) · [漫画](#在本机读漫画) · [原创写作](#从灵感写到成稿) · [使用说明](docs/使用说明.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/whywuhaoyu/InkDesk/issues)
 
 <br />
 
 <img src="docs/assets/hero-showcase.png" alt="光猫阅读最近页，从雾港来信第七章接着读，或回到最近写的故事" width="100%" />
 
-<sub>以下实机演示和 v0.1.0 下载包使用原名「闲卷」。更名后仍可使用原书库和备份。</sub>
+<sub>本页展示 main 分支在 Windows 上的实机画面。已发布的 v0.1.0 仍叫「闲卷」，尚未包含新版书架。更名后原书库和备份可继续使用。</sub>
 
 </div>
 
@@ -32,7 +32,15 @@ Windows 桌面 · 私人书架 · 沉浸阅读 · 离线漫画 · 章节历史
 
 第一次打开是空书架。可以从一份本地 TXT 开始，或直接新建作品。截图使用本项目的虚构小说、书封和示例漫画，不会写入你的书库。
 
-![按分类查看书封和阅读位置](docs/assets/bookshelf.png)
+## 按你习惯的方式找书
+
+记得封面，忘了书名？切到「纯封面」，每行摆几本由你定。想从一堆长书名里找出正在读的那本，切到「列表」看章节，或用「表格」对照作者、分类和进度。切换视图时，书架会尽量留住你刚看到的那本书。
+
+![在同一批书中切换宫格、纯封面、列表和表格，再按分组找书](docs/assets/shelf.gif)
+
+查看原图　[宫格](docs/assets/bookshelf.png) · [纯封面](docs/assets/shelf-covers.png) · [列表](docs/assets/shelf-list.png) · [表格](docs/assets/shelf-table.png)
+
+《雾港来信》可以放在「短篇小说」分类，同时加入「周末慢读」和「海边故事」两个分组。把封面拖到侧栏就能整理，选错了可以撤销。[整理和筛选书架](docs/使用说明.md#筛选书籍和漫画)
 
 ## 安静地读一本书
 
@@ -81,7 +89,7 @@ Windows 桌面 · 私人书架 · 沉浸阅读 · 离线漫画 · 章节历史
 
 ## 下载与安装
 
-1. 在 [GitHub Releases](https://github.com/whywuhaoyu/InkDesk/releases) 选择标有 **Pre-release** 的 v0.1.0，下载 `InkDesk-v0.1.0-windows-x64.zip` 和同版本的 `SHA256SUMS.txt` 校验文件。
+1. 在 [GitHub Releases](https://github.com/whywuhaoyu/InkDesk/releases) 选择标有 **Pre-release** 的 v0.1.0，下载 [Windows x64 压缩包](https://github.com/whywuhaoyu/InkDesk/releases/download/v0.1.0/InkDesk-v0.1.0-windows-x64.zip) 和同版本的 [SHA-256 校验文件](https://github.com/whywuhaoyu/InkDesk/releases/download/v0.1.0/InkDesk-v0.1.0-SHA256SUMS.txt)。
 2. 在 PowerShell 中执行下方命令，与校验文件中 ZIP 对应行的 SHA-256 比对。
 3. 把压缩包完整解压到新目录，保留 `backend` 和 `third-party`。启动 `InkDesk.exe`，程序会自动启动本机服务。
 
@@ -91,7 +99,7 @@ Get-FileHash .\InkDesk-v0.1.0-windows-x64.zip -Algorithm SHA256
 
 需要 Windows x64 和 Microsoft Edge WebView2 Runtime。发布包无需另装 Python、Node.js 或 Rust。预览版没有代码签名，第一次使用建议先试用示例，升级前请备份自己的数据。
 
-新库默认不启动外部来源和模型。希望试用图中书架的开发者，可以按构建说明在单独目录生成同一套演示内容。
+新库默认不启动外部来源和模型。希望试用图中的新版书架，可以[从源码构建](#从源码构建)，再按构建说明在单独目录生成演示书库。
 
 ## 从源码构建
 
