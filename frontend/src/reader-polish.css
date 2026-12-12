@@ -315,3 +315,46 @@
   padding: 7px 12px;
   color: var(--ui-muted);
 }
+
+/* 书页尺寸按正文宽度加两侧留白计算，竖线位于书页之外。 */
+.book-immersive .book-reading-surface::before { box-sizing: content-box; }
+.book-reader {
+  scrollbar-color: auto;
+  --ink: var(--ui-ink);
+  --heading: var(--ui-ink);
+  --line: var(--ui-line);
+  --quiet: var(--ui-muted);
+  --muted: var(--ui-muted);
+  --accent: var(--ui-accent);
+  --surface: var(--ui-control);
+  --selected: var(--ui-hover);
+  --panel: var(--ui-surface);
+  --font-ui: 'ReaderLatin', 'ReaderHans', 'Segoe UI', 'Microsoft YaHei UI', 'Segoe UI Symbol', sans-serif;
+  font-family: var(--font-ui);
+  line-height: 1.65;
+  color: var(--ui-ink);
+}
+:root:not([data-theme=dark]) .book-reader {
+  --ui-page: #fff;
+  --ui-control: #fff;
+  --ui-surface: #e7e8ea;
+  --ui-hover: #dddfe2;
+  --ui-ink: #191919;
+  --ui-muted: #65676b;
+  --ui-line: #d9d9d9;
+  --ui-accent: #111;
+  --ui-focus: #111;
+  --ui-on-accent: #fff;
+}
+:root[data-theme=dark] .book-reader {
+  --ui-page: #1a1b1e;
+  --ui-control: #33373d;
+  --ui-surface: #2a2d32;
+  --ui-hover: #373b42;
+  --ui-ink: #f1f2f4;
+  --ui-muted: #b3b8c1;
+  --ui-line: #555b65;
+  --ui-accent: #e5e8ed;
+  --ui-focus: #e5e8ed;
+  --ui-on-accent: #111;
+}

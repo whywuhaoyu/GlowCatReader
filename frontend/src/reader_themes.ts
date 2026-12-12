@@ -1,5 +1,5 @@
 export const readerThemes = [
-  { id: 'follow', label: '跟随', paper: 'var(--ink-paper)', ink: 'var(--ink-print)' },
+  { id: 'follow', label: '跟随', paper: 'var(--ui-page)', ink: 'var(--ui-ink)' },
   { id: 'paper', label: '纸色', paper: '#f7f4ed', ink: '#29251e' },
   { id: 'parchment', label: '羊皮', paper: '#ebd9bb', ink: '#413321' },
   { id: 'green', label: '护眼', paper: '#c6e6cf', ink: '#192b20' },

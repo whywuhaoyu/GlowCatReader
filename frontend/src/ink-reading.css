@@ -1,6 +1,4 @@
-/* 默认版心和资料栏。读者自行设置的纸色、字号和页宽优先。 */
-:root{--ink-paper:#edf2ef;--ink-print:#28342d}
-:root[data-theme=dark]{--ink-paper:#202723;--ink-print:#dce3da}
+/* 书架、漫画和作品编辑。书籍正文使用独立阅读样式。 */
 .ink-window{--ink-serif:"Source Han Serif SC","Noto Serif CJK SC","Songti SC","SimSun",serif}
 .ink-window .ink-lead p{font-family:var(--ink-serif);line-height:2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .ink-window :is(.ink-home,.ink-works) :is(h1,h2){font-family:var(--ink-serif);font-weight:650}
@@ -37,18 +35,6 @@
 .ink-window .books-grid .books-item-title button:first-child{font-weight:600;font-size:15px}
 .ink-window .books-grid .books-item-meta{font-size:13px}
 .ink-window .books-grid .books-item progress{height:2px}
-.ink-window .book-reader.reader-flat-paper .book-reading-surface,.ink-window .book-reader.reader-flat-paper .book-reader-main{background:var(--reader-paper)}
-.ink-window .book-reader.reader-flat-paper .book-paper{border:none;box-shadow:none}
-.ink-window .book-reader.reader-flat-paper :is(.book-reader-toolbar,.book-page-actions){background:var(--reader-paper);color:var(--reader-ink);border-color:transparent;box-shadow:none}
-.ink-window .book-reader .book-toolbar-title{font-size:14px;font-weight:500;max-width:34vw}
-.ink-window .book-reader .book-chapter>h1{font-family:var(--reader-font);font-size:1.46em;line-height:1.6;font-weight:600;text-align:left;margin:0 0 1.5em;padding:0}
-.ink-window .book-reader .book-chapter>h1 small{display:block;font:13px/1.8 var(--font-ui);margin-bottom:8px;opacity:.72}
-.ink-window .book-reader .book-paper:not(.is-paged) .book-chapter{padding-top:clamp(10px,4.2vh,56px)}
-.ink-window .book-reader.book-immersive .book-page-actions{left:50%;right:auto;max-width:865px;width:calc(100% - 56px);margin:0;padding-inline:0;translate:-50% 0}
-.ink-window .book-reader.book-immersive .book-page-actions .book-nav-arrow{border:0;background:transparent}
-.ink-window .book-reader.book-immersive .book-page-actions .book-progress-controls{min-width:0}
-.ink-window .book-reader.book-immersive .book-page-actions .book-progress-slider{accent-color:var(--ui-accent)}
-.ink-window .book-reader:not(.tools-open):not(.panel-open) .book-reader-toolbar{box-shadow:none}
 .ink-window .writing-studio{background:var(--ui-page);--writing-divider:var(--ui-line)}
 .ink-window .writing-top{height:53px;padding:0 20px;gap:18px;border-bottom:1px solid var(--ui-line);background:var(--ui-page)}
 .ink-window .writing-top h1{font:600 15px/1.5 var(--font-ui);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-left:16px;border-left:1px solid var(--ui-line)}
@@ -114,10 +100,4 @@
   .ink-window .books-space.shelf-space .books-grid[data-density=standard] .books-item{max-width:clamp(158px,13.2vw,221px)}
   .ink-window .books-space.shelf-space .books-grid[data-density=spacious]{grid-template-columns:repeat(auto-fill,minmax(310px,1fr))}
   .ink-window .books-space.shelf-space .books-grid[data-density=spacious] .books-item{max-width:235px}
-}
-@media(min-width:1150px){
-  .ink-window .book-reader.book-immersive .book-reader-toolbar .book-toolbar-title{
-    position:absolute;left:50%;translate:-50% 0;width:38%;max-width:38%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;pointer-events:none}
-  .ink-window .book-reader.book-immersive .book-quick-nav{margin-left:auto}
-  .ink-window .book-reader.book-immersive .book-reader-identity{flex:0 1 auto}
 }

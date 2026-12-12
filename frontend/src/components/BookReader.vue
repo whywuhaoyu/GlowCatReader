@@ -423,7 +423,7 @@ async function loadFont(font:BookFont){
   if(fontFamilies[font.id])return
   const family='InkDeskBookFont'+font.id.replace(/[^a-zA-Z0-9]/g,'')
   const face=new FontFace(family,'url('+JSON.stringify(font.url)+')')
-  await face.load();(document.fonts as FontFaceSet & {add:(font:FontFace)=>void}).add(face);fontFamilies[font.id]=family
+  await face.load();documentFonts.add(face);fontFamilies[font.id]=family
 }
 async function loadSystemFonts(requestAccess=false){
   if(systemFontBusy.value)return
@@ -449,6 +449,26 @@ async function loadSettings(){
   }else{notice.value='保存的导入字体不存在，已使用默认书刊字体。'}
   settings.font='default'
 }
+
+/** 只在阅读器内使用读者已导入的原版工具栏字形，不修改正文所选字体。 */
+function attachReaderFonts(items:BookFont[]){
+  const styles=[
+    ['Montserrat-Regular','ReaderLatin','100 500'],
+    ['Montserrat-Bold','ReaderLatin','600 900'],
+    ['Alibaba-PuHuiTi-Medium','ReaderHans','100 500'],
+    ['Alibaba-PuHuiTi-Bold','ReaderHans','600 900']
+  ]
+  for(const [name,family,weight] of styles){
+    const font=items.find(item=>item.name===name)
+    if(!font||toolbarFonts.some(face=>face.family===family&&face.weight===weight))continue
+    const face=new FontFace(family,'url('+JSON.stringify(font.url)+')',{weight,display:'swap'})
+    toolbarFonts.push(face)
+    documentFonts.add(face)
+  }
+}
+const documentFonts=document.fonts as FontFaceSet & Pick<Set<FontFace>,'add'|'delete'>
+const toolbarFonts:FontFace[]=[]
+onBeforeUnmount(()=>{for(const face of toolbarFonts)documentFonts.delete(face)})
 async function load(){
   loading.value=true;error.value=''
   try{
@@ -456,6 +476,7 @@ async function load(){
     const [detail,fonts]=await Promise.all([api<BookDetail>(path()),api<{items:BookFont[]}>('/books/fonts')])
     if(detail.format!=='pdf')await loadSystemFonts()
     book.value=detail;fontList.value=fonts.items
+    attachReaderFonts(fonts.items)
     const saved=await api<{book_settings:Partial<ReaderSettings>}>('/books/settings?book_id='+encodeURIComponent(props.bookId))
     scope.value=saved.book_settings&&Object.keys(saved.book_settings).length?'book':'global';await loadSettings()
     Object.assign(currentPosition,{chapter:detail.state.chapter,offset:detail.state.offset,page:detail.state.page,zoom:detail.state.zoom,scroll:detail.state.scroll})
@@ -1144,12 +1165,12 @@ defineExpose({flush,jump})
 <section class="book-reader" :class="[{'book-immersive':immersive,'tools-open':toolsOpen,'panel-open':panelOpen,'drawer-open':drawerOpen,'reader-flat-paper':!settings.paperShadow,'reader-dimmed':settings.brightness<100},'reader-theme-'+settings.theme]" :style="{...themeStyle,'--reader-width':settings.width+'px','--top-tools-height':topToolsHeight+'px','--bottom-tools-height':bottomToolsHeight+'px'}" @mouseup="selectionChanged" @pointermove="trackToolEdge" @pointerleave="pointerAtTools=false" @keydown.capture="revealKeyboardTools">
   <header ref="topTools" class="book-reader-toolbar" data-tauri-drag-region>
     <div class="book-reader-identity">
-      <button class="book-tool" title="返回书架" aria-label="返回书架" @click="goBack"><ArrowLeft/><span>返回</span></button>
+      <button class="book-tool" title="返回书架" aria-label="返回书架" @click="goBack"><ArrowLeft/><span v-if="!immersive">返回书架</span></button>
       <template v-if="immersive">
-        <strong class="book-toolbar-title" :title="book?.title">{{book?.title}}<template v-if="!isPdf&&content?.title">　·　{{content.title}}</template></strong>
+        <strong class="book-toolbar-title" :title="book?.title">{{book?.title}}</strong>
         <button class="book-tool" :class="{active:currentBookmark}" :disabled="bookmarkBusy||chapterLoading" :title="currentBookmark?'当前位置已有书签':'添加当前位置书签'" aria-label="添加当前位置书签" @click="addBookmark"><component :is="currentBookmark?BookmarkCheck:Bookmark"/></button>
         <button class="book-tool" :title="fullscreen?'退出全屏':'全屏阅读'" :aria-label="fullscreen?'退出全屏':'全屏阅读'" :aria-pressed="fullscreen" @click="toggleFullscreen"><component :is="fullscreen?Minimize:Maximize"/></button>
-        <div v-if="readerExtras.clock" class="book-reading-time" :title="book?.title"><span v-if="readerExtras.clock">{{clockTime}}</span><span v-else>本次阅读 {{Math.floor(sessionSeconds/60)}} 分钟</span><span title="根据本次持续阅读的速度估算">本章剩余 {{remainingTime}}</span></div>
+        <div class="book-reading-time" :title="book?.title"><span v-if="readerExtras.clock">{{clockTime}}</span><span v-else>本次阅读 {{Math.floor(sessionSeconds/60)}} 分钟</span><span title="根据本次持续阅读的速度估算">本章剩余 {{remainingTime}}</span></div>
       </template>
       <template v-else><span class="book-toolbar-separator"></span><strong>{{book?.title||'阅读书籍'}}</strong><span class="books-muted">{{book?.author}}</span></template>
     </div>
@@ -1167,7 +1188,7 @@ defineExpose({flush,jump})
     <div class="book-reader-tools book-window-tools">
       <button v-if="!isPdf" class="book-tool book-operations-trigger" :class="{selected:operationsOpen}" :aria-expanded="operationsOpen" aria-label="阅读操作" title="阅读操作" @click="operationsOpen=!operationsOpen"><MousePointer2/></button>
       <button v-if="!isPdf" class="book-tool" :class="{selected:right==='settings'}" :aria-expanded="right==='settings'" aria-label="排版" title="阅读选项 · 排版" @click="setRight('settings')"><Settings2/><span>排版</span></button>
-      <button class="book-tool" :class="{selected:right==='assistant'}" :aria-expanded="right==='assistant'" :aria-label="book?.assistant_mode==='fiction'?'阅读助手':book?.assistant_mode==='study'?'阅读助手':'阅读助手'" title="阅读助手" @click="setRight('assistant')"><MessageCircle/><span>{{book?.assistant_mode==='fiction'?'阅读助手':book?.assistant_mode==='study'?'阅读助手':'阅读助手'}}</span></button><slot name="window-controls"/>
+      <button class="book-tool" :class="{selected:right==='assistant'}" :aria-expanded="right==='assistant'" aria-label="阅读助手" title="阅读助手" @click="setRight('assistant')"><MessageCircle/><span>阅读助手</span></button><slot name="window-controls"/>
     </div>
   </header>
   <dialog ref="finishDialog" class="book-finish-dialog" aria-label="确认读完" @cancel.prevent="dismissFinish" @keydown.stop>
@@ -1243,7 +1264,7 @@ defineExpose({flush,jump})
     <div v-if="isPdf" class="book-pdf-host"><PdfReader ref="pdf" :initial-quote="initialSourceQuote" @lookup="rememberPdf" :book-directory-open="showLeft&&left==='toc'" @toggle-book-directory="setLeft('toc')" :url="'/api/books/'+encodeURIComponent(book.id)+'/file'" :title="book.title" :initial-state="pdfState" @state="pdfPosition" @selection="pdfSelection"/><div v-if="selection" class="book-pdf-selection book-selection-actions"><button @click="editNote()">添加摘录</button><button @click="copySelection">复制</button><button @click="right!=='assistant'&&setRight('assistant')">解释选文</button></div></div>
     <div v-else ref="readingSurface" class="book-reading-surface" :class="'theme-'+settings.theme" @click="togglePaperTools">
       <div ref="scroll" :inert="drawerOpen" :class="pageClass" :style="contentStyle" tabindex="0" aria-label="书籍正文" @wheel="readingWheel" @scroll="markPosition()" @load.capture="chapterMediaLoaded" @error.capture="chapterMediaLoaded">
-        <article v-if="content" class="book-chapter" :aria-busy="chapterLoading"><h1 v-if="showChapterHeading"><small>{{book?.title}}</small>{{content.title}}</h1><div v-if="settings.style==='original'&&content.original_css" v-html="'<style>'+content.original_css+'</style>'"></div><div ref="body" class="book-chapter-text book-epub-content" @click="clickText" @keydown.enter="activateLink" v-html="chapterHtml"></div></article>
+        <article v-if="content" class="book-chapter" :aria-busy="chapterLoading"><h1 v-if="showChapterHeading">{{content.title}}</h1><div v-if="settings.style==='original'&&content.original_css" v-html="'<style>'+content.original_css+'</style>'"></div><div ref="body" class="book-chapter-text book-epub-content" @click="clickText" @keydown.enter="activateLink" v-html="chapterHtml"></div></article>
         <div v-else-if="chapterLoading" class="books-empty">正在打开章节…</div>
         <div v-else class="books-empty"><button @click="load">重新打开章节</button></div>
       </div>
