@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Cover from "./Cover.vue"
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,Trash2,Upload,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
+import {FilePlus,Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,Trash2,Upload,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
 import {api,native} from '../api'
 import type {Category} from '../material_types'
 import type {Book,BookGroup} from '../book_types'
@@ -213,6 +213,10 @@ const tabs=computed(()=>[
   {id:'duplicates',label:'重复书籍',icon:Copy,n:duplicates.value.length},
   {id:'trash',label:'回收站',icon:Trash2,n:trashBooks.value.length}
 ] as const)
+const importTrigger=ref<HTMLButtonElement>()
+watch(()=>importer.value?.dialog,(open,previous)=>{
+  if(previous&&!open)void nextTick(()=>importTrigger.value?.focus({preventScroll:true}))
+})
 const locked=computed(()=>busy.value||trashBusy.value||coverBusy.value||groupBusy.value||!!importer.value?.working||!!folders.value?.busy)
 const modal=computed(()=>!!(editing.value||detail.value||metadata.value.length||groupDialog.value||removeTargets.value.length||folders.value?.dialog||importer.value?.dialog||assignment.value))
 const context=ref<{book:Book;x:number;y:number;batch:boolean;scrollTop:number;scrollLeft:number}|null>(null),selectedSet=computed(()=>new Set(selectedBooks.value))
@@ -505,7 +509,9 @@ function startImport(kind:'file'|'folder'|DragEvent,drop=''){
   const [type,id]=drop.split(':')
   const cat=type==='cat'?id:type==='group'?'':selectedCategory.value
   const group=type==='group'?id:type==='cat'?'':selectedGroup.value
-  void importer.value?.start(kind,['all','unclassified'].includes(cat)?'':cat,['all','ungrouped'].includes(group)?'':group,typeof kind==='string'?depth.value:1)
+  void importer.value?.start(kind,['all','unclassified'].includes(cat)?'':cat,['all','ungrouped'].includes(group)?'':group,typeof kind==='string'?depth.value:1).then(()=>{
+    if(typeof kind==='string'&&!importer.value?.dialog)void nextTick(()=>importTrigger.value?.focus({preventScroll:true}))
+  })
 }
 let suppress=0,expandTimer=0,origin:{x:number;y:number}|null=null
 function rememberOrigin(e:MouseEvent){
@@ -615,6 +621,7 @@ function keypress(e:KeyboardEvent){
     else if(!modal.value){
       if(context.value||panel.value||menu.value){
         if(context.value)returnFromMenu()
+        if(menu.value)importTrigger.value?.focus()
         panel.value=false;menu.value=false
       }
       else clearSelection()
@@ -672,11 +679,11 @@ defineExpose({open,refresh:load,flush})
           <Check v-if="organizing"/><CheckSquare v-else/>{{showTrash?(organizing?'完成选择':'批量选择'):(organizing?'完成整理':'整理书架')}}
         </button>
         <div v-if="!showTrash" class="books-import-wrap">
-          <button class="primary books-action" :disabled="locked" @click="menu=!menu"><Plus/>导入书籍</button>
+          <button ref="importTrigger" class="primary books-action" :aria-expanded="menu" :disabled="locked" @click="menu=!menu"><Plus/>导入书籍</button>
           <div v-if="menu" class="books-menu">
-            <button @click="startImport('file')">选择文件</button>
+            <button @click="startImport('file')"><FilePlus/>选择文件</button>
             <label class="books-scan-scope">文件夹扫描范围<AppSelect v-model="depth" label="文件夹扫描范围" :options="importer?.depths||[]"/></label>
-            <button @click="startImport('folder')">选择文件夹</button>
+            <button @click="startImport('folder')"><Folder/>选择文件夹</button>
           </div>
         </div>
       </div>

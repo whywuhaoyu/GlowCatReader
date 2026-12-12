@@ -126,11 +126,6 @@
 .shelf-space [data-hover-drop=inside]{outline:2px dashed var(--ui-accent);outline-offset:-3px;background:color-mix(in srgb,var(--ui-accent) 10%,transparent)!important}
 .shelf-space [data-hover-drop=before]{box-shadow:inset 0 2px var(--ui-accent)}
 .shelf-space [data-hover-drop=after]{box-shadow:inset 0 -2px var(--ui-accent)}
-.shelf-space .shelf-import>:is(p,strong,.shelf-dest){margin:6px 24px}
-.shelf-dest{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
-.shelf-dest>label{flex:1;min-width:165px}
-.shelf-dest>.shelf-options{flex-basis:100%;max-height:90px}
-.shelf-space .books-import-item{content-visibility:auto;contain-intrinsic-height:auto 104px}
 /* 选中后在原提示区显示操作，滚到底时也不挪动鼠标下的书。 */
 .shelf-space .books-footer,.shelf-space .books-batch-toolbar{min-height:44px;align-items:center}
 .shelf-space .books-footer{padding:0}
@@ -160,13 +155,10 @@
   .shelf-space .books-category,.shelf-space .shelf-node{width:auto;flex:none}
 }
 
-.shelf-space .shelf-recent>div button,.shelf-space .shelf-list-title,.shelf-ghost,.shelf-result-tabs{display:flex;align-items:center;gap:8px}
+.shelf-space .shelf-recent>div button,.shelf-space .shelf-list-title,.shelf-ghost{display:flex;align-items:center;gap:8px}
 .shelf-ghost span{overflow:hidden;text-overflow:ellipsis}
 .shelf-current{min-width:0}
 .shelf-space .shelf-thumb{width:32px;height:46px;box-shadow:0 1px 3px #14211920;border-radius:3px}
-.shelf-space .shelf-result-tabs{padding:6px 24px;flex-wrap:wrap}
-.shelf-space .shelf-result-tabs button{padding:3px 9px;min-height:28px;font-size:12px}
-.shelf-result-tabs button[aria-pressed=true]{background:var(--ui-surface)!important;font-weight:600}
 
 /* 书架工具集中在标题与状态两行。 */
 .ink-window .books-space.shelf-space{padding:26px clamp(22px,2.7vw,48px) 10px;gap:18px}

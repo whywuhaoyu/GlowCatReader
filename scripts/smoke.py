@@ -61,7 +61,12 @@ def check(stage: Path, data: Path):
                 if module.headers.get_content_type() != 'text/javascript' or module.read() != workers[0].read_bytes():
                     raise RuntimeError('阅读模块响应类型或文件内容不正确')
             if demo:
-                subprocess.run(['node', str(ROOT / 'frontend/tests/desktop.cjs'), origin],
+                samples = []
+                for number in range(1, 9):
+                    source = data / f'短篇 {number}.txt'
+                    source.write_text(f'沿着河岸散步。第 {number % 7} 天。', encoding='utf-8')
+                    samples.append(str(source))
+                subprocess.run(['node', str(ROOT / 'frontend/tests/desktop.cjs'), origin, *samples],
                                timeout=180, check=True)
             else:
                 assert not query('/api/books')['items']

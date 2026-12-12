@@ -193,6 +193,39 @@ async function test() {
     assert.equal(await field('查找分类或分组').inputValue(), '')
     await folder('周末慢读').click()
     await button('查看全部书籍').waitFor()
+    // 文件选择框只返回这次检查创建的 TXT，后续扫描和查重走打包服务。
+    const samples = process.argv.slice(3)
+    assert.equal(samples.length, 8)
+    await page.setViewportSize({width: 830, height: 545})
+    await page.evaluate(paths => {
+      window.__TAURI__ = {core: {invoke: async name => {
+        if (name !== 'pick_book_files') throw Error('仅可选择测试书籍')
+        return paths
+      }}}
+    }, samples)
+    await click('导入书籍')
+    await click('选择文件')
+    const preview = page.getByRole('dialog', {name:'导入书籍预览', exact:true})
+    await preview.getByRole('button', {name:'导入 7 本'}).waitFor()
+    assert(await preview.evaluate(n => n.scrollHeight === n.clientHeight &&
+      n.querySelector('footer').getBoundingClientRect().bottom <= innerHeight))
+    await click('重复项 1')
+    assert(await button('导入 7 本').isHidden())
+    await click('核对已选 7 本')
+    await field('搜索待导入书籍').fill('短篇 3')
+    await field('全选当前可导入项').uncheck()
+    await click('核对已选 6 本')
+    assert.equal(await preview.locator('.books-import-item input:checked').count(), 6)
+    await click('预览')
+    assert((await preview.locator('.import-details').innerText()).includes('沿着河岸'))
+    await click('选择导入分组')
+    await page.keyboard.press('Escape')
+    assert(await preview.isVisible())
+    await click('取消')
+    assert(await button('导入书籍').evaluate(el => el === document.activeElement))
+    await page.evaluate(() => { delete window.__TAURI__ })
+    await page.setViewportSize({width: 1280, height: 720})
+
     const filterSheet = page.locator('.filter-sheet:popover-open')
     const filterTrigger = page.locator('.shelf-filter > button')
     const openFilter = async name => {
