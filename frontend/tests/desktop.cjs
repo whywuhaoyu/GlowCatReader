@@ -6,7 +6,7 @@ async function test() {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: 'zh-CN' })
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.25, locale: 'zh-CN' })
     const problems = []
     page.setDefaultTimeout(10000)
     page.on('pageerror', error => problems.push(error.message))
@@ -43,6 +43,15 @@ async function test() {
     assert(await edgeToggle.isChecked())
     await click('黑夜')
     assert.notEqual((await pageEdge())[2], line)
+    // 1366 × 1.25 的最后一列只有半个物理像素，书架浅色底不能透过阅读页。
+    await page.setViewportSize({ width: 1366, height: 768 })
+    const paper = await page.locator('.book-reader').evaluate(node => {
+      const rect = node.getBoundingClientRect()
+      const style = getComputedStyle(node)
+      return [rect.left, rect.top, rect.right, rect.bottom, style.backgroundColor, style.position]
+    })
+    assert.deepEqual(paper, [0, 0, 1366, 768, 'rgb(35, 38, 36)', 'fixed'])
+    await page.setViewportSize({ width: 1280, height: 720 })
     await edgeToggle.uncheck()
     assert.equal((await pageEdge())[3], 'none')
     await edgeToggle.check()

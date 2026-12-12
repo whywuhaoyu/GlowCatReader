@@ -170,7 +170,10 @@
 }
 
 /* 书脊与纸边只负责绘制，正文和外侧留白使用同一个滚动视口。 */
-.book-immersive {
+.book-reader.book-immersive {
+  /* 沉浸阅读直接铺满视口，避免非整数缩放时右缘透出书架的浅色底。 */
+  position: fixed;
+  inset: 0;
   --reader-paper: var(--ui-page);
   --reader-ink: var(--ui-ink);
   --reader-edge: color-mix(in srgb, var(--reader-ink) 20%, var(--reader-paper));
