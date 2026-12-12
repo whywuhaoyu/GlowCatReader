@@ -11,6 +11,7 @@ const props=withDefaults(defineProps<{
   options:readonly {value:T;label:string;description?:string;disabled?:boolean}[]
   label:string
   placeholder?:string
+  triggerLabel?:string
   searchable?:boolean
   searchPlaceholder?:string
   selectedLabel?:string
@@ -156,8 +157,8 @@ onUnmounted(()=>{close();fieldsetObserver?.disconnect();window.removeEventListen
 
 <template>
   <span class="app-select" :class="attrs.class" :style="attrs.style as StyleValue" @keydown="keydown">
-    <button v-bind="triggerAttrs" ref="trigger" type="button" class="app-select-trigger" role="combobox" :aria-label="label" aria-haspopup="listbox" :aria-controls="uid+'-list'" :aria-expanded="open" :aria-activedescendant="!searchable?activeId:undefined" :aria-required="required||undefined" :aria-invalid="ariaInvalid" :aria-disabled="disabled||undefined" :disabled="disabled" :title="selected?selected.label+(selected.description?' · '+selected.description:''):placeholder" @click="toggle">
-      <span class="app-select-value" :class="{'is-placeholder':!selected}"><span>{{selected?.label??placeholder}}</span><small v-if="selected?.description">{{selected.description}}</small></span><ChevronDown class="app-select-chevron" :class="{'is-open':open}" aria-hidden="true"/>
+    <button v-bind="triggerAttrs" ref="trigger" type="button" class="app-select-trigger" role="combobox" :aria-label="label" aria-haspopup="listbox" :aria-controls="uid+'-list'" :aria-expanded="open" :aria-activedescendant="!searchable?activeId:undefined" :aria-required="required||undefined" :aria-invalid="ariaInvalid" :aria-disabled="disabled||undefined" :disabled="disabled" :title="triggerLabel&&menuHint?menuHint:selected?selected.label+(selected.description?' · '+selected.description:''):placeholder" @click="toggle">
+      <span class="app-select-value" :class="{'is-placeholder':!selected}"><span>{{triggerLabel??selected?.label??placeholder}}</span><small v-if="selected?.description">{{selected.description}}</small></span><ChevronDown class="app-select-chevron" :class="{'is-open':open}" aria-hidden="true"/>
     </button>
     <select ref="nativeSelect" class="app-select-native" tabindex="-1" aria-hidden="true" :name="name" :required="required" :form="form" :disabled="props.disabled" @change="onNativeChange" @invalid="onInvalid" @focus="trigger?.focus({preventScroll:true})">
       <option v-for="(option,index) in options" :key="index" :value="option.value===null?'':option.value" :disabled="option.disabled">{{option.label}}</option>

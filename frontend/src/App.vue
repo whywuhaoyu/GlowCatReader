@@ -26,6 +26,10 @@ type Page={flush:()=>Promise<void>}
 type Comic={id:string;title:string;current_title:string;last_read:string;updated_at:string;count:number;trashed:number}
 const tab=ref<Tab>('recent'),generation=ref(''),root=ref(''),busy=ref(false),notice=ref(''),ready=ref(false)
 const narrow=ref(false),reading=ref(false),bookId=ref(''),comicId=ref('')
+const desktopRail=window.matchMedia('(min-width:1021px)')
+const wide=ref(desktopRail.matches)
+const useRail=computed(()=>!narrow.value&&wide.value)
+function resizeRail(){wide.value=desktopRail.matches}
 const projectId=ref(''),chapterId=ref(''),sourceBookId=ref(''),references=ref<WritingReference[]>([]),editing=ref(false)
 const books=ref<Book[]>([]),comics=ref<Comic[]>([]),projects=ref<WritingProject[]>([]),excerpt=ref(''),chapter=ref('')
 const selected=computed(()=>projects.value.find(x=>x.id===projectId.value)||projects.value[0])
@@ -120,11 +124,16 @@ function shortcut(e:KeyboardEvent){
   if(!immersive.value&&e.ctrlKey&&['1','2','3','4'].includes(e.key)){e.preventDefault();open(tabs[Number(e.key)-1].id)}
 }
 onMounted(async()=>{
+  desktopRail.addEventListener('change',resizeRail)
   window.addEventListener('keydown',shortcut)
   await run(initialize)
   try{await readyDesktop()}catch(e){notice.value=String(e)}
 })
-onUnmounted(()=>{off?.();window.removeEventListener('keydown',shortcut)})
+onUnmounted(()=>{
+  off?.()
+  desktopRail.removeEventListener('change',resizeRail)
+  window.removeEventListener('keydown',shortcut)
+})
 </script>
 
 <template>
@@ -135,7 +144,7 @@ onUnmounted(()=>{off?.();window.removeEventListener('keydown',shortcut)})
       <button v-for="n in tabs" :key="n.id" class="nav-link" :class="{active:n.id===tab}" :title="n.name" :aria-label="n.name" :disabled="!ready||busy" @click="open(n.id)">
         <component :is="n.icon"/><span>{{n.name}}</span>
       </button>
-      <div id="shelf-navigation" v-show="tab==='shelf'&&!reading&&!narrow"/>
+      <div id="shelf-navigation" v-show="(tab==='shelf'||tab==='comics')&&!reading&&useRail"/>
       <div class="foot"><button class="nav-link" :class="{active:tab==='settings'}" aria-label="设置" :disabled="!ready||busy" @click="open('settings')"><Settings2/><span>设置</span></button></div>
     </nav>
     <div class="content">
@@ -192,14 +201,14 @@ onUnmounted(()=>{off?.();window.removeEventListener('keydown',shortcut)})
         </div>
       </main>
       <div class="tools-page" v-else-if="tab==='shelf'">
-        <Books :use-rail="!narrow" :key="generation+'-'+bookId" ref="view" :generation="generation" :initial-book-id="bookId" :assistant-before-close="async()=>{await assistant?.flush()}" @view-change="reading=$event">
+        <Books :use-rail="useRail" :key="generation+'-'+bookId" ref="view" :generation="generation" :initial-book-id="bookId" :assistant-before-close="async()=>{await assistant?.flush()}" @view-change="reading=$event">
           <template #assistant="{book,chapter:pos,page,offset,selection,jump,close:hide,initialIntent}">
             <BookAssistant v-if="book" ref="assistant" :generation="generation" bank-id="" :book="book" :chapter="pos" :page="page" :position-offset="offset" :selection="selection" :jump="jump" :close="hide" :initial-intent="initialIntent" @profile-changed="value=>Object.assign(book,value)" @model-settings="modelOpen=true" @writing="refs=>run(()=>go('writing','','',refs,book.id))"/>
           </template>
         </Books>
       </div>
       <div class="tools-page" v-else-if="tab==='comics'">
-        <Comics :key="generation+'-'+comicId" ref="view" :initial-comic-id="comicId" @view-change="reading=$event"/>
+        <Comics :use-rail="useRail" :key="generation+'-'+comicId" ref="view" :initial-comic-id="comicId" @view-change="reading=$event"/>
       </div>
       <div v-else-if="editing" class="tools-page">
         <Editor ref="view" :generation="generation" :initial-project-id="projectId" :initial-chapter-id="chapterId" :source-book-id="sourceBookId" :source-references="references" @references-consumed="references=[]" @close="closeEditor"/>

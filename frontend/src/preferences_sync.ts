@@ -3,6 +3,10 @@ import {api} from './api'
 
 const SYNCED_KEYS = [
   'inkdesk.shelf.markers',
+  'inkdesk.shelf.view',
+  'inkdesk.shelf.density',
+  'inkdesk.comics.view',
+  'inkdesk.comics.density',
   'inkdesk.reading.display',
   'inkdesk.reading.layouts',
   'inkdesk.navigation-order',

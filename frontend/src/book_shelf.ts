@@ -42,7 +42,6 @@ function timeBands(stamp:string){
 export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref<Category[]>,groups:Ref<BookGroup[]>){
   const shelf=ref<Shelf>('all'),showTrash=computed(()=>shelf.value==='trash'),imported=ref<string[]>([])
   const selectedCategory=ref('all'),selectedGroup=ref('all'),direct=ref(false),search=ref(''),filters=ref<Record<string,string[]>>({})
-  const view=preference('view',['grid','list']),density=preference('density',['standard','compact','spacious'])
   const sort=preference('sort',sorts.map(o=>o.value)),direction=preference('direction',['desc','asc']),strip=preference('strip',['open','closed'])
   type Flag='pin'|'favorite'|'later'|'paused'
   const flags=ref<Record<string,Flag[]>>({})
@@ -121,5 +120,5 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
     sort.value=key
   }
   function resetFilters(){filters.value={};search.value='';direct.value=false}
-  return {marked,toggleFlag,shelf,showTrash,imported,selectedCategory,selectedGroup,direct,search,filters,view,density,sort,direction,strip,ancestors,categoryName,categoryOptions,groupNames,categoryCounts,fields,chips,recent,added,duplicates,activeGroup,visible,setSort,resetFilters}
+  return {marked,toggleFlag,shelf,showTrash,imported,selectedCategory,selectedGroup,direct,search,filters,sort,direction,strip,ancestors,categoryName,categoryOptions,groupNames,categoryCounts,fields,chips,recent,added,duplicates,activeGroup,visible,setSort,resetFilters}
 }

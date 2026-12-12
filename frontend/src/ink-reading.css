@@ -1,3 +1,4 @@
+@import './shelf-layout.css';
 /* 书架、漫画和作品编辑。书籍正文使用独立阅读样式。 */
 .ink-window{--ink-serif:"Source Han Serif SC","Noto Serif CJK SC","Songti SC","SimSun",serif}
 .ink-window .ink-lead p{font-family:var(--ink-serif);line-height:2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
@@ -7,35 +8,8 @@
 .ink-window .ink-library aside p{line-height:2}
 .ink-window .ink-lead button.cover-btn{box-shadow:none}
 .ink-window .ink-lead .ink-book-cover{box-shadow:1px 1px 0 #0001,2px 8px 16px #17261d26}
-.ink-window .books-space .books-heading{padding-bottom:21px;border-bottom:1px solid var(--ui-line);margin:0 0 17px}
-.ink-window .books-space .books-heading h1{font-family:var(--ink-serif);font-size:25px}
 .ink-window .books-layout.shelf-docked{display:flex;min-height:0}
 .ink-window .shelf-docked>.books-content{flex:1;width:100%;padding:0;margin:0;border:0}
-.ink-window .shelf-docked .books-toolbar{padding:0 0 18px}
-.ink-window .shelf-space .books-toolbar .books-segments{background:none;border:0;gap:4px}
-.ink-window .shelf-space .books-segments button{border:0;background:none;box-shadow:none;font-weight:400;color:var(--ui-muted)}
-.ink-window .shelf-space .books-segments button:hover{background:var(--ui-hover)!important;color:var(--ui-ink)}
-.ink-window .shelf-space .books-segments button[aria-pressed=true]{color:var(--ui-accent);font-weight:600;background:var(--chosen)!important}
-.ink-window .books-heading .shelf-quick-search{flex:none;min-width:190px;width:clamp(215px,22vw,370px);background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:6px;height:36px;display:flex;align-items:center;gap:7px;padding:0 11px}
-.ink-window .shelf-quick-search input{border:none;background:none;min-width:0;padding:0}
-#shelf-navigation{min-height:0;flex:1;overflow:auto;scrollbar-width:thin}
-#shelf-navigation:empty{display:none}
-#shelf-navigation .shelf-dock{display:flex;flex-direction:column;padding:14px 2px 10px;gap:2px;width:100%;border-top:1px solid var(--ui-line);border-right:0;margin-top:15px;overflow:visible;height:auto}
-#shelf-navigation .shelf-dock .books-category{display:flex;flex-shrink:0;align-items:center;justify-content:flex-start;gap:11px;line-height:1.4;min-height:32px;font-size:13px;color:var(--ui-muted);border:0;border-radius:5px;background:transparent;padding:7px 12px}
-#shelf-navigation .shelf-dock :is(button:hover,button.active){background:var(--chosen);color:var(--ui-accent)}
-#shelf-navigation .shelf-dock .books-category small{margin-left:auto;font-variant-numeric:tabular-nums;font-size:12px}
-#shelf-navigation .shelf-dock .books-category svg{width:16px;height:16px}
-#shelf-navigation .shelf-dock input{font-size:13px}
-#shelf-navigation .shelf-dock button{white-space:normal}
-.ink-window .books-space.shelf-space .books-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(166px,1fr));column-gap:clamp(23px,3vw,52px);row-gap:32px;align-content:start;justify-items:start;padding:9px 15px 25px 4px}
-.ink-window .books-space.shelf-space .books-grid[data-density=spacious]{grid-template-columns:repeat(auto-fill,minmax(214px,1fr))}
-.ink-window .books-space.shelf-space .books-grid[data-density=compact]{grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:18px}
-.ink-window .books-grid .books-item{display:flex;flex-direction:column;width:100%;max-width:200px;gap:6px;min-width:0}
-.ink-window .books-grid .books-cover{width:100%;height:auto;overflow:hidden}
-.ink-window .books-grid .books-item-title{margin-top:6px;font-size:calc(15px * var(--font-scale,1));line-height:1.45;height:2lh}
-.ink-window .books-grid[data-density=compact] .books-item-title{font-size:calc(14px * var(--font-scale,1))}
-.ink-window .books-grid .books-item-meta{font-size:calc(13px * var(--font-scale,1))}
-.ink-window .books-grid .books-progress{height:2px}
 .ink-window .writing-studio{background:var(--ui-page);--writing-divider:var(--ui-line)}
 .ink-window .writing-top{height:53px;padding:0 20px;gap:18px;border-bottom:1px solid var(--ui-line);background:var(--ui-page)}
 .ink-window .writing-top h1{font:600 15px/1.5 var(--font-ui);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-left:16px;border-left:1px solid var(--ui-line)}
@@ -85,30 +59,14 @@
   .writing-columns.no-library.no-reference .writing-editor{width:min(100%,980px);margin:0 auto;border:0}
 }
 @media(max-width:1020px){
-  .ink-window .books-space.shelf-space .books-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:18px}
-  .ink-window .books-space.shelf-space{padding:18px 22px}
   .ink-window .writing-studio .writing-top{padding:0 12px;gap:10px}
   .ink-window .writing-editor-header{padding-top:25px}
 }
 @media(max-width:730px){.ink-window .writing-top .writing-save-status{display:none}.ink-window .writing-studio .writing-inline-actions{flex-wrap:wrap}}
 
-#shelf-navigation .shelf-find{display:flex;align-items:center;flex-direction:row;gap:7px;margin:7px 4px;padding:0 8px;border-radius:5px;background:var(--ui-page);border:1px solid var(--ui-line)}
-#shelf-navigation .shelf-find input{min-width:0;padding:5px 0;background:none;border:0}
-#shelf-navigation .shelf-find svg{width:15px;flex:none}
-#shelf-navigation .shelf-dock .books-category small{padding:0}
-@media(min-width:1021px){
-  .ink-window .books-space.shelf-space .books-grid[data-density=standard]{grid-template-columns:repeat(auto-fill,minmax(clamp(225px,20vw,310px),1fr));row-gap:28px;column-gap:52px}
-  .ink-window .books-space.shelf-space .books-grid[data-density=standard] .books-item{max-width:clamp(158px,13.2vw,221px)}
-  .ink-window .books-space.shelf-space .books-grid[data-density=spacious]{grid-template-columns:repeat(auto-fill,minmax(310px,1fr))}
-  .ink-window .books-space.shelf-space .books-grid[data-density=spacious] .books-item{max-width:235px}
-}
-
 /* 小窗口保留完整的书架操作，给书名和阅读进度留出空间。 */
 @media(max-height:680px),(max-width:1020px){
-  .ink-window .books-space.shelf-space{padding-block:12px 8px;gap:10px}
-  .ink-window .books-space .books-heading{padding-bottom:10px;margin-bottom:0}
   .ink-window .books-space :is(.books-footer,.books-batch-toolbar){min-height:40px}
-  .ink-window .books-space .books-toolbar{margin:0 0 4px;padding-bottom:0}
   .ink-window .books-space .books-batch-toolbar{font-size:12px;gap:4px;padding:5px 6px}
   .ink-window .books-space .books-batch-toolbar button{min-height:30px;min-width:30px;padding:3px 5px;font-size:12px;gap:4px}
 }

@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import {Archive,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,HardDrive,Heart,Layers,PenLine,Plus,RefreshCw,Search,Sparkles,Trash2,X} from 'lucide-vue-next'
+import {Archive,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,HardDrive,Heart,Layers,PenLine,Plus,RefreshCw,Search,SlidersHorizontal,Sparkles,Trash2,X} from 'lucide-vue-next'
 import {api,native} from '../api'
 import {droppedBookPaths} from '../book_drop'
 import AppSelect from './AppSelect.vue'
+import ShelfShortcuts from './ShelfShortcuts.vue'
+import ShelfViewPicker from './ShelfViewPicker.vue'
+import ShelfFolders from './ShelfFolders.vue'
+import {useShelfLayout} from '../shelf_layout'
 import ComicReader from './ComicReader.vue'
 import ComicImport from './ComicImport.vue'
 import ComicStorage from './ComicStorage.vue'
@@ -12,13 +16,12 @@ import ComicDetail from './ComicDetail.vue'
 import '../books.css'
 import '../comics.css'
 
-const props=defineProps<{initialComicId?:string;initialUpdates?:boolean}>()
+const props=defineProps<{useRail?:boolean;initialComicId?:string;initialUpdates?:boolean}>()
 const emit=defineEmits<{viewChange:[value:boolean]}>()
 const tabs={shelf:'我的漫画',discover:'发现漫画',updates:'我的追更',downloads:'下载管理',sources:'漫画源管理'}
 const statusLabels={all:'全部',want:'想看',reading:'在看',done:'已看完'}
-const modes=[{value:'small',label:'小封面'},{value:'medium',label:'中封面'},{value:'large',label:'大封面'},{value:'list',label:'紧凑列表'}]
 const sorts=[{value:'last_read',label:'最近阅读'},{value:'updated_at',label:'最近更新'},{value:'created_at',label:'导入时间'},{value:'title',label:'漫画名称'},{value:'progress',label:'阅读进度'}]
-const types=[{key:'category',label:'分类',icon:Folder},{key:'group_name',label:'分组',icon:Layers}] as const
+const types=[{key:'category',slot:'categories',label:'分类',icon:Folder},{key:'group_name',slot:'groups',label:'分组',icon:Layers}] as const
 type FolderType=typeof types[number]['key']
 type Comic={id:string;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;new_count:number;current_title:string;mixed_source:number;completed:number|null;progress:{page?:number}}
 const tab=ref<keyof typeof tabs>('shelf'),shelf=ref('all'),status=ref('all'),q=ref(''),sort=ref('last_read')
@@ -27,7 +30,12 @@ const tagFilter=ref<string[]>([]),authorFilter=ref(''),sourceFilter=ref(''),seri
 const activeFilters=computed(()=>tagFilter.value.length+Number(!!authorFilter.value)+Number(!!sourceFilter.value)+Number(!!serialFilter.value))
 const lastMove=ref<{field:FolderType;target:string;previous:Record<string,string>}>()
 let undoTimer=0
-const view=ref(localStorage.getItem('inkdesk.comics.view')||'medium')
+const {view,density,gallery,columns,gridStyle}=useShelfLayout('comics')
+const folderQuery=ref('')
+function matchingFolders(t:typeof types[number]){
+  const query=folderQuery.value.trim().toLocaleLowerCase()
+  return [...lists.value[t.key],''].filter(name=>(name||'未'+t.label).toLocaleLowerCase().includes(query))
+}
 const data=ref<Comic[]>([]),folders=ref<Record<FolderType,string[]>>({category:[],group_name:[]})
 const detail=ref<any>(),reading=ref<any>(),reader=ref<InstanceType<typeof ComicReader>>()
 const main=ref<HTMLElement>(),importer=ref<InstanceType<typeof ComicImport>>(),modal=ref(''),form=ref<any>({})
@@ -44,6 +52,9 @@ const shelves=[
   {key:'offline',title:'已下载',icon:Download,match:(c:Comic)=>!c.trashed&&c.downloads},
   {key:'trash',title:'回收站',icon:Trash2,match:(c:Comic)=>!!c.trashed}
 ]
+const links=computed(()=>shelves.map(({key,title,icon,match})=>({
+  id:key,label:title,icon,n:data.value.filter(match).length
+})))
 function names(key:FolderType){return [...new Set([...folders.value[key],...live.value.map(c=>c[key])].filter(Boolean))]}
 const lists=computed(()=>({category:names('category'),group_name:names('group_name')}))
 const ratio=(c:Comic)=>Math.round(c.read_count*100/Math.max(1,c.count))
@@ -237,7 +248,6 @@ onMounted(()=>{
   void refresh()
   if(props.initialComicId)void read(props.initialComicId)
 })
-watch(view,value=>localStorage.setItem('inkdesk.comics.view',value))
 watch([status,q,sort,tagFilter,authorFilter,sourceFilter,serialFilter],()=>{selected.value=[];anchor.value=''}, {deep:true})
 onBeforeUnmount(()=>{window.removeEventListener('keydown',shortcuts);clearTimeout(undoTimer);clearTimeout(timer);emit('viewChange',false)})
 defineExpose({flush:async()=>{await reader.value?.flush()}})
@@ -262,19 +272,30 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
   <ComicDetail v-if="detail" :comic="detail" @back="back" @read="(ch?:string,p?:number,o?:number)=>read(detail.id,ch,p,o)" @edit="edit" @rescan="showImport(undefined,undefined,'',detail.id)" @relink="relink(detail.id)" @refresh="refresh" @notice="notify"/>
   <ComicNetwork v-if="tab!=='shelf'" v-show="!detail" :tab="tab" :library="data" @refresh="refresh" @open="open" @read="read" @trash="locateTrash"/>
   <div v-else v-show="!detail" class="cm-layout">
-    <aside class="cm-aside">
-      <h1>漫画空间</h1>
-      <button v-for="node in shelves" :key="node.key" class="books-category" :class="{active:shelf===node.key}" @click="selectShelf(node.key)"><component :is="node.icon"/><span>{{node.title}}</span><small>{{data.filter(node.match).length}}</small></button>
-      <template v-for="t in types" :key="t.key">
-        <div class="books-aside-title">我的{{t.label}}<button class="icon" :aria-label="'新建漫画'+t.label" @click="newFolder(t.key)"><Plus/></button></div>
-        <div v-for="name in [...lists[t.key],'']" :key="name" class="cm-node" :class="{target:over===t.key+':'+name}" @dragover="dragOver($event,t.key+':'+name)" @drop="drop($event,t.key,name)">
-          <button class="books-category" :class="{active:shelf===t.key+':'+name}" @click="selectShelf(t.key+':'+name)"><component :is="t.icon"/><span>{{name||'未'+t.label}}</span><small>{{live.filter(c=>c[t.key]===name).length}}</small></button>
-          <button v-if="name" class="icon" :aria-label="'重命名'+name" title="重命名" @click="newFolder(t.key,name)"><PenLine/></button>
-          <button v-if="name" class="icon" :aria-label="'删除'+name" title="删除并移入未归类" @click="deleteFolder(t.key,name)"><Trash2/></button>
-        </div>
-      </template>
-      <p class="cm-muted">拖动封面到分类或分组<br/>按 Ctrl 或 Shift 多选</p>
+    <Teleport to="#shelf-navigation" :disabled="!useRail">
+    <aside v-show="!detail&&!reading" class="cm-aside library-nav" :class="{'shelf-dock':useRail}" aria-label="漫画空间"
+      @dragleave="dragLeave">
+      <h1 v-if="!useRail">漫画空间</h1>
+      <ShelfShortcuts :items="links" :current="shelf" @select="selectShelf">
+        <ShelfFolders v-model="folderQuery" comic>
+          <template #categoriesActions><button aria-label="新建漫画分类" title="新建漫画分类" @click="newFolder('category')"><Plus/></button></template>
+          <template #groupsActions><button aria-label="新建漫画分组" title="新建漫画分组" @click="newFolder('group_name')"><Plus/></button></template>
+          <template v-for="t in types" :key="t.key" #[t.slot]>
+            <div v-for="name in matchingFolders(t)" :key="name" class="cm-node shelf-node" :class="{target:over===t.key+':'+name}" @dragleave="dragLeave" @dragover="dragOver($event,t.key+':'+name)" @drop="drop($event,t.key,name)">
+              <button class="books-category" :aria-pressed="shelf===t.key+':'+name" :title="name||'未'+t.label" @click="selectShelf(t.key+':'+name)">
+                <component :is="t.icon"/><span>{{name||'未'+t.label}}</span><small>{{live.filter(c=>c[t.key]===name).length}}</small>
+              </button>
+              <div v-if="name" class="folder-actions">
+                <button :aria-label="'重命名'+name" title="重命名" @click="newFolder(t.key,name)"><PenLine/></button>
+                <button :aria-label="'删除'+name" title="删除并移入未归类" @click="deleteFolder(t.key,name)"><Trash2/></button>
+              </div>
+            </div>
+          </template>
+        </ShelfFolders>
+      </ShelfShortcuts>
+      <p v-if="!useRail" class="cm-muted">拖动封面到分类或分组<br/>按 Ctrl 或 Shift 多选</p>
     </aside>
+    </Teleport>
     <div class="cm-main" ref="main">
       <div v-if="recent.length&&live.length>=4&&shelf==='all'&&!q&&status==='all'&&!activeFilters&&!organizing" class="cm-continue">
         <div class="cm-actions"><h2>继续阅读</h2><button class="cm-end cm-link" @click="selectShelf('recent')">全部记录 ›</button></div>
@@ -283,11 +304,12 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
           <span><b>{{c.title}}</b><small>{{c.current_title}} · 第 {{(c.progress.page||0)+1}} 页</small><progress :value="c.read_count" :max="c.count"/><small>已读 {{c.read_count}} / {{c.count}} 话</small></span>
         </button></div>
       </div>
-      <div class="cm-actions cm-tools">
-        <div class="books-segments"><button v-for="(label,key) in statusLabels" :key="key" :class="{active:status===key}" :aria-pressed="status===key" @click="status=key">{{label}}</button></div>
-        <label class="cm-find cm-end"><Search/><input ref="findInput" type="search" v-model="q" placeholder="搜索漫画、作者、标签或来源" aria-label="搜索漫画"/></label>
-        <button :aria-expanded="filtersOpen" @click="filtersOpen=!filtersOpen">筛选{{activeFilters?' · '+activeFilters:''}}</button>
-        <AppSelect v-model="sort" :options="sorts" label="漫画排序"/><AppSelect v-model="view" :options="modes" label="漫画视图"/>
+      <div class="cm-actions cm-tools cm-library-tools">
+        <div class="books-segments" role="group" aria-label="漫画阅读状态"><button v-for="(label,key) in statusLabels" :key="key" :class="{active:status===key}" :aria-pressed="status===key" @click="status=key">{{label}}</button></div>
+        <label class="cm-find cm-end"><Search/><input ref="findInput" type="search" v-model="q" placeholder="搜索漫画、作者或标签" aria-label="搜索漫画"/></label>
+        <div class="shelf-filter"><button :aria-expanded="filtersOpen" :class="{active:activeFilters}" @click="filtersOpen=!filtersOpen"><SlidersHorizontal/>筛选{{activeFilters?' · '+activeFilters:''}}</button></div>
+        <div class="shelf-sort"><AppSelect v-model="sort" :options="sorts" label="漫画排序"/></div>
+        <ShelfViewPicker v-model:view="view" v-model:density="density" :columns="columns" comic/>
       </div>
       <div v-if="filtersOpen" class="cm-actions cm-tools cm-extra-filters">
         <AppSelect v-model="authorFilter" label="作者" searchable :options="[{value:'',label:'全部作者'},...authors.map(a=>({value:a,label:a}))]"/>
@@ -316,12 +338,12 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
         <template v-else-if="shelf==='trash'"><p>移入回收站的漫画可在这里恢复。</p><button @click="selectShelf('all')">查看全部漫画</button></template>
         <div v-else class="cm-actions"><button class="primary" @click="showImport()">导入本地漫画</button><button @click="switchTab('discover')">发现漫画</button></div>
       </div>
-      <div v-else class="cm-grid" :class="view">
+      <div v-else ref="gallery" class="cm-grid" :class="{list:view==='rows'}" :data-view="view" :style="gridStyle">
         <article v-for="c in visible" :key="c.id" :data-comic="c.id" :class="{selected:selected.includes(c.id)}" :draggable="!c.trashed" @dragstart="drag($event,c)">
-          <button class="cm-cover" :title="c.title" :aria-label="(organizing?'选择 ':c.trashed?'回收站 ':'阅读 ')+c.title" @click="toggle(c,$event)">
+          <button class="cm-cover" :aria-pressed="organizing?selected.includes(c.id):undefined" :title="c.title" :aria-label="(organizing?'选择 ':c.trashed?'回收站 ':'阅读 ')+c.title" @click="toggle(c,$event)">
             <img v-if="!failed.has(c.id)" loading="lazy" decoding="async" :draggable="false" :src="cover(c)" @error="failed.add(c.id)" alt=""/>
             <span v-else>{{c.title}}<small>封面暂不可用</small></span>
-            <em v-if="organizing"><Check v-if="selected.includes(c.id)"/><template v-else>选择</template></em>
+            <em v-if="organizing" class="cm-choice"><Check v-if="selected.includes(c.id)"/></em>
             <em v-else-if="c.new_count||c.downloads||c.status==='done'">{{c.new_count?'更新 '+c.new_count+' 话':c.status==='done'?(c.completed===0||c.completed==null&&c.source==='network'?'已追平':'已看完'):c.downloads===c.count?'全部离线':'离线 '+c.downloads+'/'+c.count+' 话'}}</em>
           </button>
           <div class="cm-card-info">
