@@ -67,6 +67,27 @@ function names(key:FolderType){return [...new Set([...folders.value[key],...live
 const lists=computed(()=>({category:names('category'),group_name:names('group_name')}))
 const ratio=(c:Comic)=>Math.round(c.read_count*100/Math.max(1,c.count))
 const sourceLabel=(c:Comic)=>c.mixed_source?'混合来源':({local:'原位置引用',copy:'已入库',network:'网络漫画'}[c.source]||c.source)
+function coverLabel(c:Comic){
+  if(c.new_count)return '更新 '+c.new_count+' 话'
+  if(c.status==='done')return c.completed===0||c.completed==null&&c.source==='network'?'已追平':'已看完'
+  return offlineLabel(c)
+}
+function offlineLabel(c:Comic){
+  if(!c.downloads)return ''
+  return c.downloads===c.count?'全部离线':'离线 '+c.downloads+' 话'
+}
+function byline(c:Comic){
+  return [c.author,c.category,c.group_name].filter(Boolean).join(' · ')||'作者未知'
+}
+function pageLabel(c:Comic){
+  const page=c.progress?.page
+  return c.current_title&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页':''
+}
+function extraInfo(c:Comic){
+  const status=c.status==='done'||c.new_count?coverLabel(c):''
+  const serial=c.completed==null?'':c.completed?'已完结':'连载中'
+  return [status||serial,offlineLabel(c)||sourceLabel(c)].filter(Boolean).join(' · ')
+}
 const tags=(c:Comic)=>c.tags.split(/[，,、\s]+/).filter(Boolean)
 const tagOptions=computed(()=>Array.from(new Set(live.value.flatMap(tags))).sort((a,b)=>a.localeCompare(b,'zh-CN')))
 const authors=computed(()=>Array.from(new Set(live.value.map(c=>c.author).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'zh-CN')))
@@ -141,8 +162,7 @@ function clickRow(c:Comic,e:MouseEvent){
   if(view.value==='rows'&&!(e.target as Element).closest('button,input,label'))toggle(c,e)
 }
 function toggle(c:Comic,e:MouseEvent,info=false){
-  if(c.trashed&&!organizing.value&&!e.ctrlKey&&!e.shiftKey)return
-  if(!organizing.value&&!e.ctrlKey&&!e.shiftKey){void (info?open(c.id):read(c.id));return}
+  if(!c.trashed&&!organizing.value&&!e.ctrlKey&&!e.shiftKey){void (info?open(c.id):read(c.id));return}
   organizing.value=true
   const choice=new Set(selected.value),ids=visible.value.map(i=>i.id)
   const a=ids.indexOf(anchor.value),b=ids.indexOf(c.id)
@@ -381,7 +401,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
           </template>
         </ShelfFolders>
       </ShelfShortcuts>
-      <p v-if="!useRail" class="cm-muted">拖动封面到分类或分组<br/>按 Ctrl 或 Shift 多选</p>
+      <p v-if="!useRail" class="cm-muted cm-drag-help">拖动封面到分类或分组<br/>按 Ctrl 或 Shift 多选</p>
     </aside>
     </Teleport>
     <div class="cm-library">
@@ -390,7 +410,12 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
         <div class="cm-actions"><h2>继续阅读</h2><button class="cm-end cm-link" @click="selectShelf('recent')">全部记录 ›</button></div>
         <div class="cm-recent"><button v-for="c in recent" :key="c.id" @click="read(c.id)">
           <img v-if="!failed.has(c.id)" :src="cover(c)" alt="" @error="failed.add(c.id)"/><BookOpen v-else/>
-          <span><b>{{c.title}}</b><small>{{c.current_title}} · 第 {{(c.progress.page||0)+1}} 页</small><progress :value="c.read_count" :max="c.count"/><small>已读 {{c.read_count}} / {{c.count}} 话</small></span>
+          <span class="cm-resume-info">
+            <b :title="c.title">{{c.title}}</b>
+            <span class="cm-current" :title="c.current_title"><span>{{c.current_title||'继续阅读'}}</span><small v-if="pageLabel(c)">{{pageLabel(c)}}</small></span>
+            <progress :value="c.read_count" :max="Math.max(1,c.count)" :aria-label="c.title+' 的阅读进度'"/>
+            <small>已读 {{c.read_count}} / {{c.count}} 话</small>
+          </span>
         </button></div>
       </div>
       <div v-if="shelf!=='all'" class="cm-scope">
@@ -440,21 +465,41 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
         </template>
       </div>
       <div v-else ref="gallery" class="cm-grid" :class="{list:view==='rows'}" :data-view="view" :style="gridStyle">
-        <article v-for="c in visible" :key="c.id" :data-comic="c.id" :class="{selected:selected.includes(c.id),readable:!c.trashed||organizing}" @click="clickRow(c,$event)" :draggable="!c.trashed" @dragstart="drag($event,c)">
-          <button class="cm-cover" :aria-pressed="organizing?selected.includes(c.id):undefined" :title="c.title" :aria-label="(organizing?'选择 ':c.trashed?'回收站 ':'阅读 ')+c.title" @click="toggle(c,$event)">
+        <article v-for="c in visible" :key="c.id" :data-comic="c.id" :class="{selected:selected.includes(c.id)}"
+          @click="clickRow(c,$event)" :draggable="!c.trashed" @dragstart="drag($event,c)">
+          <button class="cm-cover" :aria-pressed="organizing||c.trashed?selected.includes(c.id):undefined" :title="c.title"
+            :aria-label="(organizing||c.trashed?'选择 ':'阅读 ')+c.title" @click="toggle(c,$event)">
             <img v-if="!failed.has(c.id)" loading="lazy" decoding="async" :draggable="false" :src="cover(c)" @error="failed.add(c.id)" alt=""/>
-            <span v-else>{{c.title}}<small>封面暂不可用</small></span>
+            <span v-else class="cm-placeholder" aria-hidden="true">
+              <GalleryVerticalEnd/><b v-if="view==='cover'">{{c.title}}</b><small>封面暂不可用</small>
+            </span>
             <em v-if="organizing" class="cm-choice"><Check v-if="selected.includes(c.id)"/></em>
-            <em v-else-if="c.new_count||c.downloads||c.status==='done'">{{c.new_count?'更新 '+c.new_count+' 话':c.status==='done'?(c.completed===0||c.completed==null&&c.source==='network'?'已追平':'已看完'):c.downloads===c.count?'全部离线':'离线 '+c.downloads+'/'+c.count+' 话'}}</em>
+            <em v-else-if="!c.trashed&&coverLabel(c)" :title="coverLabel(c)">{{coverLabel(c)}}</em>
           </button>
           <div class="cm-card-info">
-            <button class="cm-link cm-name" :aria-label="organizing?'选择 '+c.title:'查看详情 '+c.title" :title="c.title+' · 查看详情'" @click="toggle(c,$event,true)">{{c.title}}</button>
-            <small>{{c.author||'作者未知'}} · {{c.category||'未分类'}}{{c.completed==null?'':c.completed?' · 已完结':' · 连载中'}}</small>
-            <small :title="sourceLabel(c)">{{c.current_title||sourceLabel(c)}} · 已读 {{c.read_count}} / {{c.count}} 话{{c.mixed_source?' · 混合来源':''}}</small>
-            <progress :value="ratio(c)" max="100"/>
+            <div class="cm-identity">
+              <button class="cm-link cm-name" :aria-label="(organizing||c.trashed?'选择 ':'查看详情 ')+c.title"
+                :title="c.title+(organizing||c.trashed?'':' · 查看详情')" @click="toggle(c,$event,true)">{{c.title}}</button>
+              <small class="cm-byline" :title="byline(c)">{{byline(c)}}</small>
+            </div>
+            <div v-if="view==='rows'" class="cm-location">
+              <span class="cm-current" :title="c.current_title||sourceLabel(c)">
+                <span>{{c.current_title||(c.status==='done'?'全部看完':c.read_count?'已开始阅读':'尚未开始')}}</span>
+                <small v-if="pageLabel(c)">{{pageLabel(c)}}</small>
+              </span>
+              <small class="cm-extra" :title="extraInfo(c)">{{extraInfo(c)}}</small>
+            </div>
+            <div v-if="view!=='cover'" class="cm-read-meter">
+              <div class="cm-meter-label" :title="[c.current_title,pageLabel(c)].filter(Boolean).join(' · ')">
+                <small><span>已读 </span>{{c.read_count}} / {{c.count}} 话</small>
+                <small v-if="view==='grid'&&pageLabel(c)" class="cm-page">{{pageLabel(c)}}</small>
+              </div>
+              <progress :value="c.read_count" :max="Math.max(1,c.count)" :aria-label="c.title+' 的阅读进度'"/>
+            </div>
           </div>
-          <button v-if="c.trashed&&!organizing" class="cm-restore" @click="change([c.id],{trashed:false})">恢复</button>
-          <button v-else-if="!organizing" class="icon cm-heart" :aria-label="(c.favorite?'取消收藏 ':'收藏 ')+c.title" :aria-pressed="!!c.favorite" @click="change([c.id],{favorite:!c.favorite})"><Heart :fill="c.favorite?'currentColor':'none'"/></button>
+          <button v-if="c.trashed&&!organizing" class="cm-restore" :aria-label="'恢复漫画 '+c.title" @click="change([c.id],{trashed:false})">恢复</button>
+          <button v-else-if="!organizing" class="icon cm-heart" :aria-label="(c.favorite?'取消收藏 ':'收藏 ')+c.title"
+            :aria-pressed="!!c.favorite" @click="change([c.id],{favorite:!c.favorite})"><Heart :fill="c.favorite?'currentColor':'none'"/></button>
         </article>
       </div>
     </div>
