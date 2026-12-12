@@ -28,8 +28,9 @@ const emit=defineEmits<{changed:[];'view-change':[reading:boolean]}>()
 const noteId=ref('')
 const books=ref<Book[]>([]),trashBooks=ref<Book[]>([]),categories=ref<Category[]>([]),bookId=ref('')
 const trashBusy=ref(false),removeTargets=ref<Book[]>([]),removeError=ref('')
-const removeDialog=ref<HTMLElement>(),removeCancel=ref<HTMLButtonElement>(),editRemove=ref<HTMLButtonElement>()
-let removeTrigger:HTMLElement|null=null,openRevision=0
+const versions=ref<InstanceType<typeof BookVersions>>()
+const removeFile=computed(()=>removeTargets.value.length===1?versions.value?.sourceFile(removeTargets.value[0].id):'')
+let openRevision=0
 const reader=ref<InstanceType<typeof BookReader>>()
 const groupDialog=ref(false),editingGroup=ref<BookGroup|null>(null),groupName=ref(''),groupError=ref('')
 const ungroupedCount=computed(()=>books.value.filter(book=>!book.group_ids.length).length)
@@ -143,18 +144,11 @@ function removedTime(book:Book){return book.removed_at?new Date(book.removed_at)
 function requestRemove(items:Book[]){
   if(showTrash.value||busy.value||coverBusy.value||groupBusy.value||trashBusy.value)return
   removeTargets.value=items.filter(book=>!book.removed);removeError.value=''
-  if(!removeTargets.value.length)return
-  removeTrigger=document.activeElement instanceof HTMLElement?document.activeElement:null
-  void nextTick(()=>removeCancel.value?.focus())
 }
-function cancelRemove(){if(trashBusy.value)return;removeTargets.value=[];removeError.value='';void nextTick(()=>{if(removeTrigger?.isConnected)removeTrigger.focus();else editRemove.value?.focus()})}
-function removeKey(event:KeyboardEvent){
-  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancelRemove();return}
-  if(event.key!=='Tab')return
-  const controls=Array.from(removeDialog.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')||[]),first=controls[0],last=controls.at(-1)
-  if(!first){event.preventDefault();removeDialog.value?.focus();return}
-  if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}
-  else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}
+function cancelRemove(){
+  if(trashBusy.value)return
+  removeTargets.value=[]
+  removeError.value=''
 }
 function applyTrashResult(items:Book[],removed:boolean){
   const ids=new Set(items.map(book=>book.id))
@@ -186,7 +180,7 @@ async function restoreBooks(ids:string[]){
 const shelfArea=ref<HTMLElement>(),lastOpened=ref(''),located=ref(''),sourceQuote=ref('')
 let previousScroll=0,previousSide=0,lastFlash=0
 function sideArea(){return props.useRail?document.getElementById('shelf-navigation'):shelfArea.value?.querySelector<HTMLElement>('.books-categories')}
-function listArea(){return shelfArea.value?.querySelector<HTMLElement>('.books-grid,.shelf-list')}
+function listArea(){return shelfArea.value?.querySelector<HTMLElement>('.books-grid,.shelf-list,.shelf-versions')}
 function highlightBook(id:string,scrollTo=true){
   if(!id)return
   const row=shelfArea.value?.querySelector<HTMLElement>('[data-book="'+CSS.escape(id)+'"]')
@@ -203,6 +197,7 @@ async function back(){
   if(list)list.scrollTop=previousScroll
   if(side)side.scrollTop=previousSide
   if(list)revealItem(list,lastOpened.value,'nearest')
+  if(shelf.value==='duplicates')list?.querySelector<HTMLButtonElement>('[data-book="'+CSS.escape(lastOpened.value)+'"] .version-open')?.focus({preventScroll:true})
   highlightBook(lastOpened.value,false)
 }
 function manageFlag(book:Book,key:'pin'|'favorite'|'later'|'paused'){
@@ -648,8 +643,7 @@ function keypress(e:KeyboardEvent){
   }
   if(e.key==='Escape'){
     resetDrag()
-    if(removeTargets.value.length)cancelRemove()
-    else if(groupDialog.value)closeGroup()
+    if(groupDialog.value)closeGroup()
     else if(!modal.value){
       if(context.value||panel.value||menu.value){
         if(context.value)returnFromMenu()
@@ -699,7 +693,7 @@ defineExpose({open,refresh:load,flush})
       <button v-if="scoped&&!showTrash" class="shelf-back" aria-label="返回全部书籍" title="返回全部书籍" @click="switchShelf('all')"><ArrowLeft/></button>
       <h1 :title="scoped?title:undefined">{{heading}}</h1>
       <small v-if="shelf==='added'" class="shelf-period">近 7 天</small>
-      <small v-if="!loading" class="shelf-total" aria-live="polite">{{visible.length}} 本</small>
+      <small v-if="!loading" class="shelf-total" aria-live="polite">{{shelf==='duplicates'&&visible.length!==duplicates.length?'匹配 ':''}}{{visible.length}} 本</small>
       <div class="books-heading-actions">
         <label class="books-search shelf-quick-search">
           <Search/><input ref="searchInput" v-model="search" :placeholder="useRail?'搜索书名、作者或分组':'搜索书籍'" title="可搜索书名、作者、格式、分类或分组" aria-label="搜索书架">
@@ -762,7 +756,7 @@ defineExpose({open,refresh:load,flush})
           </div>
         </section>
         <div v-if="loading&&!books.length&&!trashBooks.length" class="books-empty">正在读取书籍…</div>
-        <BookVersions v-else-if="shelf==='duplicates'" :books="books" :visible-ids="visible.map(b=>b.id)" :categories="categories" :generation="generation" :groups="groups" @close="switchShelf('all')" @open="open" @locate="locate" @edit="edit" @remove="requestRemove"/>
+        <BookVersions ref="versions" v-else-if="shelf==='duplicates'" :books="books" :visible-ids="visible.map(b=>b.id)" :categories="categories" :generation="generation" :groups="groups" :located="located" @clear="resetFilters" @open="open" @locate="locate" @edit="edit" @remove="requestRemove"/>
         <div v-else-if="!visible.length" class="books-empty shelf-no-results" role="status">
           <template v-if="noLibrary">
             <Trash2 v-if="showTrash"/><BookOpen v-else/>
@@ -867,7 +861,7 @@ defineExpose({open,refresh:load,flush})
       </template>
       <button aria-label="取消选择" @click="clearSelection"><X/></button>
     </div>
-    <footer v-else class="books-footer"><span>{{showTrash?'恢复后保留分类、分组和阅读记录':'支持拖入文件或文件夹 · 拖动书籍到左侧即可整理'}}</span><span v-if="visible.length&&shelf!=='duplicates'">{{view==='table'?'双击书名阅读':view==='rows'?'图文列表':'每行 '+coverColumns+' 本'}}</span></footer>
+    <footer v-else class="books-footer"><span>{{shelf==='duplicates'?'各版本的进度和笔记分别保留，不会自动合并或移除。':showTrash?'恢复后保留分类、分组和阅读记录':'支持拖入文件或文件夹 · 拖动书籍到左侧即可整理'}}</span><span v-if="visible.length&&shelf!=='duplicates'">{{view==='table'?'双击书名阅读':view==='rows'?'图文列表':'每行 '+coverColumns+' 本'}}</span></footer>
     <div ref="ghost" class="shelf-ghost"><BookOpen/><span></span></div>
     <div v-if="!modal&&(hint||notice||undoToken)" class="shelf-notice" :class="{'is-dragging':hint}" role="status">{{hint||notice||'已整理书籍'}}<button v-if="undoToken&&!hint&&!showTrash" :disabled="locked" @click="organize([])">撤销</button></div>
     <div v-if="context" ref="contextMenu" class="shelf-context" role="group"
@@ -976,7 +970,7 @@ defineExpose({open,refresh:load,flush})
         <span v-if="groupEdited">请先保存更改</span>
       </div>
     </FolderEditor>
-    <dialog v-if="editing&&!removeTargets.length" v-shelf-modal class="books-modal books-edit-dialog books-cover-dialog"
+    <dialog v-if="editing" v-shelf-modal class="books-modal books-edit-dialog books-cover-dialog"
       aria-modal="true" aria-label="编辑书籍" @cancel.prevent="closeEdit" @keydown.tab="cycleDialogFocus">
       <header>
         <h2>编辑书籍</h2>
@@ -1015,13 +1009,38 @@ defineExpose({open,refresh:load,flush})
       </div>
       <p v-if="editError" class="books-edit-feedback field-error" role="alert">{{editError}}</p>
       <footer>
-        <button ref="editRemove" class="books-action" :disabled="busy||coverBusy||trashBusy" @click="requestRemove([editing])"><Trash2/>移入回收站</button>
+        <button class="books-action" :disabled="busy||coverBusy||trashBusy" @click="requestRemove([editing])"><Trash2/>移入回收站</button>
         <span class="books-grow"></span>
         <button :disabled="busy||coverBusy||trashBusy" @click="closeEdit">{{coverNotice?'放弃资料修改':'取消'}}</button>
         <button class="primary" :disabled="busy||coverBusy||trashBusy||!!titleProblem||!!authorProblem" @click="saveBook">{{busy?'正在保存…':'保存书籍'}}</button>
       </footer>
     </dialog>
-    <div v-if="removeTargets.length" class="books-modal-backdrop" @click.self="cancelRemove"><section ref="removeDialog" class="books-modal books-group-dialog books-trash-dialog" role="dialog" aria-modal="true" aria-labelledby="books-remove-heading" tabindex="-1" @keydown="removeKey"><header><h2 id="books-remove-heading">移入回收站</h2><button aria-label="关闭移入回收站确认" :disabled="trashBusy" @click="cancelRemove"><X/></button></header><p class="books-group-confirm">确定将 {{removeTargets.length}} 本书籍移入回收站？</p><ul class="books-trash-names"><li v-for="book in removeTargets" :key="book.id">{{book.title}}</li></ul><p class="books-group-confirm">可从回收站恢复，原始文件、分类、分组和阅读记录会保留。</p><p v-if="removeError" class="books-group-confirm books-error" role="alert">{{removeError}}</p><footer><span class="books-grow"></span><button ref="removeCancel" :disabled="trashBusy" @click="cancelRemove">取消</button><button class="primary" :disabled="trashBusy" @click="removeBooks">{{trashBusy?'正在移入…':'确认移入回收站'}}</button></footer></section></div>
+    <dialog v-if="removeTargets.length" v-shelf-modal class="books-modal books-group-dialog books-trash-dialog"
+      aria-modal="true" aria-labelledby="books-remove-heading" @cancel.prevent="cancelRemove" @keydown.tab="cycleDialogFocus" @click.self="cancelRemove">
+      <header>
+        <h2 id="books-remove-heading">移入回收站</h2>
+        <button aria-label="关闭移入回收站确认" :disabled="trashBusy" @click="cancelRemove"><X/></button>
+      </header>
+      <p class="books-group-confirm">确定将 {{removeTargets.length}} 本书籍移入回收站？</p>
+      <ul class="books-trash-names">
+        <li v-for="book in removeTargets" :key="book.id">
+          <Cover v-if="removeTargets.length===1" :book="book"/>
+          <div>
+            <strong :title="book.title">{{book.title}}</strong>
+            <span :title="book.author">{{book.format.toUpperCase()}} · {{book.chapter_count}} {{book.format==='pdf'?'页':'章'}} · {{readLabel(book)}} · {{book.author||'作者未知'}}</span>
+            <span v-if="removeFile">原文件　{{removeFile}}</span>
+          </div>
+        </li>
+      </ul>
+      <p v-if="editing" class="books-group-confirm">这里列出的是已保存的版本，尚未保存的修改不会保留。</p>
+      <p class="books-group-confirm">可从回收站恢复，原始文件、分类、分组和阅读记录会保留。</p>
+      <p v-if="removeError" class="books-group-confirm books-error" role="alert">{{removeError}}</p>
+      <footer>
+        <span class="books-grow"></span>
+        <button autofocus :disabled="trashBusy" @click="cancelRemove">取消</button>
+        <button class="primary" :disabled="trashBusy" @click="removeBooks">{{trashBusy?'正在移入…':'确认移入回收站'}}</button>
+      </footer>
+    </dialog>
   </section>
   <BookNotePreview v-if="noteId" :id="noteId" @close="noteId=''"/>
 </template>

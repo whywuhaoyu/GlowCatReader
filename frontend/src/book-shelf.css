@@ -315,7 +315,19 @@
 
 /* 选完目标后才更改书籍。弹窗与目录编辑沿用相同的标题、边距和操作顺序。 */
 .shelf-space dialog.books-cover-dialog{padding:0;margin:auto}
-.shelf-space dialog.books-cover-dialog::backdrop{background:#151c194f}
+.shelf-space dialog.books-cover-dialog::backdrop,.shelf-space dialog.books-trash-dialog::backdrop{background:#151c194f}
+.shelf-space dialog.books-trash-dialog{margin:auto;padding:0;color:var(--ui-ink);width:min(468px,calc(100vw - 52px));max-height:calc(100dvh - 48px)}
+.shelf-space .books-trash-names{list-style:none;padding:0;max-height:min(34vh,265px);overscroll-behavior:contain;user-select:text}
+.shelf-space .books-trash-names li{display:flex;align-items:flex-start;gap:14px;padding:10px 12px;background:var(--nav-bg);border-radius:6px}
+.shelf-space .books-trash-names li+li{margin-top:5px}
+.shelf-space .books-trash-names .ink-book-cover{width:47px;flex:none}
+.shelf-space .books-trash-names li div{min-width:0}
+.shelf-space .books-trash-names li strong,.shelf-space .books-trash-names li div>span:first-of-type{
+  display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.shelf-space .books-trash-names li strong{font-size:15px;font-weight:600;color:var(--ui-ink)}
+.shelf-space .books-trash-names li div>span{display:block;margin-top:3px;font-size:13px;color:var(--ui-muted);line-height:1.5}
+.shelf-space .books-trash-dialog footer{flex:none}
 .ink-window .shelf-assign .assignment-books{
   margin:-8px 0 2px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
 }
