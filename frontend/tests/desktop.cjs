@@ -101,7 +101,19 @@ async function test() {
       assert(await page.locator('dialog.books-cover-dialog').evaluate(el => el.contains(document.activeElement)))
     }
     assert.equal(await page.locator('.books-cover-preview .ink-cover-title').textContent(), draftTitle)
+    // Esc、关闭按钮和取消都不能直接丢弃未保存的输入。
+    const closeEdit = page.getByRole('dialog', { name: '放弃本次修改？' })
+    await page.keyboard.press('Escape')
+    await closeEdit.waitFor()
+    assert.match(await closeEdit.innerText(), /书名尚未保存/)
+    assert(await closeEdit.getByRole('button', { name: '继续编辑' }).evaluate(el => el === document.activeElement))
+    await page.keyboard.press('Escape')
+    await closeEdit.waitFor({ state: 'hidden' })
+    assert.equal(await editTitle.inputValue(), draftTitle)
+    await click('关闭编辑书籍')
+    await closeEdit.getByRole('button', { name: '继续编辑' }).click()
     await click('取消')
+    await closeEdit.getByRole('button', { name: '放弃修改' }).click()
     assert.equal(await cover.getAttribute('title'), originalTitle)
 
     const more = firstBook.locator('.books-edit')

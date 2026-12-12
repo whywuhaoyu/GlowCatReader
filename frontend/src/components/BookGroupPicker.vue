@@ -28,6 +28,11 @@ async function clear(){
   await nextTick()
   sheet.value?.querySelector<HTMLInputElement>('input:enabled')?.focus()
 }
+function hasDraft(){
+  return !!sheet.value?.open&&(draft.value.length!==selected.value.length||
+    draft.value.some(id=>!selected.value.includes(id)))
+}
+defineExpose({hasDraft})
 function apply(){
   selected.value=[...draft.value]
   sheet.value?.close()

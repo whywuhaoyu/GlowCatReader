@@ -111,7 +111,41 @@ function edit(book:Book){
   editGroups.value=[...book.group_ids]
   void nextTick(()=>editTitleInput.value?.focus())
 }
-function closeEdit(){if(!busy.value&&!coverBusy.value&&!trashBusy.value)editing.value=null}
+const editPicker=ref<InstanceType<typeof BookGroupPicker>>()
+const discardDraft=ref<{changes:string;exit?:()=>void}>()
+function changedFields(){
+  const book=editing.value
+  if(!book)return ''
+  const fields:string[]=[]
+  if(editTitle.value.trim()!==book.title)fields.push('书名')
+  if(editAuthor.value.trim()!==book.author)fields.push('作者')
+  if(editCategory.value!==(book.category_id||''))fields.push('分类')
+  if(editStatus.value!==book.status)fields.push('阅读状态')
+  if(editGroups.value.length!==book.group_ids.length||editGroups.value.some(id=>!book.group_ids.includes(id))||
+      editPicker.value?.hasDraft())fields.push('分组')
+  return fields.join('、')
+}
+function closeEdit(){
+  if(busy.value||coverBusy.value||trashBusy.value||discardDraft.value)return
+  const changes=changedFields()
+  if(changes)discardDraft.value={changes}
+  else editing.value=null
+}
+// 桌面关闭请求也要检查尚未交给书架的输入，包含正在核对的批量修改。
+function requestExit(exit:()=>void){
+  if(discardDraft.value||removeTargets.value.length||busy.value||coverBusy.value||trashBusy.value||metadataDialog.value?.saving)return
+  const count=metadataDialog.value?.manualChanges
+  const changes=count?count+' 本书的手动修改':changedFields()
+  if(changes)discardDraft.value={changes,exit}
+  else exit()
+}
+function discardEdits(){
+  const current=discardDraft.value
+  if(!current)return
+  discardDraft.value=undefined
+  if(current.exit)current.exit()
+  else editing.value=null
+}
 async function updateCover(reset=false){
   if(!editing.value||coverBusy.value||busy.value)return
   coverBusy.value=true;editError.value='';coverNotice.value=''
@@ -680,7 +714,7 @@ onUnmounted(()=>{
   window.removeEventListener('keydown',keypress);window.removeEventListener('pointerdown',outside);window.removeEventListener('blur',resetDrag);window.removeEventListener('dragend',resetDrag)
   clearTimeout(lastFlash);clearTimeout(noticeTimer);clearTimeout(undoTimer);clearTimeout(expandTimer);emit('view-change',false)
 })
-defineExpose({open,refresh:load,flush})
+defineExpose({open,refresh:load,flush,requestExit})
 </script>
 
 <template>
@@ -1003,7 +1037,7 @@ defineExpose({open,refresh:load,flush})
             </div>
           </div>
           <div v-if="groups.length" class="book-edit-groups">分组
-            <BookGroupPicker v-model="editGroups" purpose="书籍" :groups="groups" :disabled="busy||coverBusy"/>
+            <BookGroupPicker ref="editPicker" v-model="editGroups" purpose="书籍" :groups="groups" :disabled="busy||coverBusy"/>
           </div>
         </div>
       </div>
@@ -1013,6 +1047,19 @@ defineExpose({open,refresh:load,flush})
         <span class="books-grow"></span>
         <button :disabled="busy||coverBusy||trashBusy" @click="closeEdit">{{coverNotice?'放弃资料修改':'取消'}}</button>
         <button class="primary" :disabled="busy||coverBusy||trashBusy||!!titleProblem||!!authorProblem" @click="saveBook">{{busy?'正在保存…':'保存书籍'}}</button>
+      </footer>
+    </dialog>
+    <dialog v-if="discardDraft" v-shelf-modal class="books-modal books-group-dialog books-discard-dialog"
+      aria-modal="true" aria-labelledby="books-discard-heading" @cancel.prevent="discardDraft=undefined" @keydown.tab="cycleDialogFocus">
+      <header><h2 id="books-discard-heading">{{discardDraft.exit?'退出光猫阅读？':'放弃本次修改？'}}</h2></header>
+      <div class="discard-summary">
+        <p>{{discardDraft.changes}}尚未保存。</p>
+        <p v-if="editing&&coverNotice">{{coverNotice}}放弃修改不会撤销封面操作。</p>
+      </div>
+      <footer>
+        <span class="books-grow"></span>
+        <button class="primary" autofocus @click="discardDraft=undefined">继续编辑</button>
+        <button @click="discardEdits">{{discardDraft.exit?'放弃修改并退出':'放弃修改'}}</button>
       </footer>
     </dialog>
     <dialog v-if="removeTargets.length" v-shelf-modal class="books-modal books-group-dialog books-trash-dialog"

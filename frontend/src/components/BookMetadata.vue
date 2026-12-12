@@ -12,7 +12,7 @@ interface Row extends Suggestion {original:Book;suggestion:Suggestion;selected:b
 const props=defineProps<{books:Book[];generation:string;groups?:BookGroup[];categories?:Category[]}>()
 const emit=defineEmits<{close:[];changed:[count:number]}>()
 const dialog=ref<HTMLDialogElement>(),rows=ref<Row[]>([]),pending=ref(true),saving=ref(false),error=ref(''),retry=ref(0)
-defineExpose({saving})
+defineExpose({saving,manualChanges:computed(()=>rows.value.filter(custom).length)})
 type Scope='all'|'suggested'|'failed'
 const scope=ref<Scope>('all'),query=ref(''),review=ref(false),confirmClose=ref(false)
 const list=ref<HTMLElement>(),find=ref<HTMLInputElement>(),keep=ref<HTMLButtonElement>(),back=ref<HTMLButtonElement>()

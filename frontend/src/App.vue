@@ -25,7 +25,7 @@ const tabs=[
   {id:'comics',name:'漫画',icon:GalleryVerticalEnd},{id:'writing',name:'写作',icon:PenLine},
 ] as const
 type Tab=typeof tabs[number]['id']|'settings'
-type Page={flush:()=>Promise<void>}
+type Page={flush:()=>Promise<void>;requestExit?:(exit:()=>void)=>void}
 const tab=ref<Tab>('recent'),generation=ref(''),root=ref(''),busy=ref(false),notice=ref(''),ready=ref(false)
 const narrow=ref(false),reading=ref(false),bookId=ref(''),comicId=ref('')
 const desktopRail=window.matchMedia('(min-width:1021px)')
@@ -169,9 +169,17 @@ function closeEditor(id?:string){
   projectId.value=id||''
   open(sourceBookId.value?'shelf':'writing',sourceBookId.value)
 }
+function requestExit(){
+  if(busy.value)return
+  leaveSettings(()=>{
+    const exit=()=>void run(close)
+    if(view.value?.requestExit)view.value.requestExit(exit)
+    else exit()
+  })
+}
 async function readyDesktop(){
   if(window.__TAURI__){
-    off=await window.__TAURI__.event.listen('inkdesk-close',()=>leaveSettings(()=>void run(close)))
+    off=await window.__TAURI__.event.listen('inkdesk-close',requestExit)
     await native('mark_ready')
   }
 }
