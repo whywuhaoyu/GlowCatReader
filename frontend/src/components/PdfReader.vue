@@ -28,7 +28,13 @@ let pendingQuote='',highlightTimer:ReturnType<typeof setTimeout>|undefined
 let pendingOccurrence:number|undefined
 const lastShown=shallowRef<ReaderPosition|null>(null),searchBox=ref<HTMLInputElement>()
 const match=ref<{page:number;index:number;count:number}|null>(null)
-const errorText=(e:unknown)=>e instanceof Error?e.message:'文档未能载入。'
+function errorText(e:unknown){
+  const err=e as {name?:string;status?:number;message?:string}
+  if(err?.status===404||err?.name==='MissingPDFException')return '找不到原文件，请检查资料位置或重新导入。'
+  if(err?.name==='InvalidPDFException')return '文件为空或不是有效的 PDF，请检查原文件。'
+  if(/worker|dynamically imported module/i.test(err?.message||''))return '阅读模块未能启动，请检查程序目录是否完整。'
+  return '暂时无法读取文档，请检查文件后重试。'
+}
 
 function publishPosition(){
   if(!positionReady||restoring||loading.value||painting.value||error.value||!doc.value)return
