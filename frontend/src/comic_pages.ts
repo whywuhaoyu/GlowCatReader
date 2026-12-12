@@ -1,0 +1,97 @@
+/** 漫画翻页、跨话和图像尺寸计算。页码从 0 开始。 */
+export type Chapter={id:string; title:string; page_count:number; is_read:boolean; downloaded?:boolean}
+export type Page={chapter:number; page:number}
+export type Picture={width:number; height:number; left:number; top:number; right:number; bottom:number}
+export type Layout='auto'|'strip'|'single'|'spread'|'horizontal'
+export type Fit='width'|'height'|'contain'|'actual'
+export const defaults={
+  mode:'auto' as Layout,rtl:false,fit:'contain' as Fit,width:100,fixedWidth:900,fixed:false,
+  zoom:100,gap:0,brightness:100,rotation:0,trim:false,bg:'#202123',divider:true,
+  soloCover:true,autoHide:true,pin:false,autoFit:true
+}
+export type Preferences=typeof defaults
+export const clamp=(n:number,min:number,max:number)=>Math.min(max,Math.max(min,n))
+export const pageKey=({chapter,page}:Page)=>chapter+'-'+page
+export function adjacent(chapters:Chapter[],current:Page,direction:number):Page|null{
+  let {chapter,page}=current
+  page+=direction
+  if(page>=0&&page<chapters[chapter].page_count)return {chapter,page}
+  do{chapter+=direction}while(chapters[chapter]&&!chapters[chapter].page_count)
+  if(!chapters[chapter])return null
+  return {chapter,page:direction>0?0:chapters[chapter].page_count-1}
+}
+// 跨话仅保留当前附近的图片，避免把整部作品展开成数万张图。
+export function nearby(chapters:Chapter[],current:Page){
+  const result=[current]
+  for(const direction of [-1,1]){
+    let cursor:Page|null=current
+    for(let i=0;i<(direction<0?2:4);i++){
+      cursor=adjacent(chapters,cursor,direction)
+      if(!cursor)break
+      if(direction<0)result.unshift(cursor)
+      else result.push(cursor)
+    }
+  }
+  return result
+}
+export function spread(chapter:Chapter,current:Page,cover:boolean,isWide:(p:Page)=>boolean){
+  const here=(page:number)=>({chapter:current.chapter,page})
+  for(let i=0;i<chapter.page_count;){
+    const solo=(!i&&cover)||i+1===chapter.page_count||isWide(here(i))||isWide(here(i+1))
+    if(current.page===i||(!solo&&current.page===i+1))return solo?[here(i)]:[here(i),here(i+1)]
+    i+=solo?1:2
+  }
+  return [current]
+}
+/**
+ * 按阅读器选定的适配方式和扣除固定面板后的可用区域计算页面尺寸。
+ * @param p 原图和裁边信息，加载完成前使用占位尺寸
+ * @param settings 阅读器已解析智能适配或用户指定的缩放方式
+ * @param width 可用宽度
+ * @param height 可用高度
+ * @param layout 当前阅读布局
+ * @return 图片和旋转后外框的显示尺寸
+ * @author why
+ * @date 2026/12/10
+ */
+export function pictureSize(p:Picture|undefined,settings:Preferences,width:number,height:number,layout:Layout){
+  const image=p||{width:750,height:1060,left:0,right:0,top:0,bottom:0}
+  const {left,right,top,bottom}=settings.trim?image:{left:0,right:0,top:0,bottom:0}
+  const w=image.width-left-right,h=image.height-top-bottom
+  const rotated=settings.rotation%180!==0
+  const boxW=rotated?h:w,boxH=rotated?w:h
+  const contentWidth=settings.fixed?Math.min(width,settings.fixedWidth):width*settings.width/100
+  const sx=contentWidth/boxW,sy=height/boxH
+  const fit=settings.fit
+  const scale=(fit==='width'?sx:fit==='height'?sy:fit==='actual'?1:Math.min(sx,sy))*settings.zoom/100
+  return {
+    width:Math.max(1,Math.round(boxW*scale)),height:Math.max(1,Math.round(boxH*scale)),
+    rawW:image.width*scale,rawH:image.height*scale,
+    clipW:w*scale,clipH:h*scale,dx:left*scale,dy:top*scale,
+    slices:layout==='strip'&&!settings.rotation?Math.min(128,Math.ceil(boxH*scale/4096)):1,
+  }
+}
+// 只对等比例缩小的同源图片采样。最多裁去各边 12%，避免整页留白被误判。
+export function measure(image:HTMLImageElement,trim:boolean):Picture{
+  const width=image.naturalWidth,height=image.naturalHeight
+  const size={width,height,left:0,right:0,top:0,bottom:0}
+  if(!width||!height||!trim)return size
+  const canvas=document.createElement('canvas')
+  const w=canvas.width=Math.min(width,256),h=canvas.height=Math.min(height,512)
+  const ctx=canvas.getContext('2d')
+  if(!ctx)return size
+  ctx.drawImage(image,0,0,w,h)
+  const data=ctx.getImageData(0,0,w,h).data
+  function count(vertical:boolean,reverse:boolean){
+    const outside=vertical?w:h,inside=vertical?h:w
+    for(let row=0;row<Math.floor(outside*.12);row++){
+      const pos=reverse?outside-1-row:row
+      for(let col=0;col<inside;col++){
+        const i=(vertical?col*w+pos:pos*w+col)*4
+        if(data[i+3]>16&&Math.min(data[i],data[i+1],data[i+2])<242)return row
+      }
+    }
+    return 0
+  }
+  return {width,height,left:count(true,false)*width/w,right:count(true,true)*width/w,top:count(false,false)*height/h,bottom:count(false,true)*height/h}
+}

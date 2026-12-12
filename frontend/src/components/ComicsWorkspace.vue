@@ -1,0 +1,361 @@
+<script setup lang="ts">
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {Archive,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,HardDrive,Heart,Layers,PenLine,Plus,RefreshCw,Search,Sparkles,Trash2,X} from 'lucide-vue-next'
+import {api,native} from '../api'
+import {droppedBookPaths} from '../book_drop'
+import AppSelect from './AppSelect.vue'
+import ComicReader from './ComicReader.vue'
+import ComicImport from './ComicImport.vue'
+import ComicStorage from './ComicStorage.vue'
+import ComicNetwork from './ComicNetwork.vue'
+import ComicDetail from './ComicDetail.vue'
+import '../books.css'
+import '../comics.css'
+
+const props=defineProps<{initialComicId?:string;initialUpdates?:boolean}>()
+const emit=defineEmits<{viewChange:[value:boolean]}>()
+const tabs={shelf:'我的漫画',discover:'发现漫画',updates:'更新追更',downloads:'下载管理',sources:'漫画源管理'}
+const statusLabels={all:'全部',want:'想看',reading:'在看',done:'已看完'}
+const modes=[{value:'small',label:'小封面'},{value:'medium',label:'中封面'},{value:'large',label:'大封面'},{value:'list',label:'紧凑列表'}]
+const sorts=[{value:'last_read',label:'最近阅读'},{value:'updated_at',label:'最近更新'},{value:'created_at',label:'导入时间'},{value:'title',label:'漫画名称'},{value:'progress',label:'阅读进度'}]
+const types=[{key:'category',label:'分类',icon:Folder},{key:'group_name',label:'分组',icon:Layers}] as const
+type FolderType=typeof types[number]['key']
+type Comic={id:string;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;new_count:number;current_title:string;mixed_source:number;completed:number|null;progress:{page?:number}}
+const tab=ref<keyof typeof tabs>('shelf'),shelf=ref('all'),status=ref('all'),q=ref(''),sort=ref('last_read')
+const findInput=ref<HTMLInputElement>(),filtersOpen=ref(false)
+const tagFilter=ref<string[]>([]),authorFilter=ref(''),sourceFilter=ref(''),serialFilter=ref('')
+const activeFilters=computed(()=>tagFilter.value.length+Number(!!authorFilter.value)+Number(!!sourceFilter.value)+Number(!!serialFilter.value))
+const lastMove=ref<{field:FolderType;target:string;previous:Record<string,string>}>()
+let undoTimer=0
+const view=ref(localStorage.getItem('inkdesk.comics.view')||'medium')
+const data=ref<Comic[]>([]),folders=ref<Record<FolderType,string[]>>({category:[],group_name:[]})
+const detail=ref<any>(),reading=ref<any>(),reader=ref<InstanceType<typeof ComicReader>>()
+const main=ref<HTMLElement>(),importer=ref<InstanceType<typeof ComicImport>>(),modal=ref(''),form=ref<any>({})
+const selected=ref<string[]>([]),organizing=ref(false),anchor=ref(''),over=ref(''),dragging=ref<string[]>([])
+const busy=ref(false),error=ref(''),message=ref(''),failed=ref(new Set<string>())
+let timer=0,epoch=0,scrollTop=0
+const live=computed(()=>data.value.filter(x=>!x.trashed))
+const recent=computed(()=>live.value.filter(x=>x.last_read&&x.status!=='done').slice(0,3))
+const shelves=[
+  {key:'all',title:'全部漫画',icon:GalleryVerticalEnd,match:(c:Comic)=>!c.trashed},
+  {key:'favorites',title:'我的收藏',icon:Heart,match:(c:Comic)=>!c.trashed&&c.favorite},
+  {key:'recent',title:'最近阅读',icon:Clock3,match:(c:Comic)=>!c.trashed&&c.last_read},
+  {key:'new',title:'有新章节',icon:Sparkles,match:(c:Comic)=>!c.trashed&&c.new_count},
+  {key:'offline',title:'已下载',icon:Download,match:(c:Comic)=>!c.trashed&&c.downloads},
+  {key:'trash',title:'回收站',icon:Trash2,match:(c:Comic)=>!!c.trashed}
+]
+function names(key:FolderType){return [...new Set([...folders.value[key],...live.value.map(c=>c[key])].filter(Boolean))]}
+const lists=computed(()=>({category:names('category'),group_name:names('group_name')}))
+const ratio=(c:Comic)=>Math.round(c.read_count*100/Math.max(1,c.count))
+const sourceLabel=(c:Comic)=>c.mixed_source?'混合来源':({local:'原位置引用',copy:'已入库',network:'网络漫画'}[c.source]||c.source)
+const tags=(c:Comic)=>c.tags.split(/[，,、\s]+/).filter(Boolean)
+const tagOptions=computed(()=>Array.from(new Set(live.value.flatMap(tags))).sort((a,b)=>a.localeCompare(b,'zh-CN')))
+const authors=computed(()=>Array.from(new Set(live.value.map(c=>c.author).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'zh-CN')))
+function clearFilters(){
+  status.value='all';q.value='';tagFilter.value=[];authorFilter.value=sourceFilter.value=serialFilter.value=''
+}
+const visible=computed(()=>{
+  const filter=shelves.find(x=>x.key===shelf.value)
+  const needle=q.value.trim().toLowerCase()
+  return data.value.filter(c=>(filter?filter.match(c):!c.trashed&&types.some(t=>shelf.value===t.key+':'+c[t.key]))
+    &&(!authorFilter.value||c.author===authorFilter.value)&&(!sourceFilter.value||sourceLabel(c)===sourceFilter.value)
+    &&(!serialFilter.value||c.completed===Number(serialFilter.value))
+    &&(!tagFilter.value.length||tagFilter.value.every(tag=>tags(c).includes(tag)))
+    &&(status.value==='all'||c.status===status.value)&&[c.title,c.author,c.tags,c.category,c.group_name,sourceLabel(c),c.source].join(' ').toLowerCase().includes(needle))
+    .sort((a,b)=>sort.value==='title'?a.title.localeCompare(b.title,'zh-CN',{numeric:true}):sort.value==='progress'?ratio(b)-ratio(a)
+      :String(b[sort.value as 'last_read']||'').localeCompare(String(a[sort.value as 'last_read']||'')))
+})
+const cover=(c:Comic)=>'/api/comics/cover/'+c.id+'?v='+encodeURIComponent(c.updated_at)
+function notify(text:string){message.value=text;clearTimeout(timer);timer=window.setTimeout(()=>message.value='',4200)}
+function report(e:any){error.value=e?.message||String(e)}
+async function run(task:()=>Promise<void>){
+  if(busy.value)return
+  busy.value=true;error.value=''
+  try{await task()}catch(e){report(e)}finally{busy.value=false}
+}
+async function reload(){
+  const token=++epoch
+  const result=await api('/comics')
+  if(token!==epoch)return
+  data.value=result.items;folders.value=result.folders
+  if(detail.value){const id=detail.value.id;const item=await api('/comics/detail/'+id);if(detail.value?.id===id&&token===epoch)detail.value=item}
+}
+function refresh(){return reload().catch(report)}
+function reset(){selected.value=[];anchor.value='';organizing.value=false}
+function selectShelf(key:string){shelf.value=key;clearFilters();filtersOpen.value=false;reset();main.value?.scrollTo(0,0)}
+function switchTab(key:keyof typeof tabs){tab.value=key;detail.value=undefined;error.value=message.value='';reset();void refresh()}
+function open(id:string){return run(async()=>{scrollTop=main.value?.scrollTop||0;detail.value=await api('/comics/detail/'+id)})}
+async function back(){detail.value=undefined;await nextTick();if(main.value)main.value.scrollTop=scrollTop}
+function read(id:string,chapter?:string,page?:number,offset?:number){
+  return run(async()=>{
+    const comic=await api('/comics/detail/'+id)
+    if(!comic.chapters.length)throw Error('还没有可阅读的章节')
+    message.value='';reading.value={comic,chapter,page,offset};emit('viewChange',true)
+  })
+}
+async function closeReader(){reading.value=undefined;emit('viewChange',false);await refresh()}
+function toggle(c:Comic,e:MouseEvent,info=false){
+  if(c.trashed&&!organizing.value&&!e.ctrlKey&&!e.shiftKey)return
+  if(!organizing.value&&!e.ctrlKey&&!e.shiftKey){void (info?open(c.id):read(c.id));return}
+  organizing.value=true
+  const choice=new Set(selected.value),ids=visible.value.map(i=>i.id)
+  const a=ids.indexOf(anchor.value),b=ids.indexOf(c.id)
+  if(e.shiftKey&&a!==-1)ids.slice(Math.min(a,b),Math.max(a,b)+1).forEach(id=>choice.add(id))
+  else if(choice.has(c.id))choice.delete(c.id)
+  else choice.add(c.id)
+  selected.value=[...choice];anchor.value=c.id
+}
+function undoOrganization(){
+  const move=lastMove.value
+  if(!move)return
+  return run(async()=>{
+    await api('/comics/undo-organization',move)
+    lastMove.value=undefined;clearTimeout(undoTimer)
+    await reload();notify('已撤销上一次整理')
+  })
+}
+function change(ids:string[],props:Record<string,unknown>){
+  return run(async()=>{
+    const field=Object.keys(props).length===1?types.find(t=>t.key in props)?.key:undefined
+    const target=field?String(props[field]).trim():''
+    const chosen=new Set(ids)
+    const previous=field?Object.fromEntries(live.value.filter(c=>chosen.has(c.id)&&c[field]!==target).map(c=>[c.id,c[field]])):{}
+    await api('/comics/edit',{ids,...props})
+    if(field&&Object.keys(previous).length){
+      clearTimeout(undoTimer)
+      lastMove.value={field,target,previous}
+      undoTimer=window.setTimeout(()=>{lastMove.value=undefined},10000)
+    }
+    if(props.trashed)detail.value=undefined
+    if(modal.value)modal.value=''
+    ids.forEach(id=>failed.value.delete(id));reset();await reload();notify('已更新 '+ids.length+' 部漫画')
+  })
+}
+function newFolder(kind:FolderType,previous=''){form.value={kind,previous,name:previous};modal.value='folder'}
+function saveFolder(){
+  return run(async()=>{
+    await api('/comics/folders',form.value)
+    if(shelf.value===form.value.kind+':'+form.value.previous)shelf.value=form.value.kind+':'+form.value.name
+    modal.value='';lastMove.value=undefined;await reload()
+  })
+}
+function deleteFolder(kind:FolderType,name:string){
+  const label=kind==='category'?'分类':'分组'
+  if(!window.confirm(`确定删除${label}「${name}」吗？该${label}下的漫画将移入未${label}，且可立即撤销。`))return
+  return run(async()=>{
+    const res=await api<{affected:number;previous:Record<string,string>}>('/comics/delete-organization',{field:kind,name})
+    if(shelf.value===kind+':'+name)shelf.value='all'
+    if(res.previous&&Object.keys(res.previous).length){
+      clearTimeout(undoTimer)
+      lastMove.value={field:kind,target:'',previous:res.previous}
+      undoTimer=window.setTimeout(()=>{lastMove.value=undefined},10000)
+    }
+    await reload()
+    notify(`已删除${label}「${name}」`+(res.affected?`，${res.affected} 部漫画已移入未${label}`:''))
+  })
+}
+async function chooseCover(event:Event){
+  const file=(event.target as HTMLInputElement).files?.[0]
+  if(!file)return
+  const current=form.value
+  try{
+    const img=await createImageBitmap(file)
+    const scale=Math.min(1,720/img.width,960/img.height)
+    const canvas=document.createElement('canvas')
+    canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale))
+    canvas.getContext('2d')!.drawImage(img,0,0,canvas.width,canvas.height)
+    img.close()
+    current.custom_cover=canvas.toDataURL('image/jpeg',.9).split(',')[1]
+    error.value=''
+  }catch{error.value='无法打开封面图片，请重新选择'}
+}
+function edit(){const {id,title,author,tags,description,category,group_name,completed}=detail.value;form.value={id,title,author,tags,description,category,group_name,completed};modal.value='edit'}
+function drag(event:DragEvent,c:Comic){
+  if(c.trashed||!event.dataTransfer){event.preventDefault();return}
+  dragging.value=selected.value.includes(c.id)?selected.value:[c.id]
+  event.dataTransfer.setData('application/x-inkdesk-comic',c.id)
+  event.dataTransfer.effectAllowed='move'
+}
+function dragLeave(e:DragEvent){if(!(e.relatedTarget instanceof Node)||(e.currentTarget instanceof HTMLElement&&!e.currentTarget.contains(e.relatedTarget)))over.value=''}
+function dragOver(e:DragEvent,target=''){
+  if(modal.value||tab.value!=='shelf'||detail.value||reading.value)return
+  const files=e.dataTransfer?.types.includes('Files')
+  if(files||target&&dragging.value.length){e.preventDefault();e.stopPropagation();over.value=target||'files';if(e.dataTransfer)e.dataTransfer.dropEffect=files?'copy':'move'}
+}
+async function drop(e:DragEvent,kind?:FolderType,name=''){
+  e.preventDefault();e.stopPropagation();over.value=''
+  if(modal.value||detail.value||reading.value||tab.value!=='shelf')return
+  if(e.dataTransfer?.types.includes('Files')){
+    try{
+      const {paths}=await droppedBookPaths(e)
+      await showImport(paths,kind,name)
+    }catch(e:any){report(Error(e.message.replaceAll('书籍','漫画')))}
+  }else if(kind&&dragging.value.length)await change(dragging.value,{[kind]:name})
+  dragging.value=[]
+}
+async function showImport(paths?:string[],kind?:FolderType,name='',rescan=''){
+  const cat=kind==='category'?name:shelf.value.startsWith('category:')?shelf.value.slice(9):''
+  const grp=kind==='group_name'?name:shelf.value.startsWith('group_name:')?shelf.value.slice(11):''
+  modal.value='import';await nextTick()
+  if(paths||rescan)await importer.value?.scan(paths,false,cat,grp,rescan)
+  else importer.value?.preset(cat,grp)
+}
+async function imported(text:string){
+  modal.value='';failed.value.clear();if(!detail.value){tab.value='shelf';selectShelf('all')}
+  await refresh();notify(text)
+}
+function relink(id=''){
+  return run(async()=>{
+    const paths=await native<string[]>('pick_comics',{folder:true})
+    if(!paths.length)return
+    const res=await api('/comics/import/relink',{paths,id})
+    failed.value.clear();await reload();notify('已重新定位 '+res.updated+' 话，仍缺少 '+res.missing+' 话')
+
+  })
+}
+function closeModal(){if(!busy.value){modal.value='';error.value=''}}
+async function locateTrash(id:string){
+  closeModal();tab.value='shelf';detail.value=undefined;selectShelf('trash')
+  await refresh();await nextTick()
+  const row=main.value?.querySelector<HTMLElement>('[data-comic="'+CSS.escape(id)+'"]')
+  row?.scrollIntoView({block:'center'});row?.querySelector<HTMLButtonElement>('.cm-restore')?.focus({preventScroll:true})
+}
+function shortcuts(e:KeyboardEvent){
+  if(e.defaultPrevented||reading.value||modal.value||document.querySelector('.settings-open,[aria-modal="true"],dialog[open]'))return
+  if(e.ctrlKey&&e.key.toLowerCase()==='f'){
+    const target=detail.value?document.querySelector<HTMLInputElement>('.cd-search input'):tab.value==='shelf'?findInput.value:document.querySelector<HTMLInputElement>('.cn-search input')
+    if(target){e.preventDefault();target.focus();target.select()}
+  }else if(e.key==='Escape'&&!(e.target instanceof HTMLInputElement)){
+    if(detail.value)void back()
+    else if(organizing.value)reset()
+    else filtersOpen.value=false
+  }
+}
+onMounted(()=>{
+  window.addEventListener('keydown',shortcuts)
+  if(props.initialUpdates)selectShelf('new')
+  void refresh()
+  if(props.initialComicId)void read(props.initialComicId)
+})
+watch(view,value=>localStorage.setItem('inkdesk.comics.view',value))
+watch([status,q,sort,tagFilter,authorFilter,sourceFilter,serialFilter],()=>{selected.value=[];anchor.value=''}, {deep:true})
+onBeforeUnmount(()=>{window.removeEventListener('keydown',shortcuts);clearTimeout(undoTimer);clearTimeout(timer);emit('viewChange',false)})
+defineExpose({flush:async()=>{await reader.value?.flush()}})
+</script>
+
+<template>
+<ComicReader v-if="reading" ref="reader" :comic="reading.comic" :start-chapter="reading.chapter" :start-page="reading.page" :start-offset="reading.offset" @close="closeReader"/>
+<section v-show="!reading" class="books-space cm-space" @dragover="dragOver($event)" @drop="drop($event)" @dragleave="dragLeave" @dragend="over='';dragging=[]">
+  <header v-if="!detail" class="cm-top">
+    <nav aria-label="漫画空间功能"><button v-for="(label,key) in tabs" :key="key" :aria-current="tab===key?'page':undefined" @click="switchTab(key)">{{label}}</button></nav>
+    <div class="cm-actions">
+      <button aria-label="漫画存储" title="漫画存储和完整备份" @click="modal='storage'"><HardDrive/>存储管理</button>
+      <template v-if="tab==='shelf'"><button :aria-pressed="organizing" @click="organizing?reset():organizing=true"><CheckSquare/>{{organizing?'完成整理':'整理漫画'}}</button>
+        <button class="primary" @click="showImport()"><Plus/>导入漫画</button></template>
+    </div>
+  </header>
+  <div v-if="error&&!modal" class="cm-error" role="alert">{{error}}<button class="icon" @click="error=''"><X/></button></div>
+  <div v-if="(message||lastMove&&tab==='shelf'&&!detail)&&!modal" class="cm-toast cm-actions" role="status">
+    <span v-if="message">{{message}}</span>
+    <button v-if="lastMove&&tab==='shelf'&&!detail" :disabled="busy" @click="undoOrganization">撤销上次整理</button>
+  </div>
+  <ComicDetail v-if="detail" :comic="detail" @back="back" @read="(ch?:string,p?:number,o?:number)=>read(detail.id,ch,p,o)" @edit="edit" @rescan="showImport(undefined,undefined,'',detail.id)" @relink="relink(detail.id)" @refresh="refresh" @notice="notify"/>
+  <ComicNetwork v-if="tab!=='shelf'" v-show="!detail" :tab="tab" :library="data" @refresh="refresh" @open="open" @read="read" @trash="locateTrash"/>
+  <div v-else v-show="!detail" class="cm-layout">
+    <aside class="cm-aside">
+      <h1>漫画空间</h1>
+      <button v-for="node in shelves" :key="node.key" class="books-category" :class="{active:shelf===node.key}" @click="selectShelf(node.key)"><component :is="node.icon"/><span>{{node.title}}</span><small>{{data.filter(node.match).length}}</small></button>
+      <template v-for="t in types" :key="t.key">
+        <div class="books-aside-title">我的{{t.label}}<button class="icon" :aria-label="'新建漫画'+t.label" @click="newFolder(t.key)"><Plus/></button></div>
+        <div v-for="name in [...lists[t.key],'']" :key="name" class="cm-node" :class="{target:over===t.key+':'+name}" @dragover="dragOver($event,t.key+':'+name)" @drop="drop($event,t.key,name)">
+          <button class="books-category" :class="{active:shelf===t.key+':'+name}" @click="selectShelf(t.key+':'+name)"><component :is="t.icon"/><span>{{name||'未'+t.label}}</span><small>{{live.filter(c=>c[t.key]===name).length}}</small></button>
+          <button v-if="name" class="icon" :aria-label="'重命名'+name" title="重命名" @click="newFolder(t.key,name)"><PenLine/></button>
+          <button v-if="name" class="icon" :aria-label="'删除'+name" title="删除并移入未归类" @click="deleteFolder(t.key,name)"><Trash2/></button>
+        </div>
+      </template>
+      <p class="cm-muted">拖动封面到分类或分组<br/>按 Ctrl 或 Shift 多选</p>
+    </aside>
+    <div class="cm-main" ref="main">
+      <div v-if="recent.length&&live.length>=4&&shelf==='all'&&!q&&status==='all'&&!activeFilters&&!organizing" class="cm-continue">
+        <div class="cm-actions"><h2>继续阅读</h2><button class="cm-end cm-link" @click="selectShelf('recent')">全部记录 ›</button></div>
+        <div class="cm-recent"><button v-for="c in recent" :key="c.id" @click="read(c.id)">
+          <img v-if="!failed.has(c.id)" :src="cover(c)" alt="" @error="failed.add(c.id)"/><BookOpen v-else/>
+          <span><b>{{c.title}}</b><small>{{c.current_title}} · 第 {{(c.progress.page||0)+1}} 页</small><progress :value="c.read_count" :max="c.count"/><small>已读 {{c.read_count}} / {{c.count}} 话</small></span>
+        </button></div>
+      </div>
+      <div class="cm-actions cm-tools">
+        <div class="books-segments"><button v-for="(label,key) in statusLabels" :key="key" :class="{active:status===key}" :aria-pressed="status===key" @click="status=key">{{label}}</button></div>
+        <label class="cm-find cm-end"><Search/><input ref="findInput" type="search" v-model="q" placeholder="搜索漫画、作者、标签或来源" aria-label="搜索漫画"/></label>
+        <button :aria-expanded="filtersOpen" @click="filtersOpen=!filtersOpen">筛选{{activeFilters?' · '+activeFilters:''}}</button>
+        <AppSelect v-model="sort" :options="sorts" label="漫画排序"/><AppSelect v-model="view" :options="modes" label="漫画视图"/>
+      </div>
+      <div v-if="filtersOpen" class="cm-actions cm-tools cm-extra-filters">
+        <AppSelect v-model="authorFilter" label="作者" searchable :options="[{value:'',label:'全部作者'},...authors.map(a=>({value:a,label:a}))]"/>
+        <AppSelect v-model="sourceFilter" label="漫画来源" :options="[{value:'',label:'全部来源'},...['原位置引用','已入库','网络漫画','混合来源'].map(s=>({value:s,label:s}))]"/>
+        <AppSelect v-model="serialFilter" label="连载状态" :options="[{value:'',label:'全部连载状态'},{value:'0',label:'连载中'},{value:'1',label:'已完结'}]"/>
+        <button @click="clearFilters">清空筛选</button>
+        <div v-if="tagOptions.length" class="cm-tags"><small>同时包含</small>
+          <label v-for="tag in tagOptions" :key="tag"><input type="checkbox" v-model="tagFilter" :value="tag"/> {{tag}}</label>
+        </div>
+      </div>
+      <div v-if="organizing" class="cm-actions cm-batch">
+        <button @click="selected=selected.length===visible.length?[]:visible.map(c=>c.id)">{{selected.length===visible.length?'取消全选':'全选'}}</button>已选 {{selected.length}} 部
+        <template v-if="selected.length">
+          <button v-if="shelf==='trash'" @click="change(selected,{trashed:false})">恢复漫画</button>
+          <template v-else>
+            <select v-for="t in types" :aria-label="'批量'+t.label" @change="change(selected,{[t.key]:($event.target as HTMLSelectElement).value})"><option selected disabled>{{t.label}}</option><option value="">未{{t.label}}</option><option v-for="n in lists[t.key]">{{n}}</option></select>
+            <select aria-label="批量修改状态" @change="change(selected,{status:($event.target as HTMLSelectElement).value})"><option disabled selected>阅读状态</option><option value="want">想看</option><option value="reading">在看</option><option value="done">已看完</option></select>
+            <button @click="change(selected,{favorite:true})">收藏</button><button @click="change(selected,{favorite:false})">取消收藏</button><button @click="change(selected,{trashed:true})"><Trash2/>移入回收站</button>
+          </template>
+        </template>
+      </div>
+      <div v-if="!visible.length" class="cm-empty">
+        <GalleryVerticalEnd/><h2>{{!live.length&&shelf==='all'?'把第一部漫画放进来':'这里还没有匹配的漫画'}}</h2>
+        <button v-if="q||activeFilters||status!=='all'" @click="clearFilters">清空搜索和筛选</button>
+        <template v-else-if="shelf==='new'"><p>目前没有新增章节。</p><button @click="switchTab('updates')">前往更新追更</button></template>
+        <template v-else-if="shelf==='trash'"><p>移入回收站的漫画可在这里恢复。</p><button @click="selectShelf('all')">查看全部漫画</button></template>
+        <div v-else class="cm-actions"><button class="primary" @click="showImport()">导入本地漫画</button><button @click="switchTab('discover')">发现漫画</button></div>
+      </div>
+      <div v-else class="cm-grid" :class="view">
+        <article v-for="c in visible" :key="c.id" :data-comic="c.id" :class="{selected:selected.includes(c.id)}" :draggable="!c.trashed" @dragstart="drag($event,c)">
+          <button class="cm-cover" :title="c.title" :aria-label="(organizing?'选择 ':c.trashed?'回收站 ':'阅读 ')+c.title" @click="toggle(c,$event)">
+            <img v-if="!failed.has(c.id)" loading="lazy" decoding="async" :draggable="false" :src="cover(c)" @error="failed.add(c.id)" alt=""/>
+            <span v-else>{{c.title}}<small>封面暂不可用</small></span>
+            <em v-if="organizing"><Check v-if="selected.includes(c.id)"/><template v-else>选择</template></em>
+            <em v-else-if="c.new_count||c.downloads||c.status==='done'">{{c.new_count?'更新 '+c.new_count+' 话':c.status==='done'?(c.completed===0||c.completed==null&&c.source==='network'?'已追平':'已看完'):c.downloads===c.count?'全部离线':'离线 '+c.downloads+'/'+c.count+' 话'}}</em>
+          </button>
+          <div class="cm-card-info">
+            <button class="cm-link cm-name" :aria-label="organizing?'选择 '+c.title:'查看详情 '+c.title" :title="c.title+' · 查看详情'" @click="toggle(c,$event,true)">{{c.title}}</button>
+            <small>{{c.author||'作者未知'}} · {{c.category||'未分类'}}{{c.completed==null?'':c.completed?' · 已完结':' · 连载中'}}</small>
+            <small :title="sourceLabel(c)">{{c.current_title||sourceLabel(c)}} · 已读 {{c.read_count}} / {{c.count}} 话{{c.mixed_source?' · 混合来源':''}}</small>
+            <progress :value="ratio(c)" max="100"/>
+          </div>
+          <button v-if="c.trashed&&!organizing" class="cm-restore" @click="change([c.id],{trashed:false})">恢复</button>
+          <button v-else-if="!organizing" class="icon cm-heart" :aria-label="(c.favorite?'取消收藏 ':'收藏 ')+c.title" :aria-pressed="!!c.favorite" @click="change([c.id],{favorite:!c.favorite})"><Heart :fill="c.favorite?'currentColor':'none'"/></button>
+        </article>
+      </div>
+    </div>
+    <div v-if="over==='files'" class="cm-drop">松开即可预览漫画</div>
+  </div>
+  <ComicImport v-if="modal==='import'" ref="importer" :items="data" :categories="lists.category" :groups="lists.group_name" @close="closeModal" @finish="imported" @trash="locateTrash"/>
+  <div v-else-if="modal" class="cm-mask" @keydown.esc="closeModal">
+    <section class="cm-dialog" :class="{'cm-import':modal==='storage'}" role="dialog" aria-modal="true">
+      <header><h2>{{modal==='folder'?(form.previous?'重命名':'新建')+(form.kind==='category'?'分类':'分组'):modal==='edit'?'编辑漫画':'漫画存储'}}</h2><button class="icon" @click="closeModal"><X/></button></header>
+      <div class="cm-dialog-body">
+        <div v-if="error" class="cm-error">{{error}}</div>
+        <input v-if="modal==='folder'" aria-label="名称" v-model.trim="form.name" maxlength="60" autofocus @keyup.enter="saveFolder"/>
+        <template v-else-if="modal==='edit'">
+          <label v-for="(label,key) in {title:'漫画名称',author:'作者',tags:'标签',category:'分类',group_name:'分组'}" :key="key">{{label}}<input v-model.trim="form[key]" :list="'cm-'+key"/></label>
+          <datalist v-for="t in types" :id="'cm-'+t.key"><option v-for="n in lists[t.key]" :value="n"/></datalist>
+          <label>连载状态<select v-model="form.completed"><option :value="null">未标注</option><option :value="0">连载中</option><option :value="1">已完结</option></select></label>
+          <label>自定义封面<input type="file" accept="image/png,image/jpeg,image/webp" @change="chooseCover"/></label>
+          <img v-if="form.custom_cover" style="width:80px;max-height:108px;object-fit:contain" :src="'data:image/jpeg;base64,'+form.custom_cover" alt="封面预览"/>
+          <label>简介<textarea rows="4" v-model="form.description"/></label>
+        </template>
+        <ComicStorage v-else @refresh="failed.clear();refresh()"/>
+      </div>
+      <footer><button class="cm-end" @click="closeModal">{{modal==='storage'?'关闭':'取消'}}</button><button v-if="modal!=='storage'" class="primary" :disabled="busy" @click="modal==='edit'?change([form.id],form):saveFolder()">保存</button></footer>
+    </section>
+  </div>
+</section>
+</template>
