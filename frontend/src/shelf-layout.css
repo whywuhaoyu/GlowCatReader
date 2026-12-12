@@ -232,3 +232,71 @@
 .ink-window .cm-scope{display:flex;align-items:center;gap:10px;min-width:0;padding-top:14px}
 .ink-window .cm-scope h2{font-size:18px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .ink-window .cm-scope small{flex:none}
+
+/* 筛选弹层只覆盖内容区。列表过长时保留选项查找和底部操作。 */
+.ink-window .filter-sheet{
+  position:fixed;inset:auto;margin:0;padding:0;box-sizing:border-box;
+  color:var(--ui-ink);background:var(--ui-page);border:1px solid var(--ui-line);
+  border-radius:10px;box-shadow:0 9px 32px #16281c24,0 2px 5px #1421190c;
+  font:14px/1.5 var(--font-ui);overflow:hidden
+}
+.ink-window .filter-sheet:popover-open{display:grid;grid-template:1fr 55px / 130px minmax(0,1fr)}
+.ink-window .filter-sheet button,.ink-window .library-refinements button{
+  display:inline-flex;align-items:center;min-width:0;min-height:0;gap:7px;background:none;color:inherit;
+  font:inherit;text-align:left;box-shadow:none;border:0;border-radius:6px;cursor:pointer;white-space:normal
+}
+.ink-window :is(.filter-sheet,.library-refinements) button:focus-visible{outline:2px solid var(--ui-focus);outline-offset:-2px}
+.ink-window .filter-sheet .filter-sections,.ink-window .filter-choices{
+  min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scroll-padding-block:5px
+}
+.ink-window .filter-sections{display:flex;flex-direction:column;padding:8px 0 8px 7px;background:var(--ui-surface);border-right:1px solid var(--ui-line)}
+.ink-window .filter-sheet .filter-sections button{
+  white-space:nowrap;
+  padding:4px 9px;flex:1 0 28px;min-height:28px;max-height:36px;width:100%;justify-content:space-between;font-size:13px
+}
+.ink-window .filter-sheet .filter-sections button span{color:var(--ui-accent);font-variant-numeric:tabular-nums}
+.ink-window .filter-sheet button:not(:disabled):hover,.ink-window .library-refinements button:hover{background:var(--ui-hover);color:var(--ui-ink)}
+.ink-window .filter-sheet .filter-sections button[aria-selected=true]{font-weight:600;background:var(--chosen);color:var(--ui-accent)}
+.ink-window .filter-value-pane{display:flex;flex-direction:column;min-height:0;padding:12px 5px 8px 12px}
+.ink-window .filter-sheet label.filter-lookup{display:flex;position:relative;align-items:center;flex-direction:row;margin:0 10px 8px 3px}
+.ink-window .filter-sheet .filter-lookup input{
+  height:34px;min-height:34px;width:100%;min-width:0;background:transparent;margin:0;border:1px solid var(--ui-line);
+  padding:4px 30px!important;font-size:13px;border-radius:6px
+}
+.ink-window .filter-sheet .filter-lookup input:focus{outline:0;border-color:var(--ui-accent)}
+.ink-window .filter-lookup svg{width:15px;height:15px;color:var(--ui-muted)}
+.ink-window .filter-lookup>svg{position:absolute;pointer-events:none;left:9px}
+.ink-window :is(.filter-lookup,.cm-library-tools .cm-find)>button{
+  position:absolute;top:4px;right:4px;padding:0;display:grid;place-items:center;
+  width:26px;height:26px;min-height:0;background:transparent;border:0;box-shadow:none
+}
+.ink-window .filter-mode{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2px 13px 8px 8px;font-size:12px;color:var(--ui-muted)}
+.ink-window .filter-choices{padding-right:4px;display:flex;flex-direction:column;gap:2px;align-items:stretch}
+.ink-window .filter-sheet .filter-choices button{
+  padding:8px;gap:10px;flex:none;justify-content:flex-start;align-items:flex-start;white-space:normal;
+  line-height:20px;overflow-wrap:anywhere
+}
+.ink-window .filter-choices .filter-check{
+  display:grid;place-items:center;width:15px;height:15px;flex:none;margin-top:2px;border:1px solid var(--ui-muted);border-radius:4px
+}
+.ink-window .filter-sheet .filter-choices button[aria-checked=true]{color:var(--ui-accent)}
+.ink-window .filter-sheet .filter-choices button[aria-checked=true] .filter-check{background:var(--ui-accent);border-color:var(--ui-accent)}
+.ink-window .filter-check svg{width:13px;height:13px;stroke-width:2.5;color:var(--ui-on-accent)}
+.ink-window .filter-none{color:var(--ui-muted);font-size:13px;padding:24px 8px;text-align:center}
+.ink-window .filter-sheet footer{
+  grid-column:1/-1;display:flex;align-items:center;gap:8px;border-top:1px solid var(--ui-line);
+  padding:9px 14px;color:var(--ui-muted);font-size:13px;font-variant-numeric:tabular-nums
+}
+.ink-window .filter-sheet footer span{margin-right:auto}
+.ink-window .filter-sheet footer button{padding:6px 12px}
+.ink-window .filter-sheet footer button:disabled{opacity:.55;cursor:default}
+.ink-window .filter-sheet footer button:last-child{padding-inline:18px;background:var(--ui-accent);color:var(--ui-on-accent)}
+.ink-window .filter-sheet footer button:last-child:hover{background:color-mix(in srgb,var(--ui-accent) 89%,black)}
+.ink-window .library-refinements{
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-height:72px;overflow:auto;
+  margin:0 0 12px;color:var(--ui-muted);font:13px/1.5 var(--font-ui);overscroll-behavior:contain
+}
+.ink-window .library-refinements button{max-width:min(280px,88%);padding:4px 8px;background:var(--ui-surface);color:var(--ui-ink)}
+.ink-window .library-refinements button:last-child{background:none;color:var(--ui-accent)}
+.ink-window .library-refinements button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ink-window .library-refinements svg{flex:none;width:13px;height:13px;color:var(--ui-muted)}

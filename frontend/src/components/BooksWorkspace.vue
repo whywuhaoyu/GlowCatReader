@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Cover from "./Cover.vue"
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,SlidersHorizontal,Trash2,Upload,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
+import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,Trash2,Upload,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
 import {api,native} from '../api'
 import type {Category} from '../material_types'
 import type {Book,BookGroup} from '../book_types'
@@ -10,6 +10,7 @@ import BookShelfFolders from './BookShelfFolders.vue'
 import FolderEditor from './FolderEditor.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
 import ShelfViewPicker from './ShelfViewPicker.vue'
+import ShelfFilter from './ShelfFilter.vue'
 import {cycleDialogFocus,revealItem,useShelfLayout} from '../shelf_layout'
 import BookShelfImport from './BookShelfImport.vue'
 import BookVersions from './BookVersions.vue'
@@ -247,6 +248,7 @@ const heading=computed(()=>{
 const hasChildren=computed(()=>selectedCategory.value!=='all'&&categories.value.some(c=>c.parent_id===selectedCategory.value))
 const noLibrary=computed(()=>showTrash.value?!trashBooks.value.length:!books.value.length)
 const hasConstraints=computed(()=>!!search.value.trim()||chips.value.length>0||direct.value)
+function clearFilters(){filters.value={};direct.value=false}
 function searchEverywhere(){
   const term=search.value
   switchShelf('all')
@@ -531,7 +533,7 @@ function dragTarget(e:DragEvent){
   const dt=e.dataTransfer
   if(!dt||locked.value||modal.value||showTrash.value||loading.value||document.querySelector('[aria-modal=true]'))return
   const el=(e.target as HTMLElement).closest<HTMLElement>('[data-drop]')
-  if(!el||el.closest('.books-modal-backdrop,.shelf-context,.shelf-pop'))return
+  if(!el||el.closest('.books-modal-backdrop,.shelf-context,.filter-sheet'))return
   const key=el.dataset.drop!,[kind,id]=key.split(':'),files=dt.types.includes('Files')
   const source=dt.types.includes('application/x-inkdesk-category')?'category':dt.types.includes('application/x-inkdesk-group')?'group':''
   const name=kind==='cat'?categoryName(id):kind==='group'?groups.value.find(g=>g.id===id)?.name||'未分组':''
@@ -598,7 +600,12 @@ function drop(e:DragEvent){
 function keypress(e:KeyboardEvent){
   if(bookId.value||e.defaultPrevented||e.isComposing||locked.value)return
   const el=e.target as HTMLElement
-  if(el.closest('dialog[open]'))return
+  if(el.closest('dialog[open],.filter-sheet'))return
+  if(el===searchInput.value){
+    if(e.key==='Escape'&&search.value){e.preventDefault();search.value=''}
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();searchInput.value?.select()}
+    return
+  }
   if(e.key==='Escape'){
     resetDrag()
     if(removeTargets.value.length)cancelRemove()
@@ -614,7 +621,7 @@ function keypress(e:KeyboardEvent){
     }
     return
   }
-  if(context.value||modal.value||el.closest('input:not([type=checkbox]),textarea,select,[contenteditable=true],[role=dialog],.app-select,.shelf-pop')||document.querySelector('[aria-modal=true]'))return
+  if(context.value||modal.value||el.closest('input:not([type=checkbox]),textarea,select,[contenteditable=true],[role=dialog],.app-select,.filter-sheet')||document.querySelector('[aria-modal=true]'))return
   if(e.ctrlKey||e.metaKey){
     if(e.key.toLowerCase()==='f'){e.preventDefault();searchInput.value?.focus();searchInput.value?.select()}
     if(e.key.toLowerCase()==='a'&&shelf.value!=='duplicates'){e.preventDefault();selectAll()}
@@ -628,7 +635,6 @@ function keypress(e:KeyboardEvent){
 function outside(event:MouseEvent){
   const target=event.target as HTMLElement
   if(!target.closest('.books-import-wrap,.app-select-menu'))menu.value=false
-  if(!target.closest('.shelf-filter'))panel.value=false
   if(!target.closest('.shelf-context,[data-book] button[aria-expanded=true]'))context.value=null
 }
 onMounted(()=>{
@@ -692,15 +698,7 @@ defineExpose({open,refresh:load,flush})
             <button v-for="o in [{value:'',label:'全部'},...statusOptions]" :key="o.value" :aria-pressed="o.value?!!filters.status?.includes(o.value):!filters.status?.length" @click="filters.status=o.value?[o.value]:[]">{{o.label}}</button>
           </div>
           <div class="books-filters">
-            <div class="shelf-filter">
-              <button class="books-action" :aria-expanded="panel" :class="{active:chips.length}" @click="panel=!panel"><SlidersHorizontal/>筛选{{chips.length?' · '+chips.length:''}}</button>
-              <div v-if="panel" class="shelf-pop">
-                <header><strong>组合筛选</strong><button @click="resetFilters">清空条件</button><button aria-label="完成筛选" @click="panel=false"><X/></button></header>
-                <div v-for="(f,key) of fields" :key="key" class="shelf-options"><strong>{{f.label}}</strong>
-                  <label v-for="o of f.options" :key="o.value"><input type="checkbox" :checked="filters[key]?.includes(o.value)" @change="filters[key]=filters[key]?.includes(o.value)?filters[key].filter(v=>v!==o.value):[...(filters[key]||[]),o.value]">{{o.label}}</label>
-                </div>
-              </div>
-            </div>
+            <ShelfFilter v-model="filters" v-model:open="panel" :fields="fields" :results="visible.length" :direct="direct" @clear="clearFilters"/>
             <template v-if="shelf!=='duplicates'">
               <div class="shelf-sort">
                 <AppSelect :model-value="sort" label="书籍排序" :options="sorts.map(o=>o.value==='recent'&&showTrash?{...o,label:'最近移入'}:o)" @update:model-value="setSort"/>
@@ -710,10 +708,10 @@ defineExpose({open,refresh:load,flush})
             </template>
           </div>
         </div>
-        <div v-if="chips.length||hasChildren||direct" class="shelf-chips">
+        <div v-if="chips.length||hasChildren||direct" class="shelf-chips library-refinements">
           <label v-if="hasChildren||direct"><input v-model="direct" type="checkbox">仅当前分类</label>
-          <button v-for="o in chips" :key="o.key+o.value" @click="filters[o.key]=filters[o.key].filter(v=>v!==o.value)">{{fields[o.key].label}} · {{o.label}}<X/></button>
-          <button v-if="chips.length||direct" @click="resetFilters">清空筛选</button>
+          <button v-for="o in chips" :key="o.key+o.value" @click="filters[o.key]=filters[o.key].filter(v=>v!==o.value)"><span :title="fields[o.key].label+' · '+o.label">{{fields[o.key].label}} · {{o.label}}</span><X/></button>
+          <button v-if="chips.length||direct" @click="clearFilters">清空筛选</button>
         </div>
         <section v-if="idle&&recent.length" class="shelf-recent">
           <button :aria-expanded="strip==='open'" @click="strip=strip==='open'?'closed':'open'"><ChevronDown/>继续阅读</button>
@@ -739,7 +737,7 @@ defineExpose({open,refresh:load,flush})
             <span>{{search.trim()?'试试其他书名、作者或分组。':'试试减少筛选条件。'}}</span>
             <div class="books-empty-actions">
               <button v-if="scoped&&search.trim()" class="primary" @click="searchEverywhere">在全部书籍中搜索</button>
-              <button :class="{primary:!scoped||!search.trim()}" @click="resetFilters">清空搜索和筛选</button>
+              <button :class="{primary:!scoped||!search.trim()}" @click="resetFilters">{{search.trim()?chips.length||direct?'清空搜索和筛选':'清空搜索':'清空筛选'}}</button>
             </div>
           </template>
           <template v-else>

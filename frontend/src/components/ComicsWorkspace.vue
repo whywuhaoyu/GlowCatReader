@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import {Archive,ArrowLeft,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,HardDrive,Heart,Layers,PenLine,Plus,RefreshCw,Search,SlidersHorizontal,Sparkles,Trash2,X} from 'lucide-vue-next'
+import {Archive,ArrowLeft,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,HardDrive,Heart,Layers,PenLine,Plus,RefreshCw,Search,Sparkles,Trash2,X} from 'lucide-vue-next'
 import {api,native} from '../api'
 import {pageLabel,type Comic} from '../comic_pages'
+import {normalize} from '../book_shelf'
 import {droppedBookPaths} from '../book_drop'
 import AppSelect from './AppSelect.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
 import ShelfViewPicker from './ShelfViewPicker.vue'
+import ShelfFilter from './ShelfFilter.vue'
 import ShelfFolders from './ShelfFolders.vue'
 import FolderEditor from './FolderEditor.vue'
 import {revealItem,useShelfLayout} from '../shelf_layout'
@@ -26,10 +28,9 @@ const statusLabels={all:'全部',want:'想看',reading:'在看',done:'已看完'
 const sorts=[{value:'last_read',label:'最近阅读'},{value:'updated_at',label:'最近更新'},{value:'created_at',label:'导入时间'},{value:'title',label:'漫画名称'},{value:'progress',label:'阅读进度'}]
 const types=[{key:'category',slot:'categories',label:'分类',icon:Folder},{key:'group_name',slot:'groups',label:'分组',icon:Layers}] as const
 type FolderType=typeof types[number]['key']
-const tab=ref<keyof typeof tabs>('shelf'),shelf=ref('all'),status=ref('all'),q=ref(''),sort=ref('last_read')
+const tab=ref<keyof typeof tabs>('shelf'),shelf=ref('all'),q=ref(''),sort=ref('last_read')
 const findInput=ref<HTMLInputElement>(),filtersOpen=ref(false)
-const tagFilter=ref<string[]>([]),authorFilter=ref(''),sourceFilter=ref(''),serialFilter=ref('')
-const activeFilters=computed(()=>tagFilter.value.length+Number(!!authorFilter.value)+Number(!!sourceFilter.value)+Number(!!serialFilter.value))
+const filters=ref<Record<string,string[]>>({})
 type RemovedFolder={name:string;position:number}
 const lastMove=ref<{field:FolderType;target:string;previous:Record<string,string>;removed?:RemovedFolder|null}>()
 function rememberMove(move:NonNullable<typeof lastMove.value>){
@@ -85,11 +86,27 @@ function extraInfo(c:Comic){
   return [status||serial,offlineLabel(c)||sourceLabel(c)].filter(Boolean).join(' · ')
 }
 const tags=(c:Comic)=>c.tags.split(/[，,、\s]+/).filter(Boolean)
-const tagOptions=computed(()=>Array.from(new Set(live.value.flatMap(tags))).sort((a,b)=>a.localeCompare(b,'zh-CN')))
-const authors=computed(()=>Array.from(new Set(live.value.map(c=>c.author).filter(Boolean))).sort((a,b)=>a.localeCompare(b,'zh-CN')))
-function clearFilters(){
-  status.value='all';q.value='';tagFilter.value=[];authorFilter.value=sourceFilter.value=serialFilter.value=''
-}
+type ComicFilter={label:string;options:{value:string;label:string}[];get:(comic:Comic)=>string[];matchAll?:boolean}
+const filterFields=computed<Record<string,ComicFilter>>(()=>{
+  const source=data.value.filter(c=>!!c.trashed===(shelf.value==='trash'))
+  const options=(values:string[],missing='')=>Array.from(new Set(values)).sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}))
+    .map(value=>({value,label:value||missing}))
+  return {
+    status:{label:'阅读状态',options:Object.entries(statusLabels).filter(([key])=>key!=='all').map(([value,label])=>({value,label})),get:c=>[c.status]},
+    category:{label:'漫画分类',options:options(source.map(c=>c.category),'未分类'),get:c=>[c.category]},
+    group_name:{label:'漫画分组',options:options(source.map(c=>c.group_name),'未分组'),get:c=>[c.group_name]},
+    author:{label:'作者',options:options(source.map(c=>c.author),'作者未知'),get:c=>[c.author]},
+    tag:{label:'标签',options:options(source.flatMap(tags)),matchAll:true,get:tags},
+    source:{label:'漫画来源',options:options(['原位置引用','已入库','网络漫画','混合来源']),get:c=>[sourceLabel(c)]},
+    serial:{label:'连载状态',options:[{value:'0',label:'连载中'},{value:'1',label:'已完结'}],get:c=>[String(c.completed)]}
+  }
+})
+const chips=computed(()=>Object.entries(filters.value).flatMap(([key,values])=>{
+  const field=filterFields.value[key]
+  return values.map(value=>({key,value,label:field.label+' · '+(field.options.find(o=>o.value===value)?.label||value)}))
+}))
+function clearFilters(){filters.value={}}
+function resetFilters(){clearFilters();q.value=''}
 const currentShelf=computed(()=>shelves.find(x=>x.key===shelf.value)?.title||
   shelf.value.slice(shelf.value.indexOf(':')+1)||(shelf.value.startsWith('category:')?'未分类':'未分组'))
 function searchAll(){
@@ -99,12 +116,16 @@ function searchAll(){
 }
 const visible=computed(()=>{
   const filter=shelves.find(x=>x.key===shelf.value)
-  const needle=q.value.trim().toLowerCase()
-  return data.value.filter(c=>(filter?filter.match(c):!c.trashed&&types.some(t=>shelf.value===t.key+':'+c[t.key]))
-    &&(!authorFilter.value||c.author===authorFilter.value)&&(!sourceFilter.value||sourceLabel(c)===sourceFilter.value)
-    &&(!serialFilter.value||c.completed===Number(serialFilter.value))
-    &&(!tagFilter.value.length||tagFilter.value.every(tag=>tags(c).includes(tag)))
-    &&(status.value==='all'||c.status===status.value)&&[c.title,c.author,c.tags,c.category,c.group_name,sourceLabel(c),c.source].join(' ').toLowerCase().includes(needle))
+  const needle=normalize(q.value)
+  const checks=Object.entries(filters.value).filter(([,values])=>values.length)
+  return data.value.filter(c=>{
+    if(filter?!filter.match(c):c.trashed||!types.some(t=>shelf.value===t.key+':'+c[t.key]))return false
+    if(needle&&![c.title,c.author,c.tags,c.category,c.group_name,sourceLabel(c),c.source].some(x=>normalize(x||'').includes(needle)))return false
+    return checks.every(([key,values])=>{
+      const field=filterFields.value[key],list=field.get(c)
+      return field.matchAll?values.every(v=>list.includes(v)):values.some(v=>list.includes(v))
+    })
+  })
     .sort((a,b)=>sort.value==='title'?a.title.localeCompare(b.title,'zh-CN',{numeric:true}):sort.value==='progress'?ratio(b)-ratio(a)
       :String(b[sort.value as 'last_read']||'').localeCompare(String(a[sort.value as 'last_read']||'')))
 })
@@ -129,7 +150,7 @@ function selectAll(){
   anchor.value=''
   selected.value=selected.value.length===visible.value.length?[]:visible.value.map(c=>c.id)
 }
-function selectShelf(key:string){shelf.value=key;clearFilters();filtersOpen.value=false;reset();main.value?.scrollTo(0,0)}
+function selectShelf(key:string){shelf.value=key;resetFilters();filtersOpen.value=false;reset();main.value?.scrollTo(0,0)}
 function switchTab(key:keyof typeof tabs){tab.value=key;detail.value=undefined;error.value=message.value='';reset();void refresh()}
 function open(id:string){return run(async()=>{scrollTop=main.value?.scrollTop||0;detail.value=await api('/comics/detail/'+id)})}
 async function back(){
@@ -319,6 +340,7 @@ async function locateTrash(id:string){
 }
 function shortcuts(e:KeyboardEvent){
   if(e.defaultPrevented||e.isComposing||reading.value||modal.value||batch.value||document.querySelector('.settings-open,[aria-modal="true"],dialog[open]'))return
+  if(e.target===findInput.value&&e.key==='Escape'&&q.value){e.preventDefault();q.value='';return}
   if(tab.value==='shelf'&&!detail.value&&!busy.value&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&
     !(e.target as Element)?.closest('input,textarea,select,[contenteditable],.app-select,.app-select-menu')){
     if(e.key.toLowerCase()==='a'&&visible.value.length){
@@ -350,7 +372,7 @@ onMounted(()=>{
   if(props.initialComicId)void read(props.initialComicId)
 })
 watch(sort,()=>main.value?.scrollTo(0,0))
-watch([status,q,tagFilter,authorFilter,sourceFilter,serialFilter],()=>{
+watch([q,filters],()=>{
   selected.value=[]
   anchor.value=''
   main.value?.scrollTo(0,0)
@@ -402,7 +424,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
     </Teleport>
     <div class="cm-library">
     <div class="cm-main" ref="main">
-      <div v-if="recent.length&&live.length>=4&&shelf==='all'&&!q&&status==='all'&&!activeFilters" class="cm-continue" :inert="organizing">
+      <div v-if="recent.length&&live.length>=4&&shelf==='all'&&!q&&!chips.length" class="cm-continue" :inert="organizing">
         <div class="cm-actions"><h2>继续阅读</h2><button class="cm-end cm-link" @click="selectShelf('recent')">全部记录 ›</button></div>
         <div class="cm-recent"><button v-for="c in recent" :key="c.id" @click="read(c.id)">
           <img v-if="!failed.has(c.id)" :src="cover(c)" alt="" @error="failed.add(c.id)"/><BookOpen v-else/>
@@ -421,29 +443,29 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
       </div>
       <div class="cm-library-head">
       <div class="cm-actions cm-tools cm-library-tools">
-        <div class="books-segments" role="group" aria-label="漫画阅读状态"><button v-for="(label,key) in statusLabels" :key="key" :class="{active:status===key}" :aria-pressed="status===key" @click="status=key">{{label}}</button></div>
-        <label class="cm-find cm-end"><Search/><input ref="findInput" type="search" v-model="q" placeholder="搜索漫画、作者或标签" aria-label="搜索漫画"/></label>
-        <div class="shelf-filter"><button :aria-expanded="filtersOpen" :class="{active:activeFilters}" @click="filtersOpen=!filtersOpen"><SlidersHorizontal/>筛选{{activeFilters?' · '+activeFilters:''}}</button></div>
+        <div class="books-segments" role="group" aria-label="漫画阅读状态"><button v-for="(label,key) in statusLabels" :key="key" :aria-pressed="key==='all'?!filters.status?.length:!!filters.status?.includes(key)" @click="filters.status=key==='all'?[]:[key]">{{label}}</button></div>
+        <div class="cm-find cm-end">
+          <Search/><input ref="findInput" type="search" v-model="q" placeholder="搜索漫画、作者或标签" aria-label="搜索漫画">
+          <button v-if="q" aria-label="清空搜索" @click="q='';findInput?.focus()"><X/></button>
+        </div>
+        <ShelfFilter v-model="filters" v-model:open="filtersOpen" :fields="filterFields" :results="visible.length" comic @clear="clearFilters"/>
         <div class="shelf-sort"><AppSelect v-model="sort" :options="sorts" label="漫画排序"/></div>
         <ShelfViewPicker v-model:view="view" v-model:density="density" :columns="columns" comic/>
       </div>
-      <div v-if="filtersOpen" class="cm-actions cm-tools cm-extra-filters">
-        <AppSelect v-model="authorFilter" label="作者" searchable :options="[{value:'',label:'全部作者'},...authors.map(a=>({value:a,label:a}))]"/>
-        <AppSelect v-model="sourceFilter" label="漫画来源" :options="[{value:'',label:'全部来源'},...['原位置引用','已入库','网络漫画','混合来源'].map(s=>({value:s,label:s}))]"/>
-        <AppSelect v-model="serialFilter" label="连载状态" :options="[{value:'',label:'全部连载状态'},{value:'0',label:'连载中'},{value:'1',label:'已完结'}]"/>
+      <div v-if="chips.length" class="library-refinements">
+        <button v-for="o in chips" :key="o.key+o.value" @click="filters[o.key]=filters[o.key].filter(v=>v!==o.value)">
+          <span :title="o.label">{{o.label}}</span><X/>
+        </button>
         <button @click="clearFilters">清空筛选</button>
-        <div v-if="tagOptions.length" class="cm-tags"><small>同时包含</small>
-          <label v-for="tag in tagOptions" :key="tag"><input type="checkbox" v-model="tagFilter" :value="tag"/> {{tag}}</label>
-        </div>
       </div>
       </div>
       <div v-if="!visible.length" class="cm-empty cm-no-results" role="status">
-        <template v-if="q.trim()||activeFilters||status!=='all'">
+        <template v-if="q.trim()||chips.length">
           <Search/><h2>{{q.trim()?'没找到相关漫画':'没有符合筛选条件的漫画'}}</h2>
           <p>{{q.trim()?'试试其他书名、作者或标签。':'试试减少筛选条件。'}}</p>
           <div class="cm-actions">
             <button v-if="shelf!=='all'&&q.trim()" class="primary" @click="searchAll">在全部漫画中搜索</button>
-            <button :class="{primary:shelf==='all'||!q.trim()}" @click="clearFilters">清空搜索和筛选</button>
+            <button :class="{primary:shelf==='all'||!q.trim()}" @click="resetFilters">{{q.trim()?chips.length?'清空搜索和筛选':'清空搜索':'清空筛选'}}</button>
           </div>
         </template>
         <template v-else-if="shelf==='all'">

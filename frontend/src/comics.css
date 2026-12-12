@@ -35,15 +35,15 @@
 .cm-space progress::-webkit-progress-value{background:var(--ui-accent,var(--ui-ink));border-radius:5px}
 .cm-tools,.cm-batch,.cm-dialog .cm-actions{flex-wrap:wrap}
 .cm-tools{margin:0 0 17px}
-.cm-extra-filters{padding:12px;background:var(--cm-tint);border-radius:var(--radius-control)}
-.cm-extra-filters>.app-select{max-width:240px}
-.cm-tags{display:flex;flex-wrap:wrap;align-items:center;gap:8px 15px;flex-basis:100%;max-height:110px;overflow:auto}
-.cm-space .cm-tags label,.cm-space .cm-dialog-body label:has(>input[type=checkbox]){display:inline-flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer;overflow-wrap:anywhere}
+.cm-space .cm-dialog-body label:has(>input[type=checkbox]){display:inline-flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer;overflow-wrap:anywhere}
 .cm-grid article:has(.cm-restore:focus){outline:2px solid var(--ui-accent);outline-offset:3px}
 .cm-tools>.app-select{width:auto;min-width:108px}
 .cm-find{position:relative;flex:0 1 244px}
-.cm-find svg{position:absolute;top:50%;transform:translateY(-50%);left:10px;width:16px;height:16px;color:var(--ui-muted)}
+.cm-find>svg{position:absolute;top:50%;transform:translateY(-50%);left:10px;width:16px;height:16px;color:var(--ui-muted)}
 .cm-find input{width:100%;padding-left:34px!important}
+.cm-library-tools .cm-find input::-webkit-search-cancel-button{display:none}
+.cm-library-tools .cm-find:has(button) input{padding-right:30px!important}
+.cm-library-tools .cm-find button svg{width:14px;height:14px;color:var(--ui-muted)}
 .cm-batch{
   flex:none;gap:6px;padding:6px clamp(10px,1.8vw,24px);
   border-top:1px solid var(--ui-line);background:var(--ui-control);font-size:13px
