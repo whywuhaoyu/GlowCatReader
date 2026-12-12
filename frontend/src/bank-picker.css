@@ -1,0 +1,20 @@
+.bank-picker{position:relative;min-width:0;max-width:min(390px,35vw);font-size:calc(13px * var(--font-scale, 1))}
+.bank-picker .bank-picker-trigger{display:flex;align-items:center;justify-content:flex-start;max-width:100%;min-height:34px;padding:4px 6px 4px 10px;border:1px solid transparent;background:var(--ui-control);font-weight:600;text-align:left;gap:10px}
+.bank-picker-trigger:hover,.bank-picker-trigger[aria-expanded=true]{border-color:var(--ui-line);background:var(--ui-control)}
+.bank-picker-current{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bank-picker-switch{display:flex;align-items:center;justify-content:center;width:22px;height:24px;border-left:1px solid var(--ui-line);padding-left:6px;flex-shrink:0}
+.bank-picker-trigger svg{width:14px;height:14px;color:var(--ui-muted);stroke-width:1.6}
+.bank-picker-panel{position:absolute;left:0;top:calc(100% + 5px);width:min(390px,calc(100vw - 40px));padding:8px;background:var(--ui-control);border:1px solid var(--ui-line);border-radius:8px;box-shadow:0 12px 36px #18181b1f;z-index:80}
+.bank-picker-search{display:flex;flex-direction:row;align-items:center;gap:7px;padding:0 7px;border:1px solid var(--ui-line);border-radius:6px}
+.bank-picker-search svg{width:15px;height:15px;color:var(--ui-muted)}
+.bank-picker-search input{flex:1;border:0!important;box-shadow:none!important;padding:6px 0!important}
+.bank-picker-list{max-height:min(360px,50vh);overflow:auto;padding-top:5px}
+.bank-picker-list>button{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;text-align:left;white-space:normal;border:0;border-radius:5px;padding:9px 10px;min-height:44px}
+.bank-picker-list>button.is-active,.bank-picker-list>button:hover{background:var(--ui-surface)}
+.bank-picker-list>button.is-selected{color:#1d4ed8;background:var(--ui-control)}
+.bank-picker-name{overflow-wrap:anywhere;line-height:1.5}
+.bank-picker-count{font-size:calc(11px * var(--font-scale, 1));color:var(--ui-muted);white-space:nowrap}
+.bank-picker-list svg{width:15px;height:15px}
+.bank-picker-empty{padding:16px 10px;color:var(--ui-muted);text-align:center;font-size:calc(12px * var(--font-scale, 1))}
+.topbar-status .exit-button{color:var(--ui-ink)}
+.topbar-status .exit-button:hover{color:var(--ui-ink)}

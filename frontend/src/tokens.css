@@ -1,0 +1,59 @@
+/* InkDesk 统一语义 Design Token 层（兼容亮/暗双模式与全部配色主题） */
+:root {
+  --sd-bg-canvas: var(--ui-page, #ffffff);
+  --sd-bg-surface: var(--ui-control, #ffffff);
+  --sd-bg-subtle: var(--ui-surface, #f2f3f5);
+  --sd-bg-hover: var(--ui-hover, #e8eaed);
+
+  --sd-text-primary: var(--ui-ink, #191919);
+  --sd-text-secondary: var(--ui-muted, #65676b);
+  --sd-text-muted: color-mix(in srgb, var(--sd-text-secondary) 74%, transparent);
+
+  --sd-border-subtle: color-mix(in srgb, var(--ui-line, #d9d9d9) 65%, transparent);
+  --sd-border-default: var(--ui-line, #d9d9d9);
+  --sd-focus-ring: var(--ui-focus, var(--ui-accent, #2563eb));
+
+  --sd-accent: var(--ui-accent, #2563eb);
+  --sd-on-accent: var(--ui-on-accent, #ffffff);
+
+  --sd-info-bg: #eff6ff;
+  --sd-info-fg: #1d4ed8;
+  --sd-warn-bg: #fffbeb;
+  --sd-warn-fg: #92400e;
+  --sd-danger-bg: #fef2f2;
+  --sd-danger-fg: #b42318;
+  --sd-success-bg: #ecfdf5;
+  --sd-success-fg: #047857;
+
+  --sd-radius-xs: 4px;
+  --sd-radius-sm: min(var(--radius-control, 6px), 6px);
+  --sd-radius-md: min(var(--radius-control, 10px), 10px);
+  --sd-radius-lg: min(var(--radius-control, 14px), 14px);
+
+  --sd-space-1: 4px;
+  --sd-space-2: 8px;
+  --sd-space-3: 12px;
+  --sd-space-4: 16px;
+  --sd-space-5: 20px;
+  --sd-space-6: 24px;
+
+  --sd-z-sticky: 20;
+  --sd-z-dropdown: 40;
+  --sd-z-drawer: 300;
+  --sd-z-modal: 1100;
+  --sd-z-chrome: 1200;
+  --sd-z-palette: 1400;
+  --sd-z-tooltip: 3000;
+}
+
+:root[data-palette='slate'],
+:root[data-theme='dark'] {
+  --sd-info-bg: color-mix(in srgb, #60a5fa 18%, transparent);
+  --sd-info-fg: #93c5fd;
+  --sd-warn-bg: color-mix(in srgb, #f59e0b 18%, transparent);
+  --sd-warn-fg: #fcd34d;
+  --sd-danger-bg: color-mix(in srgb, #f87171 18%, transparent);
+  --sd-danger-fg: #fca5a5;
+  --sd-success-bg: color-mix(in srgb, #34d399 18%, transparent);
+  --sd-success-fg: #6ee7b7;
+}

@@ -1,0 +1,742 @@
+/* 题库、导入和历史页共用 ToolDesk 的留白、灰阶卡片与胶囊操作。 */
+:is(.library-page, .imports-page, .history-page) {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+:is(.library-page, .imports-page, .history-page) .page-title {
+  min-height: 88px;
+  padding: 18px 24px;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+}
+
+:is(.library-page, .imports-page, .history-page) .page-title > div:first-child {
+  min-width: 0;
+}
+
+:is(.library-page, .imports-page, .history-page) .page-title h1 {
+  color: var(--ui-ink);
+  font-size: calc(22px * var(--font-scale, 1));
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+:is(.library-page, .imports-page, .history-page) .page-title p {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.65;
+}
+
+:is(.library-page, .imports-page, .history-page) .actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:is(.library-page, .imports-page, .history-page) .page-title .actions {
+  margin-left: auto;
+}
+
+:is(.library-page, .imports-page, .history-page) .page-title button {
+  min-height: 36px;
+  padding: 7px 13px;
+  border-radius: var(--radius-pill);
+  font-size: calc(12px * var(--font-scale, 1));
+  font-weight: 600;
+}
+
+:is(.library-page, .imports-page, .history-page) .badge {
+  padding-inline: 8px;
+  border-radius: var(--radius-pill);
+}
+
+:is(.library-page, .imports-page, .history-page) .panel-heading {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 10px 16px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: calc(12px * var(--font-scale, 1));
+  font-weight: 600;
+}
+
+:is(.library-page, .imports-page, .history-page) .table-toolbar {
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 12px 18px;
+  background: var(--ui-control);
+}
+
+:is(.library-page, .history-page) .table-toolbar .search {
+  min-width: 180px;
+  max-width: 400px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+
+:is(.library-page, .history-page) .table-toolbar .search input {
+  min-height: 36px;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:is(.library-page, .history-page) .table-toolbar .search:focus-within {
+  border-color: var(--ui-muted);
+  box-shadow: 0 0 0 3px rgb(17 17 17 / 6%);
+}
+
+:is(.library-page, .imports-page, .history-page) .table-toolbar > .muted {
+  font-size: calc(12px * var(--font-scale, 1));
+  white-space: nowrap;
+}
+
+:is(.library-page, .imports-page, .history-page) .empty-state {
+  min-height: 0;
+  gap: 12px;
+  padding: 24px;
+}
+
+:is(.library-page, .imports-page, .history-page) .empty-state h2 {
+  font-size: calc(17px * var(--font-scale, 1));
+  line-height: 1.6;
+}
+
+:is(.library-page, .imports-page, .history-page) .empty-state p {
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.8;
+}
+
+/* 目录与表格占据剩余高度，分页始终处于独立的底部行。 */
+.library-page .library-layout {
+  grid-template-columns: 216px minmax(0, 1fr);
+}
+
+.library-page .chapter-tree {
+  min-width: 0;
+  background: var(--ui-control);
+}
+
+.library-page .chapter-tree .panel-heading {
+  margin: 0;
+  padding: 12px 16px;
+  background: transparent;
+}
+
+.library-page .chapter-tree-scroll {
+  padding: 10px;
+}
+
+.library-page .chapter-tree-scroll > button {
+  min-height: 40px;
+  margin-bottom: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.library-page .chapter-tree-scroll > button:hover {
+  background: var(--ui-surface);
+}
+
+.library-page .chapter-tree-scroll > button.active {
+  background: #e9e9e9;
+  color: var(--ui-ink);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.library-page .table-card,
+.library-page .table-scroll {
+  min-width: 0;
+  min-height: 0;
+}
+
+.library-page .table-scroll table {
+  min-width: 720px;
+}
+
+.library-page .table-scroll th {
+  z-index: 1;
+  padding: 12px 16px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: calc(11px * var(--font-scale, 1));
+  font-weight: 600;
+}
+
+.library-page .table-scroll td {
+  padding: 15px 16px;
+  border-bottom-color: var(--ui-surface);
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale, 1));
+}
+
+.library-page .table-scroll td b {
+  color: var(--ui-ink);
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: 600;
+  line-height: 1.7;
+}
+
+.library-page .table-scroll tr:hover td {
+  background: var(--ui-control);
+}
+
+.library-page .table-scroll .icon {
+  border-radius: var(--radius-control);
+}
+
+.library-page .table-pager {
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 18px;
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale, 1));
+}
+
+.library-page .table-pager button {
+  border-radius: var(--radius-pill);
+  font-size: calc(12px * var(--font-scale, 1));
+}
+
+/* 导入配置在上方，任务目录、原文和候选题分别保留滚动区域。 */
+.imports-page .import-create {
+  margin: 0 24px 18px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--paper);
+}
+
+.imports-page .file-path {
+  min-width: 0;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.imports-page .file-path > svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.imports-page .file-path input {
+  min-width: 0;
+  min-height: 36px;
+  border-radius: var(--radius-control);
+}
+
+.imports-page .import-create .field-row {
+  gap: 10px 14px;
+  align-items: center;
+}
+
+.imports-page .import-create .field-row > .muted {
+  max-width: 260px;
+  overflow-wrap: anywhere;
+  font-size: calc(12px * var(--font-scale, 1));
+}
+
+.imports-page .import-create button {
+  border-radius: var(--radius-pill);
+  font-size: calc(12px * var(--font-scale, 1));
+}
+
+.imports-page .import-main,
+.imports-page .import-workbench,
+.imports-page .import-review-split,
+.imports-page .pdf-pane,
+.imports-page .candidates-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.imports-page .import-jobs {
+  width: 216px;
+  min-height: 0;
+  background: var(--ui-control);
+}
+
+.imports-page .import-jobs > button {
+  padding: 15px 16px;
+  border-bottom-color: #e9e9e9;
+}
+
+.imports-page .import-jobs > button:hover {
+  background: var(--ui-surface);
+}
+
+.imports-page .import-jobs > button.current {
+  background: #e9e9e9;
+  color: var(--ui-ink);
+  box-shadow: inset 3px 0 var(--ui-ink);
+}
+
+.imports-page .import-jobs b {
+  font-size: calc(12px * var(--font-scale, 1));
+  font-weight: 600;
+  line-height: 1.65;
+}
+
+.imports-page .import-status {
+  min-width: 0;
+  min-height: 46px;
+  flex-shrink: 0;
+  padding: 8px 16px;
+  background: var(--ui-control);
+}
+
+.imports-page .import-status > span:nth-child(2) {
+  min-width: 0;
+}
+
+.imports-page .pdf-pane {
+  width: 44%;
+  background: #f2f2f2;
+}
+
+.imports-page .pdf-toolbar {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px;
+  background: var(--ui-control);
+}
+
+.imports-page .pdf-scroll {
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+}
+
+.imports-page .pdf-scroll img {
+  box-shadow: 0 2px 12px rgb(17 17 17 / 10%);
+}
+
+.imports-page .pdf-actions {
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 10px;
+  background: var(--ui-control);
+}
+
+.imports-page .pdf-actions button {
+  border-radius: var(--radius-pill);
+}
+
+.imports-page .candidate-toolbar {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--ui-control);
+}
+
+.imports-page .candidate-list,
+.imports-page .candidate-editor-scroll {
+  min-width: 0;
+  min-height: 0;
+}
+
+.imports-page .candidate-list article {
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom-color: var(--ui-surface);
+}
+
+.imports-page .candidate-list article:hover {
+  background: var(--ui-control);
+}
+
+.imports-page .candidate-list article > button {
+  min-width: 0;
+}
+
+.imports-page .candidate-list b {
+  color: var(--ui-ink);
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: 600;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.imports-page .candidate-list .muted {
+  font-size: calc(11px * var(--font-scale, 1));
+}
+
+.imports-page .candidate-note {
+  flex-shrink: 0;
+  padding: 10px 14px;
+  line-height: 1.7;
+}
+
+.imports-page .candidates-pane > footer {
+  min-height: 56px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  font-size: calc(12px * var(--font-scale, 1));
+}
+
+.imports-page .candidates-pane > footer button {
+  border-radius: var(--radius-pill);
+}
+
+/* 历史目录与正文独立滚动，页签和操作保持同一层级。 */
+.history-page{display:flex;flex-direction:column;flex:1;gap:12px}
+.history-page .page-title{display:flex;align-items:center;justify-content:space-between}
+.history-page .table-toolbar{display:flex;align-items:center}
+.history-page .history-split{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}
+.history-page .history-list{display:flex;flex-direction:column;overflow:auto;min-height:0}
+.history-page .history-list>button{display:flex;flex-direction:column;align-items:stretch;gap:8px;flex:none;width:100%;min-width:0;text-align:left;white-space:normal}
+.history-page .history-list .index-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:calc(11px * var(--font-scale,1))}
+.history-page .history-detail{display:flex;flex-direction:column;flex:1;overflow:auto}
+.history-page .history-detail>.source-link{align-self:flex-start;min-height:36px;padding:6px 10px;white-space:normal;text-align:left}
+.history-page .data-scroll{flex:1;overflow:auto}
+.history-page .data-grid{display:grid}
+.history-page .data-card{display:flex;flex-direction:column;gap:12px}
+.history-page .tabs {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 24px 16px;
+}
+
+.history-page .tabs button {
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--ui-control);
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale, 1));
+  font-weight: 600;
+}
+
+.history-page .tabs button:hover {
+  background: #f2f2f2;
+}
+
+.history-page .tabs button.active {
+  border-color: var(--ui-ink);
+  background: var(--ui-ink);
+  color: var(--ui-control);
+}
+
+.history-page .history-split {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.history-page .history-list {
+  width: clamp(260px, 29vw, 350px);
+  min-height: 0;
+  background: var(--ui-control);
+}
+
+.history-page .history-list > button {
+  padding: 16px 18px;
+  border-bottom-color: #e9e9e9;
+}
+
+.history-page .history-list > button:hover {
+  background: var(--ui-surface);
+}
+
+.history-page .history-list > button.current {
+  background: #e9e9e9;
+  color: var(--ui-ink);
+  box-shadow: inset 3px 0 var(--ui-ink);
+}
+
+.history-page .history-list b {
+  margin-top: 0;
+  color: var(--ui-ink);
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: 600;
+  line-height: 1.7;
+}
+
+.history-page .history-list small {
+  color: var(--muted);
+  font-size: calc(11px * var(--font-scale, 1));
+}
+
+.history-page .history-detail {
+  min-width: 0;
+  min-height: 0;
+  gap: 16px;
+  padding: 22px 24px;
+}
+
+.history-page .history-detail h2 {
+  font-size: calc(20px * var(--font-scale, 1));
+  font-weight: 700;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.history-page .history-detail .eyebrow {
+  font-size: calc(11px * var(--font-scale, 1));
+}
+
+.history-page .history-detail :is(.answer-card, .evaluation-card) {
+  flex: none;
+  border: 0;
+  border-radius: min(var(--radius-control),6px) !important;
+  padding: 16px;
+  background: color-mix(in srgb,var(--ui-surface) 35%,var(--ui-control));
+}
+
+.history-page .history-detail .answer-card > .panel-heading {
+  padding: 0 0 8px;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.history-page .history-detail .answer-card .pad {
+  padding: 0;
+  color: var(--ink);
+  font-size: calc(14px * var(--font-scale, 1));
+  line-height: 1.95;
+}
+
+.history-page .data-scroll {
+  min-width: 0;
+  min-height: 0;
+  padding: 20px 24px 24px;
+  background: var(--ui-control);
+}
+
+.history-page .data-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.history-page .data-card {
+  min-width: 0;
+  padding: 20px;
+  border: 0;
+  border-radius: min(var(--radius-control),6px) !important;
+  background: color-mix(in srgb,var(--ui-surface) 35%,var(--ui-control));
+}
+
+.history-page .data-card h2 {
+  font-size: calc(15px * var(--font-scale, 1));
+  font-weight: 700;
+}
+
+.history-page .data-card code {
+  padding: 10px 12px;
+  border-radius: min(var(--radius-control),6px);
+  background: var(--paper);
+}
+
+.history-page .data-card .backup-list code {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.history-page .backup-list > div {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-block: 12px;
+}
+
+.history-page .path-fallback {
+  padding: 2px 0;
+  line-height: 1.8;
+}
+
+.history-page .path-fallback input {
+  min-width: 160px;
+}
+
+.history-page .danger-zone {
+  border-radius: var(--radius-control);
+  background: var(--ui-control);
+}
+
+/* 编辑表单只调整间距和容器，候选校对、保存和取消动作保持原样。 */
+.editor-drawer-backdrop .editor-modal {
+  width: min(620px, 100vw);
+  border-top-left-radius: 18px;
+  border-bottom-left-radius: 18px;
+}
+
+:is(.library-page, .imports-page, .history-page) .modal > header {
+  padding: 18px 20px;
+}
+
+:is(.library-page, .imports-page, .history-page) .modal > header h2 {
+  font-size: calc(18px * var(--font-scale, 1));
+  font-weight: 700;
+}
+
+:is(.library-page, .imports-page) .question-editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--section-space);
+  gap: 16px;
+}
+
+:is(.library-page, .imports-page) .question-editor .field-row {
+  align-items: flex-start;
+  gap: 8px;
+}
+
+:is(.library-page, .imports-page) .question-editor .field-row > label:not(.inline) {
+  min-width: 120px;
+}
+
+:is(.library-page, .imports-page) .question-editor .field-row > label.narrow {
+  min-width: 60px;
+  max-width: 85px;
+}
+
+:is(.library-page, .imports-page) .question-editor :is(input, select, textarea) {
+  border-radius: min(var(--radius-control), 6px);
+}
+
+:is(.library-page, .imports-page) .question-editor .part-editor {
+  padding: 16px;
+  border-radius: var(--radius-control);
+  background: var(--ui-control);
+}
+
+:is(.library-page, .imports-page) .question-editor .editor-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 16px;
+}
+
+:is(.library-page, .imports-page) .question-editor .editor-actions .muted {
+  min-width: 150px;
+}
+
+:is(.library-page, .imports-page) .question-editor .editor-actions button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: min(var(--radius-control), 6px);
+}
+
+@media (max-width: 1100px) {
+  :is(.library-page, .imports-page, .history-page) .page-title {
+    min-height: 80px;
+    padding: 16px 18px;
+    gap: 10px 16px;
+  }
+
+  .library-page .library-layout {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+
+  :is(.library-page, .history-page) .table-toolbar {
+    padding: 10px 14px;
+  }
+
+  .library-page .table-toolbar .search {
+    flex-basis: 210px;
+  }
+
+  .imports-page .import-create {
+    margin: 0 18px 14px;
+    padding: 12px 14px;
+  }
+
+  .imports-page .import-create .field-row > .muted {
+    max-width: 200px;
+  }
+
+  .imports-page .import-jobs {
+    width: 180px;
+  }
+
+  .imports-page :is(.pdf-pane, .candidates-pane) > .panel-heading {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+
+  .imports-page .question-editor {
+    padding: 14px;
+  }
+
+  .history-page .tabs {
+    padding: 0 18px 14px;
+  }
+
+  .history-page .history-list {
+    width: 280px;
+  }
+
+  .history-page .history-detail,
+  .history-page .data-scroll {
+    padding: 18px;
+  }
+
+  .history-page .data-card {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 800px) {
+  :is(.library-page, .imports-page, .history-page) .page-title .actions {
+    margin-left: 0;
+  }
+
+  .library-page .library-layout {
+    grid-template-columns: 150px minmax(0, 1fr);
+  }
+
+  .library-page .table-pager > .spacer,
+  .imports-page .import-create .field-row > .spacer {
+    display: none;
+  }
+
+  .library-page .table-pager > span:first-child {
+    flex-basis: 100%;
+  }
+
+  .imports-page .import-jobs {
+    width: 150px;
+  }
+
+  .imports-page .import-review-split {
+    overflow: auto;
+  }
+
+  .imports-page .pdf-pane {
+    width: 280px;
+    flex-shrink: 0;
+  }
+
+  .imports-page .candidates-pane {
+    min-width: 320px;
+  }
+
+  .history-page .history-list {
+    width: 240px;
+  }
+
+  .history-page .data-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
