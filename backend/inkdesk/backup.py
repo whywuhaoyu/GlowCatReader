@@ -148,7 +148,7 @@ class Backups:
     def _inspect_file(self, path, *, allow_preservation=False):
         file = Path(path)
         if not file.is_file() or file.suffix.lower() != '.zip':
-            raise ValueError('请选择 InkDesk 完整备份 ZIP')
+            raise ValueError('请选择光猫阅读的完整备份 ZIP')
         fingerprint = sha256_file(file)
         with zipfile.ZipFile(file) as archive:
             names = safe_members(archive)

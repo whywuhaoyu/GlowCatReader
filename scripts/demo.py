@@ -81,7 +81,7 @@ def populate(client, assets):
     scan = send('/comics/import/preview', {'paths': [str(sheet)]})
     chapters = scan['items'][0]['chapters']
     send('/comics/import/confirm', {'token': scan['token'], 'mode': 'copy', 'items': [{
-        'title': '归岸', 'author': '闲卷', 'chapters': [{'key': x['key'], 'title': '风暴'} for x in chapters]}]})
+        'title': '归岸', 'author': '光猫阅读', 'chapters': [{'key': x['key'], 'title': '风暴'} for x in chapters]}]})
     assert len(client.get('/api/books').json()['items']) == len(STORIES)
     assert len(client.get('/api/comics').json()['items']) == 1
 

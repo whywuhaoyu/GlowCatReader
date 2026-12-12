@@ -172,7 +172,7 @@ async function move(i:number,delta:number){
 }
 function readRule(data:any){
   const {url,name,domains,kind,rules}=data
-  if(!['site','opds','webdav','direct'].includes(kind)||!url)throw Error('请选择 InkDesk 漫画源 JSON 文件')
+  if(!['site','opds','webdav','direct'].includes(kind)||!url)throw Error('请选择光猫阅读的漫画源 JSON 文件')
   edit({url,name,domains,kind,rules,enabled:false,lan:false})
 }
 async function importRule(){

@@ -1,4 +1,4 @@
-# 在 Windows 构建闲卷 InkDesk
+# 在 Windows 构建光猫阅读 InkDesk
 
 使用 Windows x64、PowerShell 7、Git、Python 3.12 x64、Node.js 22（含 npm）、Rust stable 的 `x86_64-pc-windows-msvc` 工具链。安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」和 Windows SDK。运行桌面端需要 Microsoft Edge WebView2 Runtime，浏览器回归测试另需 Microsoft Edge。
 
@@ -44,7 +44,7 @@ $env:INKDESK_DATA = "$run\demo"
 & "$stage\${n}.exe"
 ```
 
-`smoke.py` 会先启动打包后的服务，核对产品、版本、进程和空库，再用单独的演示库在 Edge 中操作页面。最后两行用于人工检查桌面窗口。请先正常退出已打开的闲卷，同一标识的第二个进程会唤起原窗口。环境变量只在当前终端及子进程生效。再次测试时重新生成 `$run`。
+`smoke.py` 会先启动打包后的服务，核对产品、版本、进程和空库，再用单独的演示库在 Edge 中操作页面。最后两行用于人工检查桌面窗口。请先正常退出已打开的光猫阅读，同一标识的第二个进程会唤起原窗口。环境变量只在当前终端及子进程生效。再次测试时重新生成 `$run`。
 
 从最近打开小说，切换黑夜和护眼主题，确认书页边线与排版选项联动。再打开漫画，编辑章节并从历史中恢复。 另外检查外部文件选择、最小窗口和退出后的服务状态。浏览器回归不覆盖这些系统交互。
 

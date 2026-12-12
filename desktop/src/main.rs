@@ -508,7 +508,7 @@ fn main() {
     let root = default_data_root();
     if !root.is_absolute() {
         rfd::MessageDialog::new()
-            .set_title("InkDesk 数据位置无效")
+            .set_title("光猫阅读 · 数据位置无效")
             .set_description("数据目录必须为有效的绝对路径，请检查 INKDESK_DATA 配置。")
             .set_level(rfd::MessageLevel::Error)
             .show();
@@ -517,7 +517,7 @@ fn main() {
     let temporary = root.join("runtime").join("temp");
     if let Err(error) = fs::create_dir_all(&temporary) {
         rfd::MessageDialog::new()
-            .set_title("InkDesk 无法写入数据目录")
+            .set_title("光猫阅读 · 无法写入数据目录")
             .set_description(format!("请检查数据目录权限与磁盘空间：{error}"))
             .set_level(rfd::MessageLevel::Error)
             .show();
@@ -527,7 +527,7 @@ fn main() {
         Ok(p) => p,
         Err(error) => {
             rfd::MessageDialog::new()
-                .set_title("InkDesk 端口初始化失败")
+                .set_title("光猫阅读 · 端口初始化失败")
                 .set_description(error)
                 .set_level(rfd::MessageLevel::Error)
                 .show();
@@ -563,7 +563,7 @@ fn main() {
             }).unwrap_or((1360.,840.));
             let allowed_port=control.port;
             let window=WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into()))
-                .title("闲卷").decorations(true).visible(false).inner_size(width,height).min_inner_size(830_f64.min(width),580_f64.min(height))
+                .title("光猫阅读").decorations(true).visible(false).inner_size(width,height).min_inner_size(830_f64.min(width),580_f64.min(height))
                 // 书架和设置页共用 HTML5 拖放。外部文件路径由 WebView2 的文件对象提供。
                 .disable_drag_drop_handler()
                 .data_directory(control.root.join("runtime").join("webview"))
@@ -605,6 +605,6 @@ fn main() {
                         thread::sleep(Duration::from_millis(250));}
                 })();if let Err(error)=result{set_message(&window,&error,true)}
             });Ok(())
-        }).build(tauri::generate_context!()).expect("无法打开 InkDesk 桌面窗口");
+        }).build(tauri::generate_context!()).expect("无法打开光猫阅读的桌面窗口");
     app.run(|_, _| {});
 }

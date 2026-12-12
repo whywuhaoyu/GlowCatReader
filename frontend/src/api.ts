@@ -34,7 +34,7 @@ export async function api<T=any>(path:string, body?:unknown,signal?:AbortSignal)
   return data
 }
 export const native=async<T>(command:string,args?:Record<string,unknown>):Promise<T>=>{
-  if(!window.__TAURI__)throw new Error('此操作需要在 InkDesk 桌面窗口中进行')
+  if(!window.__TAURI__)throw new Error('请在光猫阅读的桌面窗口中操作')
   return window.__TAURI__.core.invoke<T>(command,args)
 }
 export async function pickFile(kind:string){return native<string|null>('pick_file',{kind})}

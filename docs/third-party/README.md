@@ -13,7 +13,8 @@
 ## 字体、图标和媒体
 
 - 界面中文和西文通过系统字体栈显示，不重新分发 Windows 系统字体。文档阅读器采用 PDF.js 自带的标准字体、字符映射和图像解码组件，原始声明见前端清单。
-- 线性界面图标取自 [Lucide](https://lucide.dev/license)。桌面图标和示例内容的说明见下文。Windows WebView2 Runtime 由本机提供，未打入压缩包。
+- 线性界面图标取自 [Lucide](https://lucide.dev/license)。Windows WebView2 Runtime 由本机提供，未打入压缩包。
+- 「光猫阅读」应用图标由本项目绘制。概念草图使用 OpenAI 图像生成工具，定稿为手工编写的 SVG 路径，不依赖外部字体。矢量源文件位于 `desktop/loading/icon.svg`，PNG 和多尺寸 ICO 位于 `desktop/icons/`。
 - `scripts/demo.py` 中的示例文章、作品与矢量封面由项目提供。任何与现实作品同名的情况均为巧合。
 - `examples/media/storm.png` 是为演示作品《归岸》生成的黑白灯塔漫画，使用 OpenAI 图像生成工具创作。图片可用于运行、修改和再分发此示例。未引用私人漫画或第三方角色。
 - 书架样例由开发者显式生成，日常新建的书库为空。RAR 与 7Z 容器的读取依赖系统可用的归档组件，压缩包中不含独立的解压软件。

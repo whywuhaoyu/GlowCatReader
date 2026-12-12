@@ -65,7 +65,7 @@ onMounted(()=>work(refresh))
       </section>
       <section>
         <h2><Import/>恢复与迁入</h2>
-        <p>选择闲卷备份，核对离线页数再恢复。迁入旧书架时请选择分拣包，订阅默认暂停。模型密钥不会随备份导出。</p>
+        <p>选择光猫阅读的备份，核对离线页数再恢复。迁入旧书架时请选择分拣包，订阅默认暂停。模型密钥不会随备份导出。</p>
         <input v-if="!desktop" v-model.trim="path" aria-label="备份或分拣包路径" placeholder="输入本机 ZIP 或分拣包的完整路径">
         <div class="row wrap">
           <button :disabled="busy" @click="work(()=>inspect('restore'))"><Upload/>从文件恢复</button>

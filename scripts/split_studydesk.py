@@ -97,7 +97,7 @@ def include_writing(db, tables, data, ids):
     data['drafts'] = {key: json.loads(value) for key, value in db.execute(
         "SELECT key,value FROM meta WHERE key LIKE 'writing_draft:%'") if key.split(':')[1] in keys}
     if any(ref.get('book_id') and ref['book_id'] not in ids for p in projects for ref in p.get('references', [])):
-        raise ValueError('作品引用的书籍未分给闲卷，请核对书籍去向，或选择两端各一份')
+        raise ValueError('作品引用的书籍未分给光猫阅读，请核对书籍去向，或选择两端各一份')
     notes = {chapter['note_id'] for p in projects for chapter in p['chapters']}
     notes.update(p['context_note_id'] for p in projects if p.get('context_note_id'))
     tables['workbench_questions'] = [r for r in read(db, 'workbench_questions')

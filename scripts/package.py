@@ -82,7 +82,9 @@ def package(stage, output):
     version = desktop['version']
     rust = tomllib.loads((ROOT / 'desktop/Cargo.toml').read_text(encoding='utf-8'))
     frontend = json.loads((ROOT / 'frontend/package.json').read_text(encoding='utf-8'))
-    if desktop['productName'] != APP or not version == rust['package']['version'] == frontend['version']:
+    if (desktop['productName'] != rust['package']['description'] or
+            desktop['identifier'] != 'io.github.whywuhaoyu.' + APP.lower() or
+            not version == rust['package']['version'] == frontend['version']):
         raise ValueError('产品名称或版本不一致')
     tag = 'v' + version
     template = f'{APP}-{tag}'

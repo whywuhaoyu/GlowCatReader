@@ -23,6 +23,9 @@ async function test() {
     const reload = async () => { await page.reload(); await ready() }
     await page.goto(origin)
     await ready()
+    assert.equal(await page.title(), '光猫阅读')
+    assert.equal(await page.locator('.nav-rail .brand b').innerText(), '光猫阅读')
+    await page.locator('.nav-rail .brand img').evaluate(icon => icon.decode())
     await click('继续阅读')
     await page.locator('.book-chapter').waitFor()
     const pageEdge = () => page.locator('.book-reading-surface').evaluate(node => {

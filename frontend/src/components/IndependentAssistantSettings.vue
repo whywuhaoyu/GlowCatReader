@@ -53,7 +53,7 @@ defineExpose({unsaved,busy})
     <button :class="{active:config.provider==='local'}" :aria-pressed="config.provider==='local'" :disabled="busy" @click="config.provider='local'">本机模型</button>
     <button :class="{active:config.provider==='external'}" :aria-pressed="config.provider==='external'" :disabled="busy" @click="config.provider='external'">在线模型</button>
   </div>
-  <p class="hint">{{config.provider==='local'?'本机模式使用 InkDesk 已有的 Ollama 模型。':'在线模式使用你填写的接口。首次发送前会说明资料范围。'}}</p>
+  <p class="hint">{{config.provider==='local'?'本机模式使用光猫阅读已配置的 Ollama 模型。':'在线模式使用你填写的接口。首次发送前会说明资料范围。'}}</p>
   <div v-if="config.provider==='external'" class="fields">
     <header><strong>在线接口配置</strong><small>兼容聊天补全协议</small></header>
     <label>接口地址<input v-model.trim="config.base_url" :disabled="busy" type="url" placeholder="https://example.com/v1" autocomplete="off"/><small>填写服务提供的聊天补全接口基础地址。</small></label>
@@ -61,7 +61,7 @@ defineExpose({unsaved,busy})
     <label>访问密钥 <small>{{config.has_key?'已设置，留空保留现有密钥':'尚未设置'}}</small><input v-model="secret" :disabled="busy" type="password" :placeholder="config.has_key?'填写新密钥以更换':'填写访问密钥'" autocomplete="new-password"/></label>
     <button v-if="config.has_key" :disabled="busy||transitioning" @click="perform(removeKey)">删除密钥</button>
   </div>
-  <p class="security-note">阅读和写作只使用闲卷的助手设置。在线发送包含本次所选资料片段和必要对话，首次使用或配置变更后需要确认。密钥由 Windows 凭据管理器保存，不进入普通备份。恢复备份后，需要重新启用助手并确认在线发送范围。</p>
+  <p class="security-note">阅读和写作只使用光猫阅读的助手设置。在线发送包含本次所选资料片段和必要对话，首次使用或配置变更后需要确认。密钥由 Windows 凭据管理器保存，不进入普通备份。恢复备份后，需要重新启用助手并确认在线发送范围。</p>
   <p v-if="unsaved" class="muted" role="status">配置尚未保存。切换选项不会自动启用模型或发送内容。</p><p v-if="error" class="save-error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
   <div class="actions"><button class="primary" :disabled="busy||transitioning" @click="perform(save,true)">保存模型配置</button>
     <button v-if="status?.phase!=='ready'" :disabled="busy||unsaved||transitioning" @click="perform(async()=>{await workbenchApi('/assistant/connect',{generation})})">{{status?.phase==='starting'?'正在启用…':status?.phase==='stopping'?'正在停用…':'启用已保存配置'}}</button>

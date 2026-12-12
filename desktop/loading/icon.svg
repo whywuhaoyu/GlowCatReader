@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">光猫阅读 · 猫、书页与笔尖</title>
+  <path fill="#CC3025" d="M37 96Q40 84 47 75Q44 45 56 20Q61 8 74 14Q92 22 108 42Q128 37 148 42Q164 22 182 14Q195 8 200 20Q212 45 209 75Q216 84 219 96C183 100 153 112 128 132C103 112 73 100 37 96Z"/>
+  <path fill="none" stroke="#FFF9F0" stroke-linecap="round" stroke-width="12" d="M75 84C84 71 99 71 108 84M148 84C157 71 172 71 181 84"/>
+  <path fill="#F04931" d="M10 113Q10 102 21 103C60 104 100 119 128 144V179A14 14 0 0 0 121 205V244Q85 192 21 202Q10 203 10 193Z"/>
+  <path fill="#B6202A" d="M246 113Q246 102 235 103C196 104 156 119 128 144V179A14 14 0 0 1 135 205V244Q171 192 235 202Q246 203 246 193Z"/>
+</svg>

@@ -1,4 +1,4 @@
-"""闲卷本机接口请求。"""
+"""光猫阅读本机接口请求。"""
 from typing import Literal, get_args
 import re
 from pydantic import BaseModel, Field, ConfigDict, model_validator

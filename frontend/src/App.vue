@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import brandIcon from '../../desktop/loading/icon.svg?inline'
 import {computed,defineAsyncComponent,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {ArrowRight,Bookmark,BookOpen,BookText,Clock3,GalleryVerticalEnd,LibraryBig,PanelLeft,PenLine,Plus,Settings2,X} from 'lucide-vue-next'
+import {ArrowRight,Bookmark,BookOpen,Clock3,GalleryVerticalEnd,LibraryBig,PanelLeft,PenLine,Plus,Settings2,X} from 'lucide-vue-next'
 import {api,native} from './api'
 import {workbenchApi,requestId} from './workbench'
 import type {Book,ChapterContent} from './book_types'
@@ -130,7 +131,7 @@ onUnmounted(()=>{off?.();window.removeEventListener('keydown',shortcut)})
   <AppTooltip/>
   <div class="frame ink-window">
     <nav v-show="!immersive" class="ui nav-rail" :class="{narrow}" aria-label="导航">
-      <div class="brand"><button class="compact" title="展开或收起侧栏" @click="narrow=!narrow"><BookText/></button><b>闲卷</b></div>
+      <div class="brand"><button class="compact" title="展开或收起侧栏" aria-label="展开或收起侧栏" @click="narrow=!narrow"><img :src="brandIcon" alt=""></button><b>光猫阅读</b></div>
       <button v-for="n in tabs" :key="n.id" class="nav-link" :class="{active:n.id===tab}" :title="n.name" :aria-label="n.name" :disabled="!ready||busy" @click="open(n.id)">
         <component :is="n.icon"/><span>{{n.name}}</span>
       </button>
@@ -142,7 +143,7 @@ onUnmounted(()=>{off?.();window.removeEventListener('keydown',shortcut)})
       <main v-else-if="tab==='recent'" ref="home" class="ui panel ink-home">
         <div v-if="!books.length&&!comics.length&&!projects.length" class="blank ink-first">
           <BookOpen/><h1>从一本书开始</h1>
-          <p>把本地的 TXT、EPUB 或 PDF 放上书架。读到哪里，闲卷就为你记到哪里。</p>
+          <p>把本地的 TXT、EPUB 或 PDF 放上书架。下次打开时，接着上次的位置读。</p>
           <div class="row wrap"><button class="primary" @click="open('shelf')">打开书架</button><button @click="open('comics')">导入漫画</button><button @click="createOpen=true">写一部作品</button></div>
         </div>
         <div v-else class="ink-home-body">
@@ -238,7 +239,7 @@ onUnmounted(()=>{off?.();window.removeEventListener('keydown',shortcut)})
             </div>
             <div class="option-row"><div>漫画联网<small>来源默认关闭。可以在漫画中添加来源、开启订阅和管理离线下载。</small></div>
             <button @click="open('comics')">管理漫画<ArrowRight/></button></div>
-            <div class="option-row"><div>闲卷 InkDesk<small>版本 0.1.0　·　Ctrl + 1 至 4 切换主要页面</small></div></div>
+            <div class="option-row"><div>光猫阅读<small>版本 0.1.0　·　Ctrl + 1 至 4 切换主要页面</small></div></div>
           </template>
           <DataPanel v-else-if="settings==='data'" :generation="generation" :root="root" :flush="flush" @restored="run(async()=>{await initialize();await go('recent')})"/>
           <div class="embedded-models" v-else><ModelSettings ref="config" :generation="generation"/></div>
