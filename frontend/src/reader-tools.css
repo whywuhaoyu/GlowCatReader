@@ -1,0 +1,99 @@
+/* 书籍正文的快捷操作和全书定位。PDF 使用自己的阅读工具。 */
+.book-immersive .book-reader-identity > strong.book-toolbar-title {
+  display: block;
+  flex: 0 1 auto;
+  max-width: clamp(70px, 12vw, 190px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.book-reader .book-reading-time {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--reader-ink, var(--ui-ink));
+  font-size: calc(12px * var(--font-scale, 1));
+  font-variant-numeric: tabular-nums;
+}
+.book-reading-time span,
+.book-progress-percent,
+.book-location-button span {
+  white-space: nowrap;
+}
+.book-immersive .book-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.book-progress-controls {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+  max-width: 840px;
+  margin-inline: auto;
+}
+.book-reader .book-page-actions .book-nav-arrow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.book-nav-arrow svg,.book-location-button svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.book-reader .book-page-actions input.book-progress-slider {
+  appearance: none;
+  flex: 1 1 100px;
+  min-width: 30px;
+  width: auto;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  accent-color: var(--reader-ink, var(--ui-accent));
+  cursor: pointer;
+}
+.book-progress-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--reader-ink) var(--book-percent), var(--reader-edge) var(--book-percent));
+}
+.book-progress-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border: 2px solid var(--reader-ink);
+  border-radius: 50%;
+  background: var(--reader-paper);
+  box-shadow: 0 1px 3px #0003;
+}
+.book-progress-slider:focus-visible { outline: 2px solid var(--reader-ink); outline-offset: 1px; }
+.book-progress-percent,
+.book-location-button {
+  font-variant-numeric: tabular-nums;
+  font-size: calc(12px * var(--font-scale, 1));
+}
+.book-reader .book-page-actions .book-location-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 40%;
+  color: inherit;
+}
+.book-location-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 800px) {
+  .book-immersive .book-page-actions,.book-progress-controls { gap: 6px; }
+  .book-reader .book-page-actions .book-location-button { max-width: none; }
+  .book-location-title,.book-nav-arrow span { display: none; }
+}

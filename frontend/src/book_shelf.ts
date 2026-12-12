@@ -1,0 +1,125 @@
+/** 书籍空间的目录、排序和筛选，保持原书记录只读。 */
+import {computed,ref,watch,type Ref} from 'vue'
+import {syncPreference} from './preferences_sync'
+import type {Category} from './material_types'
+import type {Book,BookGroup} from './book_types'
+import {duplicateSets} from './book_extras'
+
+export const statusOptions=[{value:'want',label:'想读'},{value:'reading',label:'在读'},{value:'read',label:'已读'}]
+export const sorts=[
+  {value:'recent',label:'最近阅读'},{value:'created',label:'导入时间'},{value:'title',label:'书名'},
+  {value:'author',label:'作者'},{value:'progress',label:'阅读进度'},{value:'duration',label:'阅读时长'},
+  {value:'chapter',label:'章节数'},{value:'category',label:'分类'},{value:'group',label:'分组'},{value:'format',label:'格式'}
+]
+export const normalize=(text:string)=>text.toLocaleLowerCase().replace(/[\s《》]/g,'')
+export const recentTime=(b:Book)=>b.last_opened_at>b.state.updated_at?b.last_opened_at:b.state.updated_at||b.last_opened_at||''
+export const displayDate=(s:string)=>s?new Date(s).toLocaleDateString('zh-CN'):'未读'
+export const duration=(s:number)=>s>=3600?Math.floor(s/3600)+' 时 '+Math.floor(s%3600/60)+' 分':s>=60?Math.floor(s/60)+' 分':s+' 秒'
+export type Shelf='all'|'reading'|'added'|'duplicates'|'trash'|'imported'|'favorite'|'later'|'paused'
+type Filter={label:string;options:{value:string;label:string}[];get:(b:Book)=>string[]}
+function preference(key:string,values:string[]){
+  const name='inkdesk.shelf.'+key
+  const value=ref(values[0])
+  try{const saved=localStorage.getItem(name);if(saved&&values.includes(saved))value.value=saved}catch{}
+  watch(value,v=>{try{localStorage.setItem(name,v)}catch{}})
+  return value
+}
+const dates=[{value:'1',label:'今天'},{value:'7',label:'近 7 天'},{value:'30',label:'近 30 天'}]
+function timeBands(stamp:string){
+  if(!stamp)return []
+  const date=new Date(stamp).getTime(),today=new Date()
+  return dates.filter(({value})=>date>=new Date(today.getFullYear(),today.getMonth(),today.getDate()+1-Number(value)).getTime()).map(o=>o.value)
+}
+/** 根据书架范围和组合筛选条件生成书目，视图与排序偏好保存在本机。
+ * @param books 在架书籍
+ * @param trashBooks 回收站书籍
+ * @param categories 书籍分类树
+ * @param groups 跨分类分组
+ * @return 当前可见书目、树形统计和视图操作
+ * @author why
+ * @date 2026/12/10
+ */
+export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref<Category[]>,groups:Ref<BookGroup[]>){
+  const shelf=ref<Shelf>('all'),showTrash=computed(()=>shelf.value==='trash'),imported=ref<string[]>([])
+  const selectedCategory=ref('all'),selectedGroup=ref('all'),direct=ref(false),search=ref(''),filters=ref<Record<string,string[]>>({})
+  const view=preference('view',['grid','list']),density=preference('density',['standard','compact','spacious'])
+  const sort=preference('sort',sorts.map(o=>o.value)),direction=preference('direction',['desc','asc']),strip=preference('strip',['open','closed'])
+  type Flag='pin'|'favorite'|'later'|'paused'
+  const flags=ref<Record<string,Flag[]>>({})
+  try{
+    const stored=JSON.parse(localStorage.getItem('inkdesk.shelf.markers')||'{}')
+    if(stored&&typeof stored==='object')flags.value=Object.fromEntries(Object.entries(stored).filter(([,v])=>Array.isArray(v))) as Record<string,Flag[]>
+  }catch{}
+  const marked=(b:Book,key:Flag)=>flags.value[b.id]?.includes(key)??false
+  function toggleFlag(book:Book,key:Flag){
+    const current=flags.value[book.id]||[]
+    const next={...flags.value,[book.id]:marked(book,key)?current.filter(f=>f!==key):[...current,key]}
+    if(!next[book.id].length)delete next[book.id]
+    try{localStorage.setItem('inkdesk.shelf.markers',JSON.stringify(next))}
+    catch{return false}
+    syncPreference('inkdesk.shelf.markers',next)
+    flags.value=next;return true
+  }
+  const paths=computed(()=>{
+    const map=new Map(categories.value.map(c=>[c.id,c])),out=new Map<string,Category[]>()
+    for(const node of categories.value){
+      let c:Category|undefined=node
+      const path:Category[]=[]
+      while(c&&!path.includes(c)){path.unshift(c);c=map.get(c.parent_id||'')}
+      out.set(node.id,path)
+    }
+    return out
+  })
+  const ancestors=(id:string|null)=>paths.value.get(id||'')||[]
+  const categoryName=(id:string|null)=>ancestors(id).map(c=>c.name).join(' / ')||'未分类'
+  const categoryOptions=computed(()=>[{value:'',label:'未分类'},...categories.value.map(c=>({value:c.id,label:categoryName(c.id)}))])
+  const groupNames=(book:Book)=>groups.value.filter(g=>book.group_ids.includes(g.id)).map(g=>g.name).join('、')||'未分组'
+  const categoryCounts=computed(()=>{
+    const counts=new Map<string,number>()
+    for(const b of books.value)for(const id of b.category_id?ancestors(b.category_id).map(c=>c.id):['unclassified'])counts.set(id,(counts.get(id)||0)+1)
+    return counts
+  })
+  const fields=computed<Record<string,Filter>>(()=>({
+    status:{label:'阅读状态',options:statusOptions,get:b=>[b.status]},
+    format:{label:'文件格式',options:['txt','epub','pdf'].map(value=>({value,label:value.toUpperCase()})),get:b=>[b.format]},
+    category:{label:'书籍分类',options:categoryOptions.value,get:b=>b.category_id?ancestors(b.category_id).map(c=>c.id):['']},
+    group:{label:'书籍分组',options:[{value:'',label:'未分组'},...groups.value.map(g=>({value:g.id,label:g.name}))],get:b=>b.group_ids.length?b.group_ids:['']},
+    progress:{label:'阅读进度',options:['未开始','未读完','已完成'].map(label=>({value:label,label})),get:b=>[b.progress>=100?'已完成':b.progress>0?'未读完':'未开始']},
+    author:{label:'作者信息',options:['有作者','作者未知'].map(label=>({value:label,label})),get:b=>[b.author&&b.author!=='作者未知'?'有作者':'作者未知']},
+    cover:{label:'书籍封面',options:['自定义','默认'].map(label=>({value:label,label})),get:b=>[b.cover_url?'自定义':'默认']},
+    created:{label:'导入时间',options:dates,get:b=>timeBands(b.created_at)},
+    read:{label:'阅读时间',options:dates,get:b=>timeBands(recentTime(b))}
+  }))
+  const chips=computed(()=>Object.entries(fields.value).flatMap(([key,f])=>f.options.filter(o=>filters.value[key]?.includes(o.value)).map(o=>({key,...o}))))
+  const recent=computed(()=>books.value.filter(b=>b.status==='reading'&&recentTime(b)&&!marked(b,'paused')).sort((a,b)=>recentTime(b).localeCompare(recentTime(a))))
+  const added=computed(()=>books.value.filter(b=>timeBands(b.created_at).includes('7')))
+  const duplicates=computed(()=>duplicateSets(books.value).flat())
+  const activeGroup=computed(()=>groups.value.find(g=>g.id===selectedGroup.value))
+  const visible=computed(()=>{
+    const q=normalize(search.value),cat=selectedCategory.value,group=selectedGroup.value
+    const source=showTrash.value?trashBooks.value:shelf.value==='reading'?recent.value:shelf.value==='added'?added.value:shelf.value==='duplicates'?duplicates.value:shelf.value==='imported'?books.value.filter(b=>imported.value.includes(b.id)):books.value
+    const checks=Object.entries(filters.value).filter(([,v])=>v.length)
+    const list=source.filter(b=>{
+      const tag=shelf.value
+      if((tag==='favorite'||tag==='later'||tag==='paused')&&!marked(b,tag))return false
+      if(cat!=='all'&&!(cat==='unclassified'?!b.category_id:direct.value?b.category_id===cat:ancestors(b.category_id).some(c=>c.id===cat)))return false
+      if(group!=='all'&&!(group==='ungrouped'?!b.group_ids.length:b.group_ids.includes(group)))return false
+      if(q&&![b.title,b.author,b.format,categoryName(b.category_id),groupNames(b)].some(t=>normalize(t).includes(q)))return false
+      return checks.every(([key,options])=>fields.value[key].get(b).some(v=>options.includes(v)))
+    })
+    const key=sort.value==='recent'&&shelf.value==='added'?'created':sort.value
+    const value=(b:Book)=>key==='duration'?b.duration_seconds:key==='created'?b.created_at:key==='chapter'?b.chapter_count:key==='category'?categoryName(b.category_id):key==='group'?groupNames(b):key==='recent'?(showTrash.value?b.removed_at||'':recentTime(b)):b[key as 'title'|'author'|'format'|'progress']
+    const collator=new Intl.Collator('zh-CN',{numeric:true})
+    return list.sort((a,b)=>{
+      if(!showTrash.value&&marked(a,'pin')!==marked(b,'pin'))return marked(a,'pin')?-1:1
+      const x=value(a),y=value(b)
+      return (direction.value==='asc'?1:-1)*(typeof x==='number'?x-Number(y):collator.compare(x,String(y)))||b.created_at.localeCompare(a.created_at)||a.id.localeCompare(b.id)
+    })
+  })
+  function setSort(key:string){
+    direction.value=key===sort.value?(direction.value==='asc'?'desc':'asc'):['title','author','format','category','group'].includes(key)?'asc':'desc'
+    sort.value=key
+  }
+  function resetFilters(){filters.value={};search.value='';direct.value=false}
+  return {marked,toggleFlag,shelf,showTrash,imported,selectedCategory,selectedGroup,direct,search,filters,view,density,sort,direction,strip,ancestors,categoryName,categoryOptions,groupNames,categoryCounts,fields,chips,recent,added,duplicates,activeGroup,visible,setSort,resetFilters}
+}

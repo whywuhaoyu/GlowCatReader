@@ -1,0 +1,123 @@
+/* 默认版心和资料栏。读者自行设置的纸色、字号和页宽优先。 */
+:root{--ink-paper:#edf2ef;--ink-print:#28342d}
+:root[data-theme=dark]{--ink-paper:#202723;--ink-print:#dce3da}
+.ink-window{--ink-serif:"Source Han Serif SC","Noto Serif CJK SC","Songti SC","SimSun",serif}
+.ink-window .ink-lead p{font-family:var(--ink-serif);line-height:2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.ink-window :is(.ink-home,.ink-works) :is(h1,h2){font-family:var(--ink-serif);font-weight:650}
+.ink-window .ink-library article h3{font-size:18px;font-family:var(--ink-serif)}
+.ink-window .ink-library article small{font-size:14px}
+.ink-window .ink-library aside p{line-height:2}
+.ink-window .ink-lead button.cover-btn{box-shadow:none}
+.ink-window .ink-lead .ink-book-cover{box-shadow:1px 1px 0 #0001,2px 8px 16px #17261d26}
+.ink-window .books-space .books-heading{padding-bottom:21px;border-bottom:1px solid var(--ui-line);margin:0 0 17px}
+.ink-window .books-space .books-heading h1{font-family:var(--ink-serif);font-size:25px}
+.ink-window .books-layout.shelf-docked{display:flex;min-height:0}
+.ink-window .shelf-docked>.books-content{flex:1;width:100%;padding:0;margin:0;border:0}
+.ink-window .shelf-docked .books-toolbar{padding:0 0 18px}
+.ink-window .shelf-docked .books-segments{background:none;border:0;gap:7px}
+.ink-window .shelf-docked .books-segments button{border:0;background:none;box-shadow:none;font-weight:400;color:var(--ui-muted)}
+.ink-window .shelf-docked .books-segments :is(.active,[aria-pressed=true]){color:var(--ui-accent);font-weight:600;background:var(--chosen)}
+.ink-window .books-heading .shelf-quick-search{flex:none;min-width:190px;width:clamp(215px,22vw,370px);background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:6px;height:36px;display:flex;align-items:center;gap:7px;padding:0 11px}
+.ink-window .shelf-quick-search input{border:none;background:none;min-width:0;padding:0}
+#shelf-navigation{min-height:0;flex:1;overflow:auto;scrollbar-width:thin}
+#shelf-navigation:empty{display:none}
+#shelf-navigation .shelf-dock{display:flex;flex-direction:column;padding:14px 2px 10px;gap:2px;width:100%;border-top:1px solid var(--ui-line);border-right:0;margin-top:15px;overflow:visible;height:auto}
+#shelf-navigation .shelf-dock .books-category{display:flex;flex-shrink:0;align-items:center;justify-content:flex-start;gap:11px;line-height:1.4;min-height:32px;font-size:13px;color:var(--ui-muted);border:0;border-radius:5px;background:transparent;padding:7px 12px}
+#shelf-navigation .shelf-dock :is(button:hover,button.active){background:var(--chosen);color:var(--ui-accent)}
+#shelf-navigation .shelf-dock .books-category small{margin-left:auto;font-variant-numeric:tabular-nums;font-size:12px}
+#shelf-navigation .shelf-dock .books-category svg{width:16px;height:16px}
+#shelf-navigation .shelf-dock input{font-size:13px}
+#shelf-navigation .shelf-dock button{white-space:normal}
+.ink-window .books-space.shelf-space .books-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(166px,1fr));column-gap:clamp(23px,3vw,52px);row-gap:32px;align-content:start;justify-items:start;padding:9px 15px 25px 4px}
+.ink-window .books-space.shelf-space .books-grid[data-density=spacious]{grid-template-columns:repeat(auto-fill,minmax(214px,1fr))}
+.ink-window .books-space.shelf-space .books-grid[data-density=compact]{grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:18px}
+.ink-window .books-grid .books-item{display:flex;flex-direction:column;width:100%;max-width:200px;gap:7px;min-width:0}
+.ink-window .books-grid .books-cover{width:100%;height:auto;aspect-ratio:172/248;overflow:hidden}
+.ink-window .books-grid .books-item-title{margin-top:8px}
+.ink-window .books-grid .books-item-title button:first-child{font-weight:600;font-size:15px}
+.ink-window .books-grid .books-item-meta{font-size:13px}
+.ink-window .books-grid .books-item progress{height:2px}
+.ink-window .book-reader.reader-flat-paper .book-reading-surface,.ink-window .book-reader.reader-flat-paper .book-reader-main{background:var(--reader-paper)}
+.ink-window .book-reader.reader-flat-paper .book-paper{border:none;box-shadow:none}
+.ink-window .book-reader.reader-flat-paper :is(.book-reader-toolbar,.book-page-actions){background:var(--reader-paper);color:var(--reader-ink);border-color:transparent;box-shadow:none}
+.ink-window .book-reader .book-toolbar-title{font-size:14px;font-weight:500;max-width:34vw}
+.ink-window .book-reader .book-chapter>h1{font-family:var(--reader-font);font-size:1.46em;line-height:1.6;font-weight:600;text-align:left;margin:0 0 1.5em;padding:0}
+.ink-window .book-reader .book-chapter>h1 small{display:block;font:13px/1.8 var(--font-ui);margin-bottom:8px;opacity:.72}
+.ink-window .book-reader .book-paper:not(.is-paged) .book-chapter{padding-top:clamp(10px,4.2vh,56px)}
+.ink-window .book-reader.book-immersive .book-page-actions{left:50%;right:auto;max-width:865px;width:calc(100% - 56px);margin:0;padding-inline:0;translate:-50% 0}
+.ink-window .book-reader.book-immersive .book-page-actions .book-nav-arrow{border:0;background:transparent}
+.ink-window .book-reader.book-immersive .book-page-actions .book-progress-controls{min-width:0}
+.ink-window .book-reader.book-immersive .book-page-actions .book-progress-slider{accent-color:var(--ui-accent)}
+.ink-window .book-reader:not(.tools-open):not(.panel-open) .book-reader-toolbar{box-shadow:none}
+.ink-window .writing-studio{background:var(--ui-page);--writing-divider:var(--ui-line)}
+.ink-window .writing-top{height:53px;padding:0 20px;gap:18px;border-bottom:1px solid var(--ui-line);background:var(--ui-page)}
+.ink-window .writing-top h1{font:600 15px/1.5 var(--font-ui);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-left:16px;border-left:1px solid var(--ui-line)}
+.ink-window .writing-studio .writing-tools button,.ink-window .writing-studio .writing-inline-actions button:not(.primary){border:0;background:none}
+.ink-window .writing-top .writing-tools{margin-left:auto;flex:none}
+.ink-window .writing-top .writing-save-status{margin-left:auto;font-size:13px;color:var(--ui-muted);flex:none;gap:18px}
+.ink-window .writing-save-status span:first-child::before{content:'';display:inline-block;border-radius:50%;width:6px;height:6px;vertical-align:middle;background:var(--ui-accent);margin-right:7px}
+.ink-window .writing-studio .writing-library,.ink-window .writing-studio .writing-review{background:var(--nav-bg)}
+.ink-window .writing-studio .writing-library{border-right:1px solid var(--ui-line);padding:18px 13px;gap:10px}
+.ink-window .writing-project-picker{margin:0 0 8px}
+.ink-window .writing-chapter-heading{padding:3px 9px;color:var(--ui-muted);font-size:13px;margin:0}
+.ink-window .writing-library .writing-chapters{display:flex;flex-direction:column;gap:4px}
+.ink-window .writing-studio .writing-chapters button{display:flex;align-items:center;flex-direction:row;justify-content:space-between;background:none;border-radius:5px;min-height:39px;padding:9px 12px;border:0}
+.ink-window .writing-studio .writing-chapters button strong{font-weight:400;font-size:14px}
+.ink-window .writing-studio .writing-chapters button.active{color:var(--ui-accent);background:var(--chosen)}
+.ink-window .writing-chapters button.active strong{font-weight:600}
+.ink-window .chapter-dot{display:block;border-radius:50%;width:6px;height:6px;flex:none;background:var(--ui-accent)}
+.ink-sections{border-top:1px solid var(--ui-line);margin-top:12px;padding:17px 8px}
+.ink-sections summary{font-size:14px;font-weight:500;cursor:pointer;color:var(--ui-muted);margin-bottom:12px}
+.ink-window .writing-editor{background:var(--ui-page)}
+.ink-window .writing-editor-header{padding:clamp(25px,5vh,68px) clamp(30px,5vw,95px) 0;border:0;background:var(--ui-page)}
+.ink-window .writing-title-row{border-bottom:1px solid var(--ui-line);padding-bottom:21px;align-items:center}
+.ink-window .writing-title-row #writing-chapter-title{font:600 25px/1.6 var(--ink-serif);background:transparent;padding:0;color:var(--ui-ink);height:auto;border:0}
+.ink-window .writing-title-row small{margin:4px 0 0;color:var(--ui-muted);font-size:12px}
+.ink-window .writing-manuscript{padding:26px clamp(30px,5vw,95px) 38px;background:var(--ui-page)}
+.ink-window .writing-manuscript textarea{width:100%;height:100%;font:18px/2 var(--ink-serif);letter-spacing:.045em;background:transparent;color:var(--ui-ink);padding:6px 10px 6px 0;border:none}
+.ink-window .writing-manuscript textarea:focus{box-shadow:none;outline:none}
+.ink-window .writing-review .ink-reference-tabs{display:flex;gap:12px;align-items:center;justify-content:space-around;min-height:51px;border-bottom:1px solid var(--ui-line);padding:0 12px;flex:none}
+.ink-window .writing-review .ink-reference-tabs button{height:51px;padding:0 3px;box-shadow:none;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--ui-muted);font-size:14px}
+.ink-window .writing-review .ink-reference-tabs button[aria-pressed=true]{border-bottom-color:var(--ui-accent);font-weight:600;color:var(--ui-accent)}
+.ink-reference{padding:0 22px 25px}
+.ink-reference section{padding:19px 0 22px;font-size:14px}
+.ink-reference section+section{border-top:1px solid var(--ui-line)}
+.ink-window .writing-studio .ink-reference section header{display:flex;align-items:center;justify-content:space-between;gap:9px;margin-bottom:11px;font:500 14px/1.6 var(--font-ui)}
+.ink-reference header b{font-weight:600}
+.ink-reference p{font-size:14px;line-height:1.9;white-space:pre-wrap;word-break:break-word;margin:7px 0}
+.ink-window .writing-studio .ink-reference section button{color:var(--ui-accent);background:none;border:0;min-height:29px;font-size:13px;padding:0}
+.ink-window .writing-studio .ink-reference .version{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:16px 0;white-space:normal;width:100%}
+.ink-window .version small{line-height:1.8;color:var(--ui-muted)}
+.ink-window .writing-review .writing-model{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:12px 14px;font-size:12px}
+.ink-window .writing-review .writing-model button{font-size:12px;min-height:29px}
+@container(min-width:1061px){
+  .writing-studio .writing-columns{--library:clamp(220px,17vw,290px);--notes:clamp(280px,23vw,370px);grid-template-columns:var(--library) minmax(0,1fr) var(--notes)}
+  .writing-studio .writing-columns.no-library{--library:0px}
+  .writing-studio .writing-columns.no-reference{--notes:0px}
+  .writing-columns.no-library .writing-library,.writing-columns.no-reference .writing-review{visibility:hidden}
+  .writing-columns.no-library.no-reference .writing-editor{width:min(100%,980px);margin:0 auto;border:0}
+}
+@media(max-width:1020px){
+  .ink-window .books-space.shelf-space .books-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:18px}
+  .ink-window .books-space.shelf-space{padding:18px 22px}
+  .ink-window .writing-studio .writing-top{padding:0 12px;gap:10px}
+  .ink-window .writing-editor-header{padding-top:25px}
+}
+@media(max-width:730px){.ink-window .writing-top .writing-save-status{display:none}.ink-window .writing-studio .writing-inline-actions{flex-wrap:wrap}}
+
+#shelf-navigation .shelf-find{display:flex;align-items:center;flex-direction:row;gap:7px;margin:7px 4px;padding:0 8px;border-radius:5px;background:var(--ui-page);border:1px solid var(--ui-line)}
+#shelf-navigation .shelf-find input{min-width:0;padding:5px 0;background:none;border:0}
+#shelf-navigation .shelf-find svg{width:15px;flex:none}
+#shelf-navigation .shelf-dock .books-category small{padding:0}
+@media(min-width:1021px){
+  .ink-window .books-space.shelf-space .books-grid[data-density=standard]{grid-template-columns:repeat(auto-fill,minmax(clamp(225px,20vw,310px),1fr));row-gap:28px;column-gap:52px}
+  .ink-window .books-space.shelf-space .books-grid[data-density=standard] .books-item{max-width:clamp(158px,13.2vw,221px)}
+  .ink-window .books-space.shelf-space .books-grid[data-density=spacious]{grid-template-columns:repeat(auto-fill,minmax(310px,1fr))}
+  .ink-window .books-space.shelf-space .books-grid[data-density=spacious] .books-item{max-width:235px}
+}
+@media(min-width:1150px){
+  .ink-window .book-reader.book-immersive .book-reader-toolbar .book-toolbar-title{
+    position:absolute;left:50%;translate:-50% 0;width:38%;max-width:38%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;pointer-events:none}
+  .ink-window .book-reader.book-immersive .book-quick-nav{margin-left:auto}
+  .ink-window .book-reader.book-immersive .book-reader-identity{flex:0 1 auto}
+}
