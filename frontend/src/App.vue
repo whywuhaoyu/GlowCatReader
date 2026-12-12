@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import brandIcon from '../../desktop/loading/icon.svg?inline'
 import {computed,defineAsyncComponent,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {ArrowRight,Bookmark,BookOpen,Clock3,GalleryVerticalEnd,LibraryBig,PanelLeft,PenLine,Plus,Settings2,X} from 'lucide-vue-next'
-import {api,native} from './api'
+import {BookOpen,Clock3,GalleryVerticalEnd,LibraryBig,PanelLeft,PenLine,Settings2,X} from 'lucide-vue-next'
+import {ApiError,api,native} from './api'
 import {workbenchApi,requestId} from './workbench'
 import type {Book} from './book_types'
 import type {Comic} from './comic_pages'
 import {recentTime} from './book_shelf'
 import type {WritingProject,WritingReference} from './writing'
 import {hydratePreferencesFromDatabase} from './preferences_sync'
+import WritingLibrary from './components/WritingLibrary.vue'
 import RecentPage from './components/RecentPage.vue'
 import AppTooltip from './components/AppTooltip.vue'
 import DataPanel from './components/DataPanel.vue'
@@ -33,15 +34,16 @@ const useRail=computed(()=>!narrow.value&&wide.value)
 function resizeRail(){wide.value=desktopRail.matches}
 const projectId=ref(''),chapterId=ref(''),sourceBookId=ref(''),references=ref<WritingReference[]>([]),editing=ref(false)
 const books=ref<Book[]>([]),comics=ref<Comic[]>([]),projects=ref<WritingProject[]>([])
-const selected=computed(()=>projects.value.find(x=>x.id===projectId.value)||projects.value[0])
+const workQuery=ref('')
 const view=ref<Page>(),assistant=ref<Page>(),config=ref<{unsaved:boolean;busy:boolean}>(),home=ref<HTMLElement>()
 const immersive=computed(()=>reading.value||editing.value)
 const theme=ref(localStorage.getItem('inkdesk.theme')||'light')
 const settings=ref<'appearance'|'data'|'models'>('appearance'),modelOpen=ref(false)
-const createOpen=ref(false),name=ref(''),goal=ref('')
-const countWords=(p:WritingProject)=>p.chapters.reduce((n,c)=>n+c.body.replace(/\s/g,'').length,0)
-const lastChapter=(p:WritingProject)=>[...p.chapters].sort((a,b)=>b.updated_at.localeCompare(a.updated_at))[0]
-const shortDate=(date:string)=>new Date(date).toLocaleDateString('zh-CN',{month:'long',day:'numeric'})
+const createDialog=ref<HTMLDialogElement>(),name=ref(''),goal=ref('')
+const titleLength=computed(()=>Array.from(name.value.trim()).length)
+const goalLength=computed(()=>Array.from(goal.value.trim()).length)
+const canCreate=computed(()=>titleLength.value>0&&titleLength.value<=200&&goalLength.value<=2000)
+let creation:{generation:string;title:string;goal:string;request_id:string}|undefined
 let off:(()=>void)|undefined
 watch(theme,v=>{document.documentElement.dataset.theme=v;localStorage.setItem('inkdesk.theme',v)},{immediate:true})
 async function run(action:()=>Promise<void>){
@@ -82,9 +84,11 @@ async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='
   sourceBookId.value=source
   references.value=refs
   if(where==='recent')await load()
+  if(where!=='writing')workQuery.value=''
   if(where==='writing'){
     if(!id&&!source)await loadProjects()
-    projectId.value=id;chapterId.value=chapter
+    else projectId.value=id
+    chapterId.value=chapter
     editing.value=!!(id||source)
   }
   tab.value=where
@@ -92,19 +96,46 @@ async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='
   if(home.value)home.value.scrollTop=0
 }
 function open(where:Tab,id='',chapter=''){void run(()=>go(where,id,chapter))}
+function showCreation(){
+  notice.value=''
+  createDialog.value?.showModal()
+}
+function cancelCreation(){
+  if(busy.value)return
+  createDialog.value?.close()
+  notice.value=''
+}
 async function newProject(){
-  if(!name.value.trim())return
-  const project=await workbenchApi<WritingProject>('/writing/projects',{generation:generation.value,request_id:requestId(),title:name.value.trim(),goal:goal.value.trim()})
-  createOpen.value=false;name.value='';goal.value=''
+  if(!canCreate.value)return
+  const title=name.value.trim(),idea=goal.value.trim()
+  // 保存成功但响应中断时，同一份输入再次提交仍是同一次创建。
+  if(!creation||creation.generation!==generation.value||creation.title!==title||creation.goal!==idea){
+    creation={generation:generation.value,request_id:requestId(),title,goal:idea}
+  }
+  let project:WritingProject
+  try{
+    project=await workbenchApi<WritingProject>('/writing/projects',creation)
+  }catch(e){
+    if(e instanceof ApiError&&!e.responseComplete){
+      throw new Error('暂时无法确认作品是否创建成功。输入已保留，可以在此窗口用原内容重试。')
+    }
+    throw e
+  }
+  creation=undefined
+  createDialog.value?.close()
+  name.value='';goal.value='';workQuery.value=''
   await go('writing',project.id)
 }
 async function close(){
   await flush()
-  if(createOpen.value&&(name.value||goal.value))throw new Error('新作品还没保存。请先创建作品或取消。')
+  if(createDialog.value?.open&&(name.value||goal.value))throw new Error('新作品还没保存。请先创建作品或取消。')
   await api('/shutdown',{}).catch(async e=>{if(await api('/health').catch(()=>null))throw e})
   await native('finish_exit')
 }
-function closeEditor(){open(sourceBookId.value?'shelf':'writing',sourceBookId.value)}
+function closeEditor(id?:string){
+  projectId.value=id||''
+  open(sourceBookId.value?'shelf':'writing',sourceBookId.value)
+}
 async function readyDesktop(){
   if(window.__TAURI__){
     off=await window.__TAURI__.event.listen('inkdesk-close',()=>void run(close))
@@ -147,7 +178,7 @@ onUnmounted(()=>{
         <div v-if="!books.length&&!comics.length&&!projects.length" class="blank ink-first">
           <BookOpen/><h1>从一本书开始</h1>
           <p>把本地的 TXT、EPUB 或 PDF 放上书架。下次打开时，接着上次的位置读。</p>
-          <div class="row wrap"><button class="primary" @click="open('shelf')">打开书架</button><button @click="open('comics')">打开漫画书架</button><button @click="createOpen=true">写一部作品</button></div>
+          <div class="row wrap"><button class="primary" @click="open('shelf')">打开书架</button><button @click="open('comics')">打开漫画书架</button><button @click="showCreation">写一部作品</button></div>
         </div>
         <RecentPage v-else :books="books" :comics="comics" :projects="projects" @open="open"/>
       </main>
@@ -164,27 +195,8 @@ onUnmounted(()=>{
       <div v-else-if="editing" class="tools-page">
         <Editor ref="view" :generation="generation" :initial-project-id="projectId" :initial-chapter-id="chapterId" :source-book-id="sourceBookId" :source-references="references" @references-consumed="references=[]" @close="closeEditor"/>
       </div>
-      <main v-else-if="tab==='writing'" class="ui panel ink-works">
-        <div class="row between"><div class="row"><h1>我的作品</h1><small>共 {{projects.length}} 部作品</small></div><button class="primary" @click="createOpen=true"><Plus/>新建作品</button></div>
-        <div class="blank" v-if="!projects.length"><PenLine/><h2>还没有作品</h2><p>从一个书名开始，正文、大纲和人物设定都可以稍后再写。</p></div>
-        <div v-else class="ink-library">
-          <div>
-            <article v-for="p in projects" :key="p.id" :class="{chosen:selected?.id===p.id}" @click="projectId=p.id">
-              <div class="row between"><button class="plain" @click="projectId=p.id"><h3>《{{p.title}}》</h3></button>
-              <button :class="{primary:selected?.id===p.id}" @click.stop="open('writing',p.id)">继续写作<ArrowRight/></button></div>
-              <small>{{p.chapters.length}} 章　·　{{countWords(p).toLocaleString()}} 字　·　{{lastChapter(p)?.title||'尚无正文'}}　·　{{shortDate(p.updated_at)}}</small>
-            </article>
-          </div>
-          <aside v-if="selected">
-            <h3 class="row"><Bookmark/>目录</h3>
-            <button class="list-row" v-for="c in selected.chapters" :key="c.id" @click="open('writing',selected.id,c.id)">
-              <span class="clip grow">{{c.title}}</span><small>{{c.body.replace(/\s/g,'').length}} 字</small>
-            </button>
-            <button class="link" v-if="!selected.chapters.length" @click="open('writing',selected.id)">开始第一章<ArrowRight/></button>
-            <h3>作品设定</h3><p class="explanation">{{selected.goal||selected.setting||'尚未填写简介。'}}</p>
-          </aside>
-        </div>
-      </main>
+      <WritingLibrary v-else-if="tab==='writing'" v-model:query="workQuery" v-model:project-id="projectId"
+        :projects="projects" :generation="generation" @create="showCreation" @open="(id,chapter)=>open('writing',id,chapter)"/>
       <main v-else class="ui panel">
         <div class="settings-body stack">
           <h1>设置</h1>
@@ -207,16 +219,33 @@ onUnmounted(()=>{
       </main>
     </div>
   </div>
-  <div v-if="createOpen" class="ui window-layer" @keydown.esc="!busy&&(createOpen=false)">
+  <dialog ref="createDialog" class="ui new-work" aria-labelledby="create-heading" @cancel.prevent="cancelCreation">
     <form class="sheet" @submit.prevent="run(newProject)">
-      <div class="sheet-top"><h2>新建作品</h2><button type="button" class="compact" aria-label="关闭" @click="createOpen=false"><X/></button></div>
-      <div class="sheet-body"><label>作品名称<input v-model="name" required maxlength="160" autofocus placeholder="书名"></label><label>创作想法<textarea v-model="goal" maxlength="3000" placeholder="可以从故事的一句话梗概写起"></textarea></label></div>
-      <div class="sheet-actions"><button type="button" @click="createOpen=false">取消</button><button :disabled="!name.trim()||busy" class="primary">创建作品</button></div>
+      <div class="sheet-top">
+        <h2 id="create-heading">新建作品</h2>
+        <button type="button" class="compact" aria-label="关闭" :disabled="busy" @click="cancelCreation"><X/></button>
+      </div>
+      <div class="sheet-body">
+        <label>
+          <span>作品名称 <small :class="{'error-text':titleLength>200}">{{titleLength}} / 200</small></span>
+          <input v-model="name" aria-label="作品名称" :aria-invalid="titleLength>200" :disabled="busy" required autofocus placeholder="书名">
+        </label>
+        <label>
+          <span>创作想法 <small :class="{'error-text':goalLength>2000}">{{goalLength}} / 2,000</small></span>
+          <textarea v-model="goal" aria-label="创作想法" :aria-invalid="goalLength>2000" :disabled="busy" rows="4" placeholder="可选，写下故事梗概或一个场景"></textarea>
+        </label>
+        <p v-if="titleLength>200||goalLength>2000" class="error-text" role="alert">{{titleLength>200?'作品名称最多 200 字。':'创作想法最多 2,000 字。'}}请缩短后再创建。</p>
+        <p v-else-if="notice" class="error-text" role="alert">{{notice}}</p>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" :disabled="busy" @click="cancelCreation">取消</button>
+        <button :disabled="!canCreate||busy" class="primary">{{busy?'正在创建…':'创建作品'}}</button>
+      </div>
     </form>
-  </div>
+  </dialog>
   <div class="ui window-layer" v-if="modelOpen">
     <div class="sheet"><div class="sheet-top"><h2>阅读与写作助手</h2><button class="compact" :disabled="config?.busy||config?.unsaved" aria-label="关闭" @click="modelOpen=false"><X/></button></div>
     <div class="sheet-body"><ModelSettings ref="config" :generation="generation"/></div></div>
   </div>
-  <div class="ui toastline" role="alert" v-if="notice">{{notice}}<button class="compact" @click="notice=''"><X/></button></div>
+  <div class="ui toastline" role="alert" v-if="notice&&!createDialog?.open">{{notice}}<button class="compact" @click="notice=''"><X/></button></div>
 </template>

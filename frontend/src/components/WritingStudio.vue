@@ -5,11 +5,11 @@ import AppSelect from './AppSelect.vue'
 import WritingPreparationEditor from './WritingPreparationEditor.vue'
 import {ApiError,native} from '../api'
 import {workbenchApi,workbenchError,requestId,questionPending,questionStatusLabel,workbenchTime,type ReadingQuestion,type AssistantStatus} from '../workbench'
-import {memoryLabels,reviewLabels,type WritingProject,type WritingChapter,type PreparationCandidate,type CharacterCard,type ChapterPlan,type ChapterContext,type RecoveryDraft,type DraftContent,type WritingReference,type WritingExport,type ReviewDecision,type FactCandidate} from '../writing'
+import {memoryLabels,reviewLabels,resumeChapter,saveWritingLocation,writingLocations,type WritingProject,type WritingChapter,type PreparationCandidate,type CharacterCard,type ChapterPlan,type ChapterContext,type RecoveryDraft,type DraftContent,type WritingReference,type WritingExport,type ReviewDecision,type FactCandidate} from '../writing'
 import {renderMaterialMarkdown} from '../materials'
 import '../writing.css'
 const props=defineProps<{generation:string;initialProjectId?:string;initialChapterId?:string;sourceBookId?:string;sourceReferences?:WritingReference[]}>()
-const emit=defineEmits<{close:[];referencesConsumed:[]}>()
+const emit=defineEmits<{close:[projectId?:string];referencesConsumed:[]}>()
 type Section='goal'|'setting'|'characters'|'outline'|'plan'|'chapters'|'facts'|'references'
 type GenerateKind='draft'|'rewrite'|'facts'|'review'|'preparation'
 type Dialog='project'|'chapter'|'apply-draft'|'preparation'|'candidate-edit'|'history'|'manual-review'|'confirm'|'recovery'|'export'|'reference'|'online'|null
@@ -90,7 +90,7 @@ function rememberPending(value:typeof pendingWrite.value){try{if(value)localStor
 async function write<T>(endpoint:string,body:Record<string,unknown>):Promise<T>{if(pendingWrite.value&&JSON.stringify(pendingWrite.value)!==JSON.stringify({endpoint,body}))throw new Error('上次写入结果尚未确认，请先核对并重试原请求。');rememberPending({endpoint,body});try{const value=await workbenchApi<T>(endpoint,body);rememberPending(null);return value}catch(e){if(!(e instanceof ApiError)||e.responseComplete)rememberPending(null);throw e}}
 async function perform(action:()=>Promise<void>){if(busy.value)return;busy.value=true;error.value='';notice.value='';try{await action()}catch(e){error.value=workbenchError(e)}finally{busy.value=false}}
 function ensureSaved(){if(dirty.value||profileDirty.value)throw new Error('还有未保存修改，请先保存。恢复副本不会替代正式正文。')}
-function applyProject(value:WritingProject,requested=chapterId.value){hydrating=true;recoveryStatus.value='';if(project.value?.id!==value.id)refreshAvailable.value=false;project.value=value;const index=projects.value.findIndex(p=>p.id===value.id);if(index<0)projects.value.unshift(value);else projects.value[index]=value;Object.assign(profileDraft,clone(savedProfile(value)));chapterId.value=value.chapters.some(c=>c.id===requested)?requested:[...value.chapters].sort((a,b)=>b.updated_at.localeCompare(a.updated_at))[0]?.id||'';const chapter=activeChapter.value;draft.title=chapter?.title||'';draft.body=chapter?.body||'';context.value=null;void nextTick(()=>{hydrating=false})}
+function applyProject(value:WritingProject,requested=chapterId.value){hydrating=true;recoveryStatus.value='';if(project.value?.id!==value.id)refreshAvailable.value=false;project.value=value;const index=projects.value.findIndex(p=>p.id===value.id);if(index<0)projects.value.unshift(value);else projects.value[index]=value;Object.assign(profileDraft,clone(savedProfile(value)));chapterId.value=value.chapters.some(c=>c.id===requested)?requested:resumeChapter(value,writingLocations(props.generation))?.id||'';const chapter=activeChapter.value;draft.title=chapter?.title||'';draft.body=chapter?.body||'';context.value=null;void nextTick(()=>{hydrating=false})}
 async function loadStatus(){
   clearTimeout(statusTimer);const serial=++statusSequence,generation=props.generation
   const current=()=>!disposed&&serial===statusSequence&&generation===props.generation
@@ -106,7 +106,18 @@ async function saveRecovery(){clearTimeout(autosaveTimer);if(autosavePromise){aw
 function scheduleRecovery(){if(hydrating||loading.value||disposed)return;clearTimeout(autosaveTimer);if(!dirty.value&&!profileDirty.value){recoveryStatus.value='';return}recoveryStatus.value='正在保存编辑恢复副本…';autosaveTimer=setTimeout(()=>{void saveRecovery().catch(()=>{})},800)}
 watch(()=>JSON.stringify([draft,profileDraft]),scheduleRecovery)
 async function dismissRecovery(objectId:string){const old=drafts[objectId];if(!old||old.dismissed)return;const value=await workbenchApi<RecoveryDraft>(projectPath()+'/drafts/'+encodeURIComponent(objectId),{generation:props.generation,base_revision:old.base_revision,content:old.content,expected_saved_at:old.saved_at,dismissed:true});drafts[objectId]=value;draftSeen[objectId]=true}
-async function openProject(id:string){await perform(async()=>{ensureSaved();await saveRecovery();resetRecoveries();applyProject(await workbenchApi<WritingProject>(base+'/'+encodeURIComponent(id)));tasks.value=[];selectedTaskId.value='';selectedFactIds.value=[];await Promise.all([loadTasks(),loadRecovery('profile'),...(chapterId.value?[loadRecovery(chapterId.value)]:[])]);panel.value=null})}
+async function openProject(id:string){
+  await perform(async()=>{
+    ensureSaved()
+    await saveRecovery()
+    const next=await workbenchApi<WritingProject>(base+'/'+encodeURIComponent(id))
+    resetRecoveries()
+    applyProject(next,'')
+    tasks.value=[];selectedTaskId.value='';selectedFactIds.value=[]
+    await Promise.all([loadTasks(),loadRecovery('profile'),...(chapterId.value?[loadRecovery(chapterId.value)]:[])])
+    panel.value=null
+  })
+}
 async function selectChapter(item:WritingChapter,planning=false){await perform(async()=>{ensureSaved();chapterId.value=item.id;recoveryStatus.value='';hydrating=true;draft.title=item.title;draft.body=item.body;section.value=planning&&!item.body.trim()?'plan':'chapters';reviewTab.value='candidate';context.value=null;selectedTaskId.value='';selectedFactIds.value=[];panel.value=null;await nextTick();hydrating=false;await Promise.all([loadTasks(),loadRecovery(item.id),...(section.value==='plan'?[loadContext()]:[])])})}
 function switchSection(value:Section){try{if(value===section.value)return;ensureSaved();section.value=value;panel.value=null;if(value==='plan')void loadContext().catch(e=>error.value=workbenchError(e))}catch(e){error.value=workbenchError(e)}}
 function goStage(value:string){try{ensureSaved();if(value==='prepare')section.value='goal';else if(!activeChapter.value){section.value='outline';notice.value='请先建立一个章节。'}else{section.value=value==='plan'?'plan':'chapters';reviewTab.value=value==='review'?'review':value==='confirm'?'memory':'candidate';if(value==='plan')void loadContext().catch(e=>error.value=workbenchError(e))}}catch(e){error.value=workbenchError(e)}}
@@ -187,38 +198,43 @@ watch(dialog,async(value,previous)=>{if(value){if(!previous)returnFocus=document
 watch(tasksForView,value=>{if(!value.some(item=>item.id===selectedTaskId.value))selectedTaskId.value=value.at(-1)?.id||''})
 watch(()=>selectedTask.value?.id,()=>{selectedFactIds.value=[];for(const key of Object.keys(factEdits))delete factEdits[key];prepareFacts()})
 watch(()=>props.sourceReferences,value=>{incoming.value=clone(value||[]);incomingChoices.value=incoming.value.map(item=>item.id)})
-// 只保存续写位置，不在偏好中保存正文。
-const locationKey=()=> 'inkdesk.writing.location.'+props.generation
-function rememberLocation(){
-  if(!project.value||!chapterId.value)return
+function rememberLocation(projectId=project.value?.id,chapter=chapterId.value){
+  if(!projectId||!chapter)return
   const editor=bodyEditor.value
-  try{
-    const last=readLocation()
-    if(!editor&&last?.project===project.value.id&&last.chapter===chapterId.value)return
-    localStorage.setItem(locationKey(),JSON.stringify({project:project.value.id,chapter:chapterId.value,scroll:editor?.scrollTop||0,caret:editor?.selectionStart||0}))
-  }catch{/* 无法保存界面位置时不阻断正文保存 */}
-}
-function readLocation(){
-  try{return JSON.parse(localStorage.getItem(locationKey())||'null') as {project:string;chapter:string;scroll:number;caret:number}|null}catch{return null}
+  const saved=editor?undefined:writingLocations(props.generation).find(p=>p.project===projectId&&p.chapter===chapter)
+  saveWritingLocation(props.generation,{
+    project:projectId,chapter,
+    scroll:editor?.scrollTop??saved?.scroll??0,
+    caret:editor?.selectionStart??saved?.caret??0,
+  })
 }
 function openLastProject(){
-  const last=readLocation()
-  const target=projects.value.find(item=>item.id===(props.initialProjectId||last?.project))||projects.value[0]
-  applyProject(target,props.initialChapterId||(last?.project===target.id?last.chapter:''))
+  const last=writingLocations(props.generation)[0]
+  const target=projects.value.find(p=>p.id===(props.initialProjectId||last?.project))||projects.value[0]
+  applyProject(target,props.initialChapterId)
 }
 async function restoreEditorPosition(){
+  // 等待 textarea 的 v-model 写入完成。刚通过引文选中的文字应优先保留。
   await nextTick()
-  const last=readLocation()
-  if(last&&last.project===project.value?.id&&last.chapter===chapterId.value&&bodyEditor.value){
-    const caret=Math.max(0,Math.min(draft.body.length,Number(last.caret)||0))
-    bodyEditor.value.setSelectionRange(caret,caret)
-    bodyEditor.value.scrollTop=Number(last.scroll)||0
-  }
+  const editor=bodyEditor.value
+  if(!editor||editor.selectionStart!==editor.selectionEnd)return
+  const last=writingLocations(props.generation).find(p=>p.project===project.value?.id&&p.chapter===chapterId.value)
+  const caret=Math.max(0,Math.min(draft.body.length,last?.caret||0))
+  editor.setSelectionRange(caret,caret)
+  editor.scrollTop=last?.scroll||0
 }
+// Vue 复用同一个正文输入框。更新它之前读取原章节，更新后再还原新章节。
+watch([()=>project.value?.id,chapterId,section,loading],(_,[previousId,previousChapter,previousSection,wasLoading])=>{
+  if(!project.value||loading.value)return
+  if(!wasLoading&&previousId&&previousChapter&&previousSection==='chapters'&&bodyEditor.value){
+    rememberLocation(previousId,previousChapter)
+  }
+  if(section.value==='chapters')void restoreEditorPosition()
+})
 async function flush(){rememberLocation();await saveRecovery();ensureSaved();if(dialog.value)throw new Error('请先完成或关闭写作对话框。')}
-async function close(){try{await flush();emit('close')}catch(e){error.value=workbenchError(e)}}
+async function close(){try{await flush();emit('close',project.value?.id)}catch(e){error.value=workbenchError(e)}}
 watch(()=>props.generation,()=>{clearTimeout(timer);clearTimeout(statusTimer);clearTimeout(autosaveTimer);++sequence;++statusSequence;status.value=undefined;tasks.value=[];project.value=null;projects.value=[];chapterId.value='';pendingWrite.value=null;refreshAvailable.value=false;resetRecoveries();dialog.value=null;error.value='数据已恢复或切换，请返回后重新打开原创写作。旧代次的请求不会自动重放。'})
-onMounted(async()=>{try{const raw=localStorage.getItem(pendingKey());if(raw){const value=JSON.parse(raw);if(typeof value?.endpoint==='string'&&value.endpoint.startsWith(base)&&value.body?.generation===props.generation)pendingWrite.value=value}projects.value=await workbenchApi<WritingProject[]>(base);if(projects.value[0]){openLastProject();await Promise.all([loadTasks(),loadRecovery('profile'),...(chapterId.value?[loadRecovery(chapterId.value)]:[])])}await loadStatus()}catch(e){error.value=workbenchError(e)}finally{loading.value=false;await restoreEditorPosition()}})
+onMounted(async()=>{try{const raw=localStorage.getItem(pendingKey());if(raw){const value=JSON.parse(raw);if(typeof value?.endpoint==='string'&&value.endpoint.startsWith(base)&&value.body?.generation===props.generation)pendingWrite.value=value}projects.value=await workbenchApi<WritingProject[]>(base);if(projects.value[0]){openLastProject();await Promise.all([loadTasks(),loadRecovery('profile'),...(chapterId.value?[loadRecovery(chapterId.value)]:[])])}await loadStatus()}catch(e){error.value=workbenchError(e)}finally{loading.value=false}})
 onUnmounted(()=>{disposed=true;++sequence;clearTimeout(timer);clearTimeout(statusTimer);clearTimeout(autosaveTimer)})
 defineExpose({flush})
 </script>
