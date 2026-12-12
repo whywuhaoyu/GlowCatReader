@@ -5002,6 +5002,56 @@
         }
       }
     },
+    "/api/comics/activity": {
+      "get": {
+        "summary": "Get Activity",
+        "operationId": "get_activity_api_comics_activity_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Change Activity",
+        "operationId": "change_activity_api_comics_activity_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/comics/sources": {
       "get": {
         "summary": "Sources",
@@ -6443,6 +6493,43 @@
   },
   "components": {
     "schemas": {
+      "ActivityChange": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "scheduled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled"
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation"
+        ],
+        "title": "ActivityChange"
+      },
       "AiSettings": {
         "properties": {
           "enabled": {

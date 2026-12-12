@@ -14,7 +14,7 @@ import '../comics.css'
 
 const props=defineProps<{initialComicId?:string;initialUpdates?:boolean}>()
 const emit=defineEmits<{viewChange:[value:boolean]}>()
-const tabs={shelf:'我的漫画',discover:'发现漫画',updates:'更新追更',downloads:'下载管理',sources:'漫画源管理'}
+const tabs={shelf:'我的漫画',discover:'发现漫画',updates:'我的追更',downloads:'下载管理',sources:'漫画源管理'}
 const statusLabels={all:'全部',want:'想看',reading:'在看',done:'已看完'}
 const modes=[{value:'small',label:'小封面'},{value:'medium',label:'中封面'},{value:'large',label:'大封面'},{value:'list',label:'紧凑列表'}]
 const sorts=[{value:'last_read',label:'最近阅读'},{value:'updated_at',label:'最近更新'},{value:'created_at',label:'导入时间'},{value:'title',label:'漫画名称'},{value:'progress',label:'阅读进度'}]
@@ -312,7 +312,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
       <div v-if="!visible.length" class="cm-empty">
         <GalleryVerticalEnd/><h2>{{!live.length&&shelf==='all'?'把第一部漫画放进来':'这里还没有匹配的漫画'}}</h2>
         <button v-if="q||activeFilters||status!=='all'" @click="clearFilters">清空搜索和筛选</button>
-        <template v-else-if="shelf==='new'"><p>目前没有新增章节。</p><button @click="switchTab('updates')">前往更新追更</button></template>
+        <template v-else-if="shelf==='new'"><p>目前没有新增章节。</p><button @click="switchTab('updates')">前往我的追更</button></template>
         <template v-else-if="shelf==='trash'"><p>移入回收站的漫画可在这里恢复。</p><button @click="selectShelf('all')">查看全部漫画</button></template>
         <div v-else class="cm-actions"><button class="primary" @click="showImport()">导入本地漫画</button><button @click="switchTab('discover')">发现漫画</button></div>
       </div>

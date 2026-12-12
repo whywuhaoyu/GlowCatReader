@@ -12,6 +12,7 @@ import time
 from uuid import UUID
 
 from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from .store import uid, now, dumps, atomic_json
 from . import comic_net_sources as net
 
@@ -108,6 +109,13 @@ def without_tokens(data, secret):
     return json.loads(result)
 
 
+class ActivityChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    generation: str = Field(min_length=1)
+    scheduled: StrictBool | None = None
+    paused: StrictBool | None = None
+
+
 class Network:
     def __init__(self, store):
         self.store = store
@@ -185,6 +193,11 @@ class Network:
             priority = old[1] if old else db.execute('SELECT COALESCE(MAX(priority),0)+1 FROM comic_sources').fetchone()[0]
             db.execute('''INSERT INTO comic_sources(id,data,priority) VALUES(?,?,?)
                 ON CONFLICT(id) DO UPDATE SET data=excluded.data,error='',checked='' ''', (key, dumps(src), priority))
+            if not src['enabled']:
+                db.execute("""UPDATE comic_downloads SET status='paused',updated=? WHERE status IN ('waiting','running')
+                    AND chapter_id IN (SELECT h.id FROM comic_chapters h JOIN comic_subscriptions s
+                    ON h.comic_id=s.comic_id WHERE s.source_id=?)""", (now(), key))
+                db.execute("UPDATE comic_subscriptions SET auto=0 WHERE source_id=?", (key,))
         return src
 
     def search(self, key, query='', folder='', test=False):
@@ -407,10 +420,14 @@ class Network:
             key = None
             try:
                 with self.store.transaction() as db:
+                    if self.store.meta(db, 'comic_queue_paused') is True:
+                        continue
                     row = db.execute("""SELECT d.chapter_id FROM comic_downloads d
                         JOIN comic_chapters h ON h.id=d.chapter_id JOIN comics c ON c.id=h.comic_id
                         JOIN comic_subscriptions s ON s.comic_id=c.id
-                        WHERE d.status='waiting' AND c.trashed=0 AND h.downloaded=0 AND NOT EXISTS (
+                        JOIN comic_sources src ON src.id=s.source_id
+                        WHERE d.status='waiting' AND c.trashed=0 AND h.downloaded=0
+                        AND json_extract(src.data,'$.enabled')=1 AND NOT EXISTS (
                             SELECT 1 FROM comic_downloads active JOIN comic_chapters other ON active.chapter_id=other.id
                             JOIN comic_subscriptions o ON o.comic_id=other.comic_id
                             WHERE active.status='running' AND o.source_id=s.source_id)
@@ -476,12 +493,18 @@ class Network:
         try:
             with self.store.transaction() as db:
                 generation = self.store.meta(db,'generation')
-                rows = db.execute('''SELECT s.* FROM comic_subscriptions s JOIN comics c ON s.comic_id=c.id
+                if scheduled and self.store.meta(db, 'comic_scheduled') is not True:
+                    return dict(added=0, errors=[])
+                rows = db.execute("""SELECT s.* FROM comic_subscriptions s JOIN comics c ON s.comic_id=c.id
                     JOIN comic_sources o ON o.id=s.source_id WHERE c.trashed=0 AND json_extract(o.data,'$.enabled')=1
-                    AND ((?='' AND c.favorite=1) OR s.comic_id=?)''', (comic_id,comic_id)).fetchall()
+                    AND ((?='' AND c.favorite=1) OR s.comic_id=?)""", (comic_id,comic_id)).fetchall()
             total, errors = 0, []
             for row in rows:
                 self._guard(generation)
+                if scheduled:
+                    with self.store.read() as db:
+                        if self.store.meta(db, 'comic_scheduled') is not True:
+                            break
                 if scheduled and row['checked'] and (datetime.now(timezone.utc)-datetime.fromisoformat(row['checked'])).total_seconds() < 21600:
                     continue
                 item = json.loads(row['item'])
@@ -521,6 +544,28 @@ def thumbnail(src,url):
 def register_network(app, store):
     network = Network(store)
     base = '/api/comics/'
+
+    def activity(db):
+        return dict(generation=store.meta(db, 'generation'),
+                    scheduled=store.meta(db, 'comic_scheduled') is True,
+                    paused=store.meta(db, 'comic_queue_paused') is True)
+
+    @app.get(base+'activity')
+    def get_activity():
+        with store.transaction() as db:
+            return activity(db)
+
+    @app.post(base+'activity')
+    def change_activity(data: ActivityChange):
+        with store.transaction(data.generation) as db:
+            if data.scheduled is not None:
+                store.set_meta(db, 'comic_scheduled', data.scheduled)
+            if data.paused is not None:
+                store.set_meta(db, 'comic_queue_paused', data.paused)
+                if data.paused:
+                    # 让当前下载票据失效。恢复队列时只接续等待项，手动暂停的条目不重启。
+                    db.execute("UPDATE comic_downloads SET status='waiting',updated=? WHERE status='running'", (now(),))
+            return activity(db)
 
     @app.get(base+'sources')
     def sources():
@@ -735,3 +780,4 @@ def restore_network(db, previous_db):
             db.execute('UPDATE comic_chapters SET locator=? WHERE id=?',(dumps(loc),key))
     db.execute("UPDATE comic_downloads SET status='paused' WHERE status IN ('waiting','running')")
     db.execute('UPDATE comic_subscriptions SET auto=0,checked=?', (now(),))
+    db.execute("UPDATE meta SET value='false' WHERE key='comic_scheduled'")

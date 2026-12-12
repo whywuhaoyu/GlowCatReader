@@ -83,6 +83,54 @@ class LocalDesk(unittest.TestCase):
         cross_site = self.client.post('/api/preferences', headers={'origin': 'https://example.org'}, json={'items': {}})
         self.assertEqual(cross_site.status_code, 403)
 
+    def test_background_updates_are_opt_in_and_separate_from_downloads(self):
+        network = self.app.state.comic_network
+        route = '/comics/activity'
+        settings = self.get(route)
+        self.assertEqual(settings, dict(generation=self.generation, scheduled=False, paused=False))
+        src = self.get('/comics/sources')[0]
+        self.send('/comics/sources/save', id=src['id'], enabled=True)
+        with network.store.transaction() as db:
+            key = network._series(db, src, dict(title='试读', mode='series', url=src['url']), 'example')
+            db.execute("UPDATE comic_subscriptions SET checked='' WHERE comic_id=?", (key,))
+        with patch.object(network, 'import_item', return_value={'added': 1}) as request:
+            self.assertEqual(0, network.check(scheduled=True)['added'])
+            request.assert_not_called()
+            self.assertEqual(1, self.send('/comics/updates/check', id=key)['added'])
+            self.send(route, scheduled=True)
+            self.assertEqual(1, network.check(scheduled=True)['added'])
+            self.assertTrue(self.send(route, paused=True)['scheduled'])
+            self.assertTrue(self.send(route, scheduled=False)['paused'])
+            self.assertEqual(0, network.check(scheduled=True)['added'])
+            self.assertFalse(self.send(route, paused=False)['paused'])
+            self.assertEqual(2, request.call_count)
+        stale = self.client.post('/api' + route, json={'generation': 'old', 'scheduled': True})
+        self.assertFalse(stale.is_success)
+        self.assertEqual(settings, self.get(route))
+
+    def test_source_off_pauses_queue_and_restore_does_not_reenable_network(self):
+        route = '/comics/activity'
+        network = self.app.state.comic_network
+        src = self.get('/comics/sources')[0]
+        self.send('/comics/sources/save', id=src['id'], enabled=True)
+        self.send(route, paused=True)
+        self.send(route, scheduled=True)
+        with patch('inkdesk.comic_net_sources.episodes', return_value=[
+            dict(title='第一话', url='https://example.org/first', mode='images')
+        ]):
+            comic = network.import_item(src['id'], dict(title='示例', mode='series', url=src['url']))
+        self.send('/comics/downloads', id=comic['id'])
+        self.assertEqual('waiting', self.get('/comics/downloads')[0]['status'])
+        self.send('/comics/sources/save', id=src['id'], enabled=False)
+        self.assertEqual('paused', self.get('/comics/downloads')[0]['status'])
+        self.send('/comics/sources/save', id=src['id'], enabled=True)
+        backup = self.send('/backups')
+        preview = self.client.post('/api/restore/preview', json={'path': backup['path']}).json()
+        self.send('/restore/commit', path=backup['path'], fingerprint=preview['fingerprint'])
+        self.assertFalse(self.get(route)['scheduled'])
+        self.assertFalse(any(item['enabled'] for item in self.get('/comics/sources')))
+        self.assertEqual('paused', self.get('/comics/downloads')[0]['status'])
+
     def test_book_formats(self):
         epub = self.root / '海岛.epub'
         with zipfile.ZipFile(epub, 'x') as book:

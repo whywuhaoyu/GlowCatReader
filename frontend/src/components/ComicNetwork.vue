@@ -27,6 +27,16 @@ const available=computed(()=>props.comic?.chapters.filter((c:any)=>!c.downloaded
 const tasksShown=computed(()=>tasks.value.filter(t=>!filter.value||t.status===filter.value))
 const free=ref<number|null>(null),used=ref(0),recentSearch=ref<string[]>([]),recentSources=ref<string[]>([])
 const collapsed=ref(new Set<string>()),latestFirst=ref(false),pollError=ref('')
+type NetworkActivity={generation:string;scheduled:boolean;paused:boolean}
+const activity=ref<NetworkActivity>()
+async function toggleActivity(key:'scheduled'|'paused'){
+  const current=activity.value,id=serial
+  if(!current)return
+  const result=await get('activity',{generation:current.generation,[key]:!current[key]})
+  if(id!==serial)return
+  activity.value=result
+  if(key==='paused')await poll()
+}
 const pendingSources=ref<string[]>([]),failedSources=ref<Record<string,string>>({})
 const collection=computed(()=>new Map(props.library?.map(item=>[item.id,item])))
 const subscriptions=computed(()=>updates.value.filter(u=>u.favorite).sort((a,b)=>
@@ -114,6 +124,13 @@ watch(()=>props.library,()=>{
 watch(()=>[props.tab,props.comic?.id],()=>{
   reset()
   run(async()=>{
+    if(props.tab==='downloads'||props.tab==='updates'){
+      const id=serial
+      activity.value=undefined
+      const result=await get('activity')
+      if(id!==serial)return
+      activity.value=result
+    }
     if(props.tab==='downloads'){
       const id=serial
       await poll()
@@ -133,7 +150,7 @@ watch(()=>[props.tab,props.comic?.id],()=>{
 },{immediate:true})
 onBeforeUnmount(reset)
 function edit(src?:any){
-  const item=src?{...src}:{kind:'opds',enabled:true,name:'',url:''}
+  const item=src?{...src}:{kind:'opds',enabled:false,name:'',url:''}
   form.value={...item}
   step.value=1;sample.value='';verified.value=null
   fieldRules.value={...(item.rules?.search?item.rules:example)}
@@ -145,7 +162,7 @@ async function save(){
   await get('sources/save',body)
   sources.value=await get('sources')
   if(props.tab==='discover')selected.value=sources.value.find(s=>s.url===body.url)?.id||''
-  form.value={};modal.value='';message.value='已保存来源，可测试连接或前往发现漫画。'
+  form.value={};modal.value='';message.value=body.enabled?'已保存来源，可测试连接或前往发现漫画。':'已保存来源，启用后可测试连接。'
 }
 async function move(i:number,delta:number){
   const sorted=sources.value.slice(), [src]=sorted.splice(i,1)
@@ -301,7 +318,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
       <div class="cn-actions">
         <button class="icon" :disabled="!i" aria-label="上移来源" @click="run(()=>move(i,-1))"><ArrowUp/></button>
         <button class="icon" :disabled="i===sources.length-1" aria-label="下移来源" @click="run(()=>move(i,1))"><ArrowDown/></button>
-        <button v-if="!builtIn(src)" aria-label="复制来源" @click="edit({...src,id:undefined,name:src.name+' 副本'})"><Copy/></button>
+        <button v-if="!builtIn(src)" aria-label="复制来源" @click="edit({...src,id:undefined,enabled:false,name:src.name+' 副本'})"><Copy/></button>
         <button v-if="!builtIn(src)" @click="exportRule(src)">导出</button><button v-if="!builtIn(src)" @click="edit(src)"><Settings2/>编辑</button>
         <button :disabled="!src.enabled||busy" @click="run(()=>search(src.id,'',true))">测试连接</button>
         <button :aria-pressed="!!src.enabled" @click="run(async()=>{await get('sources/save',{...src,enabled:!src.enabled});sources=await get('sources')})">{{src.enabled?'停用':'启用'}}</button>
@@ -309,7 +326,8 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
     </article>
   </template>
   <template v-else-if="tab==='updates'">
-    <div class="cn-heading"><div><h1>更新追更</h1><p>收藏的连载每六小时检查一次。自动下载仅处理开启后发现的新话。</p></div>
+    <div class="cn-heading"><div><h1>我的追更</h1><p>{{activity?.scheduled?'每六小时检查一次已启用来源中的收藏连载。':'仅在你主动检查时查找新话。'}}</p></div>
+      <label class="cn-check" v-if="activity"><input type="checkbox" :disabled="busy" :checked="activity.scheduled" @change="run(()=>toggleActivity('scheduled'))"/>后台追更</label>
       <button :aria-pressed="latestFirst" @click="latestFirst=!latestFirst">{{latestFirst?'按更新时间':'有新话优先'}}</button>
       <button class="primary" :disabled="busy||!subscriptions.length" @click="run(()=>check())"><RefreshCw/>全部检查更新</button></div>
     <article v-for="u in subscriptions" :key="u.comic_id" class="cn-row">
@@ -326,10 +344,14 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
     <div v-if="!busy&&!subscriptions.length" class="empty-small">还没有收藏网络漫画，可前往「发现漫画」添加。</div>
   </template>
   <template v-else-if="tab==='downloads'">
-    <div class="cn-heading"><div><h1>下载管理</h1><p>{{location}}</p><small>离线文件占用 {{size(used)}} · 当前磁盘剩余 {{free===null?'暂不可用':size(free)}}</small></div><div class="cn-actions">
+    <div class="cn-heading"><div><h1>下载管理</h1><p class="cn-location" :title="location" dir="ltr">{{location}}</p><small>离线文件占用 {{size(used)}} · 当前磁盘剩余 {{free===null?'暂不可用':size(free)}}</small></div><div class="cn-actions">
+      <button v-if="activity" :disabled="busy" @click="run(()=>toggleActivity('paused'))">
+        <Play v-if="activity.paused"/><Pause v-else/>{{activity.paused?'继续下载队列':'暂停下载队列'}}
+      </button>
       <button :disabled="busy" @click="run(usage)"><RefreshCw/>刷新占用</button>
       <button @click="run(()=>setDir())"><FolderOpen/>选择下载目录</button><button @click="run(()=>setDir(true))">恢复默认</button></div></div>
     <div class="cn-actions"><button v-for="(label,key) in {'':'全部',...labels}" :key="key" :aria-pressed="filter===key" @click="filter=String(key)">{{label}}</button></div>
+    <div v-if="activity?.paused" role="status" class="cn-feedback">下载队列已暂停。继续队列后，单独暂停的章节仍会保留。</div>
     <div v-if="pollError" class="cn-feedback" role="alert">{{pollError}}</div>
     <div v-if="tasksShown.length" class="cn-actions cn-batch">
       <small>当前结果 · {{groups.length}} 部，{{tasksShown.length}} 话</small>
@@ -343,7 +365,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
       </button>
       <template v-if="!collapsed.has(group.id)">
     <article v-for="t in group.items" :key="t.chapter_id" class="cn-row">
-      <CloudDownload/><div class="cn-title"><strong>{{t.title}}</strong><small>{{labels[t.status]}} · {{t.done}} / {{t.page_count}} 页 · {{size(t.size)}} {{t.speed?size(t.speed)+'/s':''}} {{t.error}}</small>
+      <CloudDownload/><div class="cn-title"><strong>{{t.title}}</strong><small>{{activity?.paused&&t.status==='waiting'?'队列暂停':labels[t.status]}} · {{t.done}} / {{t.page_count}} 页 · {{size(t.size)}} {{t.speed?size(t.speed)+'/s':''}} {{t.error}}</small>
       <progress :max="t.page_count" :value="t.done"/></div>
       <button v-if="t.status==='done'" @click="emit('read',t.comic_id,t.chapter_id)"><BookOpen/>阅读</button>
       <template v-else><button v-if="['running','waiting'].includes(t.status)" @click="action(t,'paused')"><Pause/>暂停</button>
@@ -360,7 +382,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
     <template v-else>
       <button :disabled="!sub.enabled||!available.length" @click="choose('unread');modal='chapters'"><Download/>{{available.length?'下载章节':'已全部下载'}}</button>
       <template v-if="['series','webimages'].includes(sub.mode)"><button :disabled="busy||!sub.enabled" @click="run(()=>check(comic.id))"><RefreshCw/>检查更新</button>
-      <label v-if="comic.favorite" class="cn-check"><input type="checkbox" :checked="!!sub.auto" :disabled="busy" @change="run(async()=>{await get('updates/auto',{id:comic.id,auto:!sub.auto});await refreshUpdates()})"/>自动下载新话</label></template>
+      <label v-if="comic.favorite" class="cn-check"><input type="checkbox" :checked="!!sub.auto" :disabled="busy||!sub.enabled" @change="run(async()=>{await get('updates/auto',{id:comic.id,auto:!sub.auto});await refreshUpdates()})"/>自动下载新话</label></template>
     </template>
   </div>
 
@@ -431,7 +453,11 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
 .cn-heading{justify-content:space-between;margin-bottom:20px}
 .cn-heading>div:first-child,.cn-title{flex:1;min-width:170px;overflow-wrap:anywhere}
 .cn-heading p,.cn small,.cn-form small,.cn-form p{display:block;font-size:13px;color:var(--ui-muted);line-height:1.6}
-.cn-heading p{margin-top:5px}
+.cn-heading p{margin:5px 0 0}
+.cn-heading .cn-location{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cn .cn-check{display:inline-flex;flex-flow:row nowrap;gap:7px;font-size:14px;white-space:nowrap}
+.cn .cn-check input[type=checkbox]{flex:0 0 15px;width:15px;height:15px;margin:0;accent-color:var(--accent)}
+.cn-actions+.cn-feedback{margin:12px 0}
 .cn-actions{gap:7px}
 .cn-history{margin-bottom:14px}
 .cn-history button{max-width:min(240px,100%);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
