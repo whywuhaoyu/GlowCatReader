@@ -121,24 +121,25 @@ async function restoreBooks(ids:string[]){
     await load();emit('changed')
   }catch(e){error.value=fail(e)}finally{trashBusy.value=false}
 }
-const shelfArea=ref<HTMLElement>(),lastOpened=ref(''),sourceQuote=ref('')
+const shelfArea=ref<HTMLElement>(),lastOpened=ref(''),located=ref(''),sourceQuote=ref('')
 let previousScroll=0,previousSide=0,lastFlash=0
 function listArea(){return shelfArea.value?.querySelector<HTMLElement>('.books-grid,.shelf-list')}
-function showLast(scrollTo=true){
-  const id=lastOpened.value
+function highlightBook(id:string,scrollTo=true){
   if(!id)return
   const row=shelfArea.value?.querySelector<HTMLElement>('[data-book="'+CSS.escape(id)+'"]')
   if(!row)return
   if(scrollTo)row.scrollIntoView({block:'center'})
-  row.classList.add('shelf-just-read')
-  window.clearTimeout(lastFlash);lastFlash=window.setTimeout(()=>row.classList.remove('shelf-just-read'),3500)
+  // 定位只提示书籍位置，不修改勾选和键盘焦点。
+  located.value=id
+  window.clearTimeout(lastFlash)
+  lastFlash=window.setTimeout(()=>{located.value=''},3500)
 }
 async function back(){
   lastOpened.value=bookId.value;bookId.value='';await load();emit('changed');await nextTick()
   const list=listArea(),side=shelfArea.value?.querySelector<HTMLElement>('.books-categories')
   if(list)list.scrollTop=previousScroll
   if(side)side.scrollTop=previousSide
-  showLast(false)
+  highlightBook(lastOpened.value,false)
 }
 function manageFlag(book:Book,key:'pin'|'favorite'|'later'|'paused'){
   if(!toggleFlag(book,key))error.value='无法保存书架偏好，请检查本机存储。'
@@ -157,6 +158,7 @@ async function open(id:string,page?:number,offset?:number,quote=''){
     }
     sourceQuote.value=quote;detail.value=null;context.value=null;sourcePage.value=page;sourceOffset.value=offset
     if(book.removed){switchShelf('trash');notice.value='这本书已在回收站，请先恢复后再阅读。';return}
+    if(!organizing.value&&selectedBooks.value.length===1&&selectedBooks.value[0]===id)clearSelection()
     bookId.value=id
   }catch(e){if(revision===openRevision){bookId.value='';error.value=fail(e)}}
 }
@@ -187,6 +189,12 @@ const locked=computed(()=>busy.value||trashBusy.value||coverBusy.value||groupBus
 const modal=computed(()=>!!(editing.value||detail.value||metadata.value.length||groupDialog.value||removeTargets.value.length||folders.value?.dialog||importer.value?.dialog||assignment.value))
 const context=ref<{book:Book;x:number;y:number}|null>(null),selectedSet=computed(()=>new Set(selectedBooks.value))
 const selection=computed(()=>visible.value.filter(b=>selectedSet.value.has(b.id)))
+const selecting=computed(()=>organizing.value||selectedBooks.value.length>0)
+function progressText(value:number){
+  if(value>0&&value<1)return '<1%'
+  if(value>99&&value<100)return '>99%'
+  return Math.round(value)+'%'
+}
 const idle=computed(()=>shelf.value==='all'&&selectedCategory.value==='all'&&selectedGroup.value==='all'&&!search.value&&!chips.value.length&&!organizing.value&&(view.value==='list'||!selectedBooks.value.length))
 const title=computed(()=>selectedCategory.value!=='all'?categoryName(selectedCategory.value):selectedGroup.value!=='all'?activeGroup.value?.name||'未分组':shelf.value==='imported'?'本次导入':tabs.value.find(t=>t.id===shelf.value)?.label)
 const last=ref(''),undoToken=ref(''),metadataDialog=ref<InstanceType<typeof BookMetadata>>()
@@ -198,19 +206,31 @@ let undoTimer=0,noticeTimer=0
 watch(notice,value=>{clearTimeout(noticeTimer);if(value)noticeTimer=window.setTimeout(()=>notice.value='',10000)})
 function switchShelf(id:Shelf,category='all',group='all'){
   if(locked.value)return
-  openRevision++;bookId.value='';context.value=null;menu.value=false;panel.value=false;organizing.value=false
-  selectedBooks.value=[];last.value='';selectedCategory.value=category;selectedGroup.value=group;shelf.value=id
+  openRevision++;bookId.value='';context.value=null;menu.value=false;panel.value=false
+  clearSelection()
+  selectedCategory.value=category;selectedGroup.value=group;shelf.value=id
   resetFilters();error.value='';notice.value=''
 }
-function toggleOrganizing(){organizing.value=!organizing.value;selectedBooks.value=[];last.value=''}
-function selectAll(toggle=false){selectedBooks.value=toggle&&selection.value.length===visible.value.length?[]:visible.value.map(b=>b.id)}
+function clearSelection(){
+  selectedBooks.value=[];last.value='';organizing.value=false;located.value=''
+}
+function toggleOrganizing(){
+  if(organizing.value){clearSelection();return}
+  located.value=''
+  organizing.value=true
+}
+function selectAll(toggle=false){
+  last.value='';located.value=''
+  selectedBooks.value=toggle&&selection.value.length===visible.value.length?[]:visible.value.map(b=>b.id)
+}
 watch(visible,list=>{
   const ids=new Set(list.map(b=>b.id))
   selectedBooks.value=selectedBooks.value.filter(id=>ids.has(id))
   if(!ids.has(last.value))last.value=''
 })
-function clickBook(event:MouseEvent,b:Book,checkbox=false){
+function clickBook(event:MouseEvent|KeyboardEvent,b:Book,checkbox=false){
   if(locked.value||performance.now()<suppress)return
+  located.value=''
   const i=visible.value.findIndex(row=>row.id===last.value),j=visible.value.indexOf(b)
   if(event.shiftKey&&i>=0){
     const ids=visible.value.slice(Math.min(i,j),Math.max(i,j)+1).map(b=>b.id)
@@ -218,8 +238,9 @@ function clickBook(event:MouseEvent,b:Book,checkbox=false){
     return
   }
   last.value=b.id
-  if(checkbox||event.ctrlKey||event.metaKey||organizing.value){
+  if(checkbox||event.ctrlKey||event.metaKey||event.shiftKey||organizing.value||(view.value==='grid'&&selecting.value)){
     selectedBooks.value=selectedSet.value.has(b.id)?selectedBooks.value.filter(id=>id!==b.id):[...selectedBooks.value,b.id]
+    if(!selectedBooks.value.length)last.value=''
   }else if(view.value==='list'||showTrash.value)selectedBooks.value=[b.id]
   else void open(b.id)
 }
@@ -228,16 +249,21 @@ let menuTrigger:HTMLElement|null=null
 function more(event:MouseEvent,book:Book){
   if(locked.value)return
   const trigger=event.currentTarget as HTMLElement,rect=trigger.getBoundingClientRect()
-  const keyboard=event.detail===0&&event.clientX===0&&event.clientY===0
+  const fromButton=event.type==='click'
+  if(fromButton&&context.value?.book.id===book.id){context.value=null;return}
+  const keyboard=fromButton&&event.detail===0
   menuTrigger=keyboard?trigger:null
-  const x=keyboard?rect.left:event.clientX,y=keyboard?rect.bottom:event.clientY
+  const x=fromButton?rect.right+6:event.clientX,y=fromButton?rect.top:event.clientY
   const top=Math.max(8,(trigger.closest('.books-space')?.getBoundingClientRect().top||0)+4)
   context.value={book,x,y}
   void nextTick(()=>{
     const popup=contextMenu.value
     if(!popup||context.value?.book.id!==book.id)return
     popup.style.maxHeight=Math.max(90,innerHeight-top-10)+'px'
-    context.value.x=Math.max(8,Math.min(x,innerWidth-popup.offsetWidth-10))
+    // 让出触发按钮，再次点击时能直接收起菜单。
+    const rightLimit=innerWidth-popup.offsetWidth-10
+    const left=fromButton&&x>rightLimit?rect.left-popup.offsetWidth-6:x
+    context.value.x=Math.max(8,Math.min(left,rightLimit))
     context.value.y=Math.max(top,Math.min(y,innerHeight-popup.offsetHeight-10))
     if(keyboard)popup.querySelector('button')?.focus({preventScroll:true})
   })
@@ -253,9 +279,8 @@ async function locate(id:string){
   detail.value=null
   if(![...books.value,...trashBooks.value].some(b=>b.id===id))await load()
   switchShelf(trashBooks.value.some(b=>b.id===id)?'trash':'all')
-  selectedBooks.value=[id];last.value=id
   await nextTick()
-  document.querySelector('[data-book="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'center'})
+  highlightBook(id)
 }
 type Action='category'|'add'|'remove'|'move'|'clear'|'status'
 type Change={action:Action;category_id?:string|null;group_ids?:string[];source_group_id?:string;status?:Book['status']}
@@ -414,11 +439,11 @@ function keypress(e:KeyboardEvent){
         if(context.value)menuTrigger?.focus({preventScroll:true})
         context.value=null;panel.value=false;menu.value=false
       }
-      else {selectedBooks.value=[];organizing.value=false}
+      else clearSelection()
     }
     return
   }
-  if(context.value||modal.value||el.closest('input,textarea,select,[contenteditable=true],[role=dialog],.app-select')||document.querySelector('[aria-modal=true]'))return
+  if(context.value||modal.value||el.closest('input:not([type=checkbox]),textarea,select,[contenteditable=true],[role=dialog],.app-select,.shelf-pop')||document.querySelector('[aria-modal=true]'))return
   if(e.ctrlKey||e.metaKey){
     if(e.key.toLowerCase()==='f'){e.preventDefault();searchInput.value?.focus();searchInput.value?.select()}
     if(e.key.toLowerCase()==='a'&&shelf.value!=='duplicates'){e.preventDefault();selectAll()}
@@ -426,14 +451,14 @@ function keypress(e:KeyboardEvent){
   }
   if(selection.value.length===1&&!showTrash.value){
     if(e.key==='F2'){e.preventDefault();edit(selection.value[0])}
-    if(e.key==='Enter'&&(!el.closest('button')||el.closest('.books-cover,.books-item-title>button:first-child'))){e.preventDefault();void open(selection.value[0].id)}
+    if(e.key==='Enter'&&!organizing.value&&!el.closest('button,[data-book]')){e.preventDefault();void open(selection.value[0].id)}
   }
 }
 function outside(event:MouseEvent){
   const target=event.target as HTMLElement
   if(!target.closest('.books-import-wrap,.app-select-menu'))menu.value=false
   if(!target.closest('.shelf-filter'))panel.value=false
-  if(!target.closest('.shelf-context'))context.value=null
+  if(!target.closest('.shelf-context,[data-book] button[aria-expanded=true]'))context.value=null
 }
 onMounted(()=>{
   desktopShelf.addEventListener('change',resizeShelf)
@@ -458,7 +483,7 @@ defineExpose({open,refresh:load,flush})
       <h1>{{showTrash?'回收站':'我的书架'}}</h1>
       <div class="books-heading-actions">
         <label class="books-search shelf-quick-search" v-if="useDock"><Search/><input ref="searchInput" v-model="search" placeholder="搜索书名、作者或分组" aria-label="搜索书架"></label>
-        <button v-if="lastOpened&&shelf!=='duplicates'&&visible.some(b=>b.id===lastOpened)" @click="showLast()" title="定位刚刚阅读的书籍">定位上本书</button>
+        <button v-if="lastOpened&&shelf!=='duplicates'&&visible.some(b=>b.id===lastOpened)" @click="highlightBook(lastOpened)" title="定位刚刚阅读的书籍">定位上本书</button>
         <button v-if="showTrash" class="books-action" @click="switchShelf('all')"><BookOpen/>返回书架</button>
         <button v-if="shelf!=='duplicates'" class="books-action" :class="{'is-organizing':organizing}" :aria-pressed="organizing" :disabled="locked" @click="toggleOrganizing">
           <Check v-if="organizing"/><CheckSquare v-else/>{{showTrash?(organizing?'完成选择':'批量选择'):(organizing?'完成整理':'整理书架')}}
@@ -486,8 +511,8 @@ defineExpose({open,refresh:load,flush})
       </Teleport>
       <div class="books-content" data-drop="shelf">
         <div class="books-toolbar">
-          <div v-if="!showTrash" class="books-segments" aria-label="阅读状态">
-            <button v-for="o in [{value:'',label:'全部'},...statusOptions]" :key="o.value" :class="{active:o.value?filters.status?.includes(o.value):!filters.status?.length}" @click="filters.status=o.value?[o.value]:[]">{{o.label}}</button>
+          <div v-if="!showTrash" class="books-segments" role="group" aria-label="阅读状态">
+            <button v-for="o in [{value:'',label:'全部'},...statusOptions]" :key="o.value" :aria-pressed="o.value?!!filters.status?.includes(o.value):!filters.status?.length" @click="filters.status=o.value?[o.value]:[]">{{o.label}}</button>
           </div>
           <div class="books-filters">
             <label v-if="!useDock" class="books-search"><Search/><input ref="searchInput" v-model="search" placeholder="书名、作者、分类或分组" aria-label="搜索书籍"><button v-if="search" aria-label="清空搜索" @click="search=''"><X/></button></label>
@@ -514,26 +539,12 @@ defineExpose({open,refresh:load,flush})
           <button v-for="o in chips" :key="o.key+o.value" @click="filters[o.key]=filters[o.key].filter(v=>v!==o.value)">{{fields[o.key].label}} · {{o.label}}<X/></button>
           <button v-if="chips.length||search" @click="resetFilters">清空筛选</button>
         </div>
-        <div v-if="organizing||selectedBooks.length" class="books-batch-toolbar" :class="{'shelf-inline-batch':view==='list'&&!organizing}">
-          <strong>已选 {{selectedBooks.length}} 本</strong><button :disabled="locked||!visible.length" @click="selectAll(true)">{{selection.length===visible.length?'取消全选':'全选结果'}}</button>
-          <button v-if="showTrash" class="primary books-action" :disabled="locked||!selection.length" @click="restoreBooks([...selectedBooks])"><RotateCcw/>恢复所选</button>
-          <template v-else>
-            <button :disabled="locked||!selection.length" @click="assign('category',selection)">移动到分类</button>
-            <button :disabled="locked||!selection.length" @click="assign('add',selection)">加入分组</button>
-            <button v-if="activeGroup" :disabled="locked||!selection.length" @click="assign('move',selection)">移动分组</button>
-            <button v-if="activeGroup" :disabled="locked||!selection.length" @click="organize(selection,{action:'remove',group_ids:[activeGroup.id]})">移出当前分组</button>
-            <button :disabled="locked||!selection.length" @click="assign('status',selection)">阅读状态</button>
-            <button :disabled="locked||!selection.length" @click="metadata=selection">整理书名</button>
-            <button class="books-action" :disabled="locked||!selection.length" @click="requestRemove(selection)"><Trash2/>移入回收站</button>
-          </template>
-          <button aria-label="取消选择" @click="organizing=false;selectedBooks=[]"><X/></button>
-        </div>
         <section v-if="idle&&recent.length" class="shelf-recent">
           <button :aria-expanded="strip==='open'" @click="strip=strip==='open'?'closed':'open'"><ChevronDown/>继续阅读</button>
           <div v-if="strip==='open'">
             <button v-for="b in recent.slice(0,5)" :key="b.id" :title="b.title+' · '+displayDate(recentTime(b))+' · '+duration(b.duration_seconds)" @click="open(b.id)">
               <img v-if="b.cover_url&&coverFailures[b.id]!==b.cover_url" loading="lazy" class="shelf-thumb" :src="b.cover_url" alt="" draggable="false" @error="coverFailures[b.id]=b.cover_url!"><span v-else class="shelf-thumb">{{b.title.slice(0,1)}}</span>
-              <span class="shelf-current"><strong>{{b.title}}</strong><small>{{b.format==='pdf'?'第 '+b.state.page+' 页':'第 '+(b.state.chapter+1)+' 章'}} · {{Math.round(b.progress)}}% · {{duration(b.duration_seconds)}}</small><small>{{displayDate(recentTime(b))}}</small></span>
+              <span class="shelf-current"><strong>{{b.title}}</strong><small>{{b.format==='pdf'?'第 '+b.state.page+' 页':'第 '+(b.state.chapter+1)+' 章'}} · {{progressText(b.progress)}} · {{duration(b.duration_seconds)}}</small><small>{{displayDate(recentTime(b))}}</small></span>
             </button>
           </div>
         </section>
@@ -544,51 +555,79 @@ defineExpose({open,refresh:load,flush})
           <span>{{showTrash?'移入回收站的书籍可随时恢复。':'拖入 TXT、EPUB、PDF 或文件夹，或更换筛选条件。'}}</span>
           <div v-if="!showTrash&&!books.length" class="books-empty-actions"><button class="primary" @click="startImport('file')">选择文件</button><button @click="startImport('folder')">选择文件夹</button></div>
         </div>
-        <div v-else-if="view==='grid'" class="books-grid" :data-density="density">
-          <article v-for="(book,i) in visible" :key="book.id" :data-book="book.id" class="books-item" :class="{'is-selected':selectedSet.has(book.id),'books-trash-card':showTrash}" :draggable="!showTrash" @dragstart="dragStart($event,book)" @contextmenu.prevent="more($event,book)">
-            <label v-if="organizing||selectedBooks.length" class="books-card-select"><input type="checkbox" :checked="selectedSet.has(book.id)" :disabled="locked" :aria-label="'选择书籍：'+book.title" @click="clickBook($event,book,true)"></label>
-            <button class="books-cover" :title="book.title" :disabled="locked" :class="['tone-'+i%5,{'has-image':!!book.cover_url&&coverFailures[book.id]!==book.cover_url}]" :aria-label="(organizing||showTrash?'选择 ':'阅读 ')+book.title" @click="clickBook($event,book)">
-              <img v-if="book.cover_url&&coverFailures[book.id]!==book.cover_url" :src="book.cover_url" :alt="book.title+'封面'" draggable="false" loading="lazy" @error="coverFailures[book.id]=book.cover_url!">
-              <Cover v-else :book="book"/>
-              <span v-if="!showTrash&&marked(book,'pin')" class="shelf-pin"><Pin/>置顶</span>
-              <span v-if="book.status==='read'" class="shelf-badge">已读</span>
-            </button>
-            <div class="books-item-title">
-              <button :title="book.title" @click="clickBook($event,book)">{{book.title}}</button>
-              <button v-if="!showTrash" class="books-edit" :aria-label="'编辑书籍：'+book.title" title="编辑书籍" @click="edit(book)"><Pencil/></button>
-              <button class="books-edit" :aria-label="'更多操作：'+book.title" title="更多操作" @click="more($event,book)"><Ellipsis/></button>
+        <div v-else-if="view==='grid'" class="books-grid" :data-density="density" @scroll="context=null">
+          <article v-for="book in visible" :key="book.id" :data-book="book.id" class="books-item"
+            :class="{'is-selected':selectedSet.has(book.id),'shelf-just-read':!selecting&&located===book.id,'books-trash-card':showTrash}"
+            :draggable="!showTrash" @dragstart="dragStart($event,book)" @contextmenu.prevent="more($event,book)">
+            <div class="books-jacket">
+              <label v-if="selecting" class="books-card-select">
+                <input type="checkbox" :checked="selectedSet.has(book.id)" :disabled="locked" :aria-label="'选择书籍：'+book.title" @click="clickBook($event,book,true)">
+              </label>
+              <button class="books-cover" :title="book.title" :disabled="locked" :class="{'has-image':!!book.cover_url&&coverFailures[book.id]!==book.cover_url}"
+                :aria-label="(selecting||showTrash?'选择 ':'阅读 ')+book.title" :aria-pressed="selecting||showTrash?selectedSet.has(book.id):undefined" @click="clickBook($event,book)">
+                <img v-if="book.cover_url&&coverFailures[book.id]!==book.cover_url" :src="book.cover_url" :alt="book.title+'封面'" draggable="false" loading="lazy" @error="coverFailures[book.id]=book.cover_url!">
+                <Cover v-else :book="book"/>
+                <span v-if="!selecting&&located===book.id" class="shelf-ribbon" aria-hidden="true"></span>
+                <span v-else-if="!selecting&&!showTrash&&marked(book,'pin')" class="shelf-pin"><Pin/>置顶</span>
+              </button>
+              <button v-if="!showTrash&&!selecting" class="books-quick-edit" :disabled="locked" :aria-label="'编辑书籍：'+book.title" title="编辑书籍" @click="edit(book)"><Pencil/></button>
             </div>
-            <div class="books-item-meta"><span :title="showTrash?removedTime(book):groupNames(book)">{{showTrash?removedDate(book):book.author||'作者未知'}}</span><span>{{book.progress?Math.round(book.progress)+'%':'未读'}}</span></div>
+            <div class="books-item-title">
+              <button :title="book.title" :disabled="locked" @click="clickBook($event,book)">{{book.title}}</button>
+              <button class="books-edit" :disabled="locked" :aria-label="'更多操作：'+book.title" title="更多操作" :aria-expanded="context?.book.id===book.id" @click="more($event,book)"><Ellipsis/></button>
+            </div>
+            <div class="books-item-meta">
+              <span :title="showTrash?removedTime(book):[book.author||'作者未知',groupNames(book)].join(' · ')">{{showTrash?removedDate(book):book.author||'作者未知'}}</span>
+              <span><span v-if="book.status==='read'" class="shelf-badge">已读</span>{{book.progress?progressText(book.progress):book.status==='read'?'':'未读'}}</span>
+            </div>
             <template v-if="showTrash"><small class="shelf-origin">{{categoryName(book.category_id)}} · {{groupNames(book)}}</small><button class="books-action books-restore" :disabled="locked" :aria-label="'恢复书籍：'+book.title" @click="restoreBooks([book.id])"><RotateCcw/>恢复</button></template>
-            <div v-else class="books-progress"><span :style="{width:Math.max(0,Math.min(100,book.progress))+'%'}"></span></div>
+            <div v-else class="books-progress" aria-hidden="true"><span :style="{width:Math.max(0,Math.min(100,book.progress))+'%'}"></span></div>
           </article>
         </div>
-        <div v-else class="shelf-list">
+        <div v-else class="shelf-list" @scroll="context=null">
           <table><thead><tr><th><input type="checkbox" aria-label="全选结果" :checked="selection.length===visible.length" @click="selectAll(true)"></th>
             <th v-for="key in columns" :key="key"><button @click="setSort(key)">{{key==='recent'&&showTrash?'移入时间':sorts.find(o=>o.value===key)?.label}}{{sort===key?(direction==='asc'?' ↑':' ↓'):''}}</button></th><th>操作</th>
           </tr></thead>
-          <tbody><tr v-for="b in visible" :key="b.id" :data-book="b.id" :draggable="!showTrash" :class="{'is-selected':selectedSet.has(b.id)}" tabindex="0" @dragstart="dragStart($event,b)" @click="clickBook($event,b)" @dblclick="!modal&&!showTrash&&!organizing&&open(b.id)" @contextmenu.prevent="more($event,b)" @keydown.enter.self.stop="!modal&&!showTrash&&open(b.id)">
+          <tbody><tr v-for="b in visible" :key="b.id" :data-book="b.id" :draggable="!showTrash" :class="{'is-selected':selectedSet.has(b.id),'shelf-just-read':!selecting&&located===b.id}" tabindex="0" @dragstart="dragStart($event,b)" @click="clickBook($event,b)" @dblclick="!modal&&!showTrash&&!organizing&&open(b.id)" @contextmenu.prevent="more($event,b)" @keydown.enter.self.stop.prevent="!modal&&(organizing||showTrash?clickBook($event,b,true):open(b.id))" @keydown.space.self.stop.prevent="!modal&&clickBook($event,b,true)">
             <td @dblclick.stop><input type="checkbox" :aria-label="'选择书籍：'+b.title" :checked="selectedSet.has(b.id)" @click.stop="clickBook($event,b,true)"></td>
             <td :title="b.title"><div class="shelf-list-title"><Pin v-if="!showTrash&&marked(b,'pin')" aria-label="置顶"/><img v-if="b.cover_url&&coverFailures[b.id]!==b.cover_url" loading="lazy" class="shelf-thumb" :src="b.cover_url" alt="" draggable="false" @error="coverFailures[b.id]=b.cover_url!"><span v-else class="shelf-thumb">{{b.title.slice(0,1)}}</span><span>{{b.title}}</span></div></td><td>{{b.author||'作者未知'}}</td><td :title="categoryName(b.category_id)">{{categoryName(b.category_id)}}</td><td :title="groupNames(b)">{{groupNames(b)}}</td><td>{{b.format.toUpperCase()}}</td>
-            <td>{{Math.round(b.progress)}}%</td><td>{{duration(b.duration_seconds)}}</td><td>{{showTrash?removedDate(b):displayDate(recentTime(b))}}</td>
-            <td @dblclick.stop><button v-if="showTrash" @click.stop="restoreBooks([b.id])">恢复</button><button v-else aria-label="更多操作" @click.stop="more($event,b)"><Ellipsis/></button></td>
+            <td>{{progressText(b.progress)}}</td><td>{{duration(b.duration_seconds)}}</td><td>{{showTrash?removedDate(b):displayDate(recentTime(b))}}</td>
+            <td @dblclick.stop><button v-if="showTrash" @click.stop="restoreBooks([b.id])">恢复</button><button v-else aria-label="更多操作" :aria-expanded="context?.book.id===b.id" @click.stop="more($event,b)"><Ellipsis/></button></td>
           </tr></tbody></table>
         </div>
       </div>
     </div>
-    <footer class="books-footer"><span>{{showTrash?'恢复后保留分类、分组和阅读记录':'支持拖入文件或文件夹 · 拖动书籍到左侧即可整理'}}</span><span>共 {{visible.length}} 本书籍</span></footer>
+    <div v-if="selecting" class="books-batch-toolbar" role="group" aria-label="批量整理书籍">
+      <strong>已选 {{selectedBooks.length}} 本</strong><button :disabled="locked||!visible.length" @click="selectAll(true)">{{selection.length===visible.length?'取消全选':'全选结果'}}</button>
+      <button v-if="showTrash" class="primary books-action" :disabled="locked||!selection.length" @click="restoreBooks([...selectedBooks])"><RotateCcw/>恢复所选</button>
+      <template v-else>
+        <button :disabled="locked||!selection.length" @click="assign('category',selection)">移动到分类</button>
+        <button :disabled="locked||!selection.length" @click="assign('add',selection)">加入分组</button>
+        <button v-if="activeGroup" :disabled="locked||!selection.length" @click="assign('move',selection)">移动分组</button>
+        <button v-if="activeGroup" :disabled="locked||!selection.length" @click="organize(selection,{action:'remove',group_ids:[activeGroup.id]})">移出当前分组</button>
+        <button :disabled="locked||!selection.length" @click="assign('status',selection)">阅读状态</button>
+        <button :disabled="locked||!selection.length" @click="metadata=selection">整理书名</button>
+        <button class="books-action" :disabled="locked||!selection.length" @click="requestRemove(selection)"><Trash2/>移入回收站</button>
+      </template>
+      <button aria-label="取消选择" @click="clearSelection"><X/></button>
+    </div>
+    <footer v-else class="books-footer"><span>{{showTrash?'恢复后保留分类、分组和阅读记录':'支持拖入文件或文件夹 · 拖动书籍到左侧即可整理'}}</span><span>共 {{visible.length}} 本书籍</span></footer>
     <div ref="ghost" class="shelf-ghost"><BookOpen/><span></span></div>
     <div v-if="hint||notice||undoToken" class="shelf-notice" :class="{'is-dragging':hint}" role="status">{{hint||notice||'已整理书籍'}}<button v-if="undoToken&&!hint&&!showTrash" :disabled="locked" @click="organize([])">撤销</button></div>
-    <div v-if="context" ref="contextMenu" class="shelf-context" :style="{left:context.x+'px',top:context.y+'px'}" @click="context=null">
+    <div v-if="context" ref="contextMenu" class="shelf-context" role="group" aria-label="书籍操作" :style="{left:context.x+'px',top:context.y+'px'}" @click="context=null">
       <button v-if="showTrash" @click="restoreBooks([context.book.id])">恢复到书架</button>
       <template v-else>
         <button @click="open(context.book.id)">继续阅读</button><button @click="details(context.book)">书籍详情</button>
+        <hr>
         <button v-for="(name,key) in {pin:'置顶',favorite:'收藏',later:'加入待读',paused:'暂时搁置'}" :key="key" @click="manageFlag(context.book,key)">{{marked(context.book,key)?({pin:'取消置顶',favorite:'取消收藏',later:'移出待读',paused:'恢复在读'})[key]:name}}</button>
+        <hr>
         <button @click="edit(context.book)">编辑书籍与封面</button><button @click="metadata=[context.book]">整理书名与作者</button>
         <button @click="assign('category',[context.book])">移动到分类</button><button @click="assign('add',[context.book])">加入分组</button>
         <button v-if="activeGroup" @click="organize([context.book],{action:'remove',group_ids:[activeGroup.id]})">移出当前分组</button>
         <button @click="assign('status',[context.book])">修改阅读状态</button><button @click="details(context.book,'sessions')">阅读记录</button>
-        <button @click="details(context.book,'notes')">摘录与笔记</button><button @click="requestRemove([context.book])">移入回收站</button>
+        <button @click="details(context.book,'notes')">摘录与笔记</button>
+        <hr>
+        <button class="shelf-remove" @click="requestRemove([context.book])">移入回收站</button>
       </template>
     </div>
     <BookShelfImport ref="importer" :generation="generation" :categories="categoryOptions" :groups="groups" @changed="refresh" @locate="locate" @error="msg=>error=msg" @imported="ids=>{imported=ids;switchShelf('imported')}"/>

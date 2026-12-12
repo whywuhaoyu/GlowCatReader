@@ -24,7 +24,9 @@ const kind=computed(()=>{
   return seed.value%palettes.length
 })
 const colors=computed(()=>palettes[kind.value])
-const short=computed(()=>props.book.title.replace(/[《》]/g,'').slice(0,12))
+// 竖排题名限于插画上方的留白，长标题分成均衡的两列。
+const short=computed(()=>[...props.book.title.replace(/[《》]/g,'').trim()].slice(0,12))
+const rows=computed(()=>short.value.length>6?Math.ceil(short.value.length/2):short.value.length)
 </script>
 
 <template>
@@ -80,7 +82,7 @@ const short=computed(()=>props.book.title.replace(/[《》]/g,'').slice(0,12))
         <path d="M12 165l19-13 12 4 34 20 10-4 32 19 41-17M12 174l18-12 12 4 36 19 9-4 32 19 41-17" :stroke="colors[0]" fill="none" stroke-width="2"/>
       </g>
       <g :fill="colors[1]" font-family="SimSun,serif" text-anchor="middle">
-        <text v-for="(c,j) in short" :key="j" :x="j<6?139:114" :y="32+(j%6)*22" font-size="18" font-weight="700">{{c}}</text>
+        <text v-for="(c,j) in short" :key="j" :x="short.length>6?(j<rows?146:124):139" :y="29+(j%rows)*(rows===6?18.5:22)" :font-size="rows===6?16:18" font-weight="700">{{c}}</text>
         <text x="87" y="229" font-size="9" letter-spacing="2">{{(book.author||book.format.toUpperCase()).slice(0,10)}}</text>
       </g>
     </svg>
