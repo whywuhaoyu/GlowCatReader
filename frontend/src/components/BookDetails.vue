@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onMounted, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {BookOpen, ChevronRight, Pencil, X} from 'lucide-vue-next'
 import {api} from '../api'
 import type {Book, BookDetail, BookGroup} from '../book_types'
@@ -25,6 +25,7 @@ function chapterLabel(index:number){
   return props.book.format==='pdf'?'第 '+(index+1)+' 页':detail.value?.chapters.find(row=>row.index===index)?.title||'第 '+(index+1)+' 章'
 }
 onMounted(()=>dialog.value?.showModal())
+onBeforeUnmount(()=>dialog.value?.close())
 watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,onCleanup)=>{
   const controller=new AbortController(),signal=controller.signal
   onCleanup(()=>controller.abort())

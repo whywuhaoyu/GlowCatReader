@@ -31,7 +31,7 @@
 .shelf-recent button[aria-expanded=false] svg{transform:rotate(-90deg)}
 .shelf-recent>div{flex:1;gap:12px}
 .shelf-space .shelf-recent>div button{flex:1;max-width:230px;text-align:left;line-height:1.6;padding:3px 8px!important}
-.shelf-space .shelf-recent>div button:hover,.shelf-space .shelf-context button:hover{background:var(--ui-surface)!important}
+.shelf-space .shelf-recent>div button:hover{background:var(--ui-surface)!important}
 .shelf-recent :is(small,strong),.shelf-origin{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
 .shelf-recent small,.shelf-origin{color:var(--ui-muted)}
 .shelf-space [data-book]{user-select:none}
@@ -105,10 +105,30 @@
 .shelf-list :is(td,th){padding:9px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid var(--ui-line)}
 .shelf-list th:first-child{width:34px}.shelf-list th:nth-child(2){width:29%}.shelf-list th:nth-child(6),.shelf-list th:last-child{width:62px}
 .shelf-space .shelf-list tr[data-book]{cursor:pointer}
-.shelf-context{position:fixed;z-index:90;display:flex;flex-direction:column;width:208px;padding:5px;max-height:calc(100vh - 16px);overflow:auto}
-.shelf-space .shelf-context button{justify-content:flex-start;text-align:left;padding:7px 12px;background:transparent;border:0!important;box-shadow:none;flex:none}
-.shelf-space .shelf-context hr{border:0;border-top:1px solid var(--ui-line);margin:4px 8px;flex:none}
-.shelf-space .shelf-context .shelf-remove{color:var(--sd-danger-fg)}
+.shelf-context{
+  position:fixed;z-index:90;display:flex;flex-direction:column;width:230px;
+  padding:6px;max-height:calc(100vh - 16px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin
+}
+.shelf-menu-title{
+  padding:6px 10px 8px;min-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  color:var(--ui-muted);font-size:12px;font-weight:500;line-height:18px
+}
+.ink-window .shelf-space .shelf-context button{
+  display:flex;align-items:center;justify-content:flex-start;gap:10px;text-align:left;
+  min-height:32px;flex:none;padding:5px 10px;color:var(--ui-ink);font-size:13px;line-height:20px;
+  border:0!important;border-radius:5px;background:none;box-shadow:none
+}
+.ink-window .shelf-context button svg{width:16px;height:16px;color:var(--ui-muted);flex:none}
+.ink-window .shelf-space .shelf-context button:is(:hover,:focus-visible){background:var(--ui-hover)}
+.ink-window .shelf-space .shelf-context button:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px}
+.shelf-space .shelf-context hr,.shelf-flags{border:0;border-top:1px solid var(--ui-line);margin:4px 6px;flex:none}
+.shelf-flags{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;padding:5px 0;border-bottom:1px solid var(--ui-line)}
+.ink-window .shelf-space .shelf-flags button{
+  flex-direction:column;justify-content:center;gap:3px;padding:5px 1px;font-size:12px;line-height:17px
+}
+.ink-window .shelf-space .shelf-flags button[aria-pressed=true]{background:var(--chosen);color:var(--ui-accent);font-weight:600}
+.ink-window .shelf-flags button[aria-pressed=true] svg{color:inherit;fill:color-mix(in srgb,currentColor 24%,transparent)}
+.ink-window .shelf-space .shelf-context .shelf-remove,.ink-window .shelf-context .shelf-remove svg{color:var(--sd-danger-fg)}
 .shelf-notice{position:absolute;bottom:36px;left:50%;transform:translateX(-50%);padding:10px 16px;z-index:60;max-width:86%;gap:16px}
 .shelf-space .shelf-notice.is-dragging{pointer-events:none;border-color:var(--ui-accent)}
 .shelf-space .shelf-ghost{position:fixed;top:-180px;left:0;padding:12px 20px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
@@ -210,8 +230,8 @@
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   white-space:normal;overflow-wrap:anywhere
 }
-.books-item:is(:hover,:focus-within) .shelf-cover-caption{opacity:1}
-.ink-window .books-grid[data-view=cover] .books-item:is(:hover,:focus-within) .books-item-title{
+.books-item:is(:hover,:focus-within,:has(.books-edit[aria-expanded=true])) .shelf-cover-caption{opacity:1}
+.ink-window .books-grid[data-view=cover] .books-item:is(:hover,:focus-within,:has(.books-edit[aria-expanded=true])) .books-item-title{
   opacity:1;pointer-events:auto
 }
 .ink-window .books-grid[data-view=cover] .books-quick-edit{bottom:4px;right:5px}

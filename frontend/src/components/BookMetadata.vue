@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref,watch} from 'vue'
+import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {X} from 'lucide-vue-next'
 import {api} from '../api'
 import type {Book,BookGroup} from '../book_types'
@@ -19,6 +19,7 @@ const selected=computed(()=>editable.value.filter(row=>row.selected&&modified(ro
 const invalid=computed(()=>selected.value.some(row=>!row.title.trim()||row.title.trim().length>200||row.author.trim().length>200))
 function close(){if(!saving.value)emit('close')}
 onMounted(()=>dialog.value?.showModal())
+onBeforeUnmount(()=>dialog.value?.close())
 watch([()=>props.generation,retry],async ([generation],_,onCleanup)=>{
   const controller=new AbortController()
   onCleanup(()=>controller.abort())

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Cover from "./Cover.vue"
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,SlidersHorizontal,Trash2,Upload,X,ArrowDown,ArrowUp,ArrowLeft} from 'lucide-vue-next'
+import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,SlidersHorizontal,Trash2,Upload,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
 import {api,native} from '../api'
 import type {Category} from '../material_types'
 import type {Book,BookGroup} from '../book_types'
@@ -214,7 +214,7 @@ const tabs=computed(()=>[
 ] as const)
 const locked=computed(()=>busy.value||trashBusy.value||coverBusy.value||groupBusy.value||!!importer.value?.working||!!folders.value?.busy)
 const modal=computed(()=>!!(editing.value||detail.value||metadata.value.length||groupDialog.value||removeTargets.value.length||folders.value?.dialog||importer.value?.dialog||assignment.value))
-const context=ref<{book:Book;x:number;y:number}|null>(null),selectedSet=computed(()=>new Set(selectedBooks.value))
+const context=ref<{book:Book;x:number;y:number;batch:boolean;scrollTop:number;scrollLeft:number}|null>(null),selectedSet=computed(()=>new Set(selectedBooks.value))
 const selection=computed(()=>visible.value.filter(b=>selectedSet.value.has(b.id)))
 const selecting=computed(()=>organizing.value||selectedBooks.value.length>0)
 function progressText(value:number){
@@ -311,27 +311,86 @@ function clickBook(event:MouseEvent|KeyboardEvent,b:Book,checkbox=false){
   else void open(b.id)
 }
 const contextMenu=ref<HTMLElement>()
+const menuBooks=computed(()=>{
+  const menu=context.value
+  if(!menu)return []
+  return menu.batch&&selectedSet.value.has(menu.book.id)?selection.value:[menu.book]
+})
+const batchMenu=computed(()=>menuBooks.value.length>1)
+const flags=[
+  {id:'pin',icon:Pin,title:'置顶',off:'取消置顶'},
+  {id:'favorite',icon:Heart,title:'收藏',off:'取消收藏'},
+  {id:'later',icon:Bookmark,title:'待读',on:'加入待读',off:'移出待读'},
+  {id:'paused',icon:Pause,title:'搁置',on:'暂时搁置',off:'恢复在读'}
+] as const
+function flagLabel(book:Book,flag:typeof flags[number]){
+  return marked(book,flag.id)?flag.off:'on' in flag?flag.on:flag.title
+}
 let menuTrigger:HTMLElement|null=null
-function more(event:MouseEvent,book:Book){
+function closeMenu(){
+  context.value=null
+}
+function focusMenuTrigger(){
+  if(menuTrigger?.isConnected)menuTrigger.focus({preventScroll:true})
+}
+function returnFromMenu(){
+  closeMenu()
+  focusMenuTrigger()
+}
+function beforeMenuAction(event:MouseEvent){
+  // 原生对话框会记住 showModal 时的焦点。先回到书封，避免关窗后焦点落在已移除的菜单里。
+  if((event.target as Element).closest('button'))focusMenuTrigger()
+}
+function moveInMenu(event:KeyboardEvent){
+  if(!contextMenu.value||event.altKey||event.metaKey||event.ctrlKey)return
+  const buttons=Array.from(contextMenu.value.querySelectorAll<HTMLButtonElement>('button:enabled'))
+  const index=buttons.indexOf(document.activeElement as HTMLButtonElement)
+  if(index<0)return
+  let next=index
+  switch(event.key){
+    case 'Home':next=0;break
+    case 'End':next=buttons.length-1;break
+    case 'ArrowUp':case 'ArrowLeft':next--;break
+    case 'ArrowDown':case 'ArrowRight':next++;break
+    case 'Tab':
+      if(event.shiftKey?index===0:index===buttons.length-1){
+        event.preventDefault()
+        returnFromMenu()
+      }
+      return
+    default:return
+  }
+  event.preventDefault()
+  buttons[(next+buttons.length)%buttons.length].focus()
+}
+function onShelfScroll(){
+  const menu=context.value,el=gallery.value
+  // 聚焦书封时产生的滚动通知可能晚于菜单到达。只有位置再次变化才收起。
+  if(menu&&el&&(el.scrollTop!==menu.scrollTop||el.scrollLeft!==menu.scrollLeft))closeMenu()
+}
+function more(event:MouseEvent|KeyboardEvent,book:Book){
   if(locked.value)return
-  const trigger=event.currentTarget as HTMLElement,rect=trigger.getBoundingClientRect()
+  const trigger=event.currentTarget as HTMLElement,keyboard=event instanceof KeyboardEvent
   const fromButton=event.type==='click'
-  if(fromButton&&context.value?.book.id===book.id){context.value=null;return}
-  const keyboard=fromButton&&event.detail===0
-  menuTrigger=keyboard?trigger:null
-  const x=fromButton?rect.right+6:event.clientX,y=fromButton?rect.top:event.clientY
+  if(fromButton&&!batchMenu.value&&context.value?.book.id===book.id){closeMenu();return}
+  // 右键遵循多选范围。行内的「更多」始终只管理这一本。
+  const batch=!fromButton&&selection.value.length>1&&selectedSet.value.has(book.id)
+  menuTrigger=keyboard?event.target as HTMLElement:fromButton||trigger.matches('tr')?trigger:trigger.querySelector('.books-cover')
+  const rect=(menuTrigger||trigger).getBoundingClientRect()
+  const x=keyboard?rect.left+12:fromButton?rect.right+6:event.clientX
+  const y=keyboard?rect.top+12:fromButton?rect.top:event.clientY
   const top=Math.max(8,(trigger.closest('.books-space')?.getBoundingClientRect().top||0)+4)
-  context.value={book,x,y}
+  context.value={book,x,y,batch,scrollTop:gallery.value?.scrollTop||0,scrollLeft:gallery.value?.scrollLeft||0}
   void nextTick(()=>{
     const popup=contextMenu.value
     if(!popup||context.value?.book.id!==book.id)return
     popup.style.maxHeight=Math.max(90,innerHeight-top-10)+'px'
-    // 让出触发按钮，再次点击时能直接收起菜单。
     const rightLimit=innerWidth-popup.offsetWidth-10
-    const left=fromButton&&x>rightLimit?rect.left-popup.offsetWidth-6:x
+    const left=x>rightLimit?(fromButton?rect.left:x)-popup.offsetWidth-6:x
     context.value.x=Math.max(8,Math.min(left,rightLimit))
     context.value.y=Math.max(top,Math.min(y,innerHeight-popup.offsetHeight-10))
-    if(keyboard)popup.querySelector('button')?.focus({preventScroll:true})
+    popup.scrollTop=0
+    popup.querySelector('button')?.focus({preventScroll:true})
   })
 }
 function details(b:Book,tab:'info'|'sessions'|'notes'='info'){detailTab.value=tab;detail.value=b}
@@ -553,8 +612,8 @@ function keypress(e:KeyboardEvent){
     else if(importer.value?.dialog)importer.value.close()
     else if(!modal.value){
       if(context.value||panel.value||menu.value){
-        if(context.value)menuTrigger?.focus({preventScroll:true})
-        context.value=null;panel.value=false;menu.value=false
+        if(context.value)returnFromMenu()
+        panel.value=false;menu.value=false
       }
       else clearSelection()
     }
@@ -578,10 +637,12 @@ function outside(event:MouseEvent){
   if(!target.closest('.shelf-context,[data-book] button[aria-expanded=true]'))context.value=null
 }
 onMounted(()=>{
+  window.addEventListener('resize',closeMenu);window.addEventListener('blur',closeMenu)
   window.addEventListener('keydown',keypress);window.addEventListener('pointerdown',outside);window.addEventListener('blur',resetDrag);window.addEventListener('dragend',resetDrag)
   void load().then(()=>{if(props.initialBookId)void open(props.initialBookId,props.initialSourcePage,props.initialSourceOffset)})
 })
 onUnmounted(()=>{
+  window.removeEventListener('resize',closeMenu);window.removeEventListener('blur',closeMenu)
   window.removeEventListener('keydown',keypress);window.removeEventListener('pointerdown',outside);window.removeEventListener('blur',resetDrag);window.removeEventListener('dragend',resetDrag)
   clearTimeout(lastFlash);clearTimeout(noticeTimer);clearTimeout(undoTimer);clearTimeout(expandTimer);emit('view-change',false)
 })
@@ -695,10 +756,10 @@ defineExpose({open,refresh:load,flush})
             <button @click="switchShelf('all')">查看全部书籍</button>
           </template>
         </div>
-        <div v-else-if="view!=='table'" ref="gallery" class="books-grid" :data-view="view" :data-density="density" :style="gridStyle" @scroll="context=null">
+        <div v-else-if="view!=='table'" ref="gallery" class="books-grid" :data-view="view" :data-density="density" :style="gridStyle" @scroll="onShelfScroll">
           <article v-for="book in visible" :key="book.id" :data-book="book.id" class="books-item" @click="clickRow($event,book)"
             :class="{'is-selected':selectedSet.has(book.id),'shelf-just-read':!selecting&&located===book.id,'books-trash-card':showTrash}"
-            :draggable="!showTrash" @dragstart="dragStart($event,book)" @contextmenu.prevent="more($event,book)">
+            :draggable="!showTrash" @dragstart="dragStart($event,book)" @contextmenu.prevent="more($event,book)" @keydown.shift.f10.stop.prevent="more($event,book)">
             <div class="books-jacket">
               <label v-if="selecting" class="books-card-select">
                 <input type="checkbox" :checked="selectedSet.has(book.id)" :disabled="locked" :aria-label="'选择书籍：'+book.title" @click="clickBook($event,book,true)">
@@ -714,7 +775,7 @@ defineExpose({open,refresh:load,flush})
             </div>
             <div class="books-item-title">
               <button v-if="view!=='cover'" :title="book.title" :disabled="locked" @click="clickBook($event,book)">{{book.title}}</button>
-              <button class="books-edit" :disabled="locked" :aria-label="'更多操作：'+book.title" title="更多操作" :aria-expanded="context?.book.id===book.id" @click="more($event,book)"><Ellipsis/></button>
+              <button class="books-edit" :disabled="locked" :aria-label="'更多操作：'+book.title" title="更多操作" :aria-expanded="!batchMenu&&context?.book.id===book.id" @click="more($event,book)"><Ellipsis/></button>
             </div>
             <div v-if="view!=='cover'" class="books-item-meta">
               <span :title="showTrash?removedTime(book):bookInfo(book)">{{subtitle(book)}}</span>
@@ -728,11 +789,11 @@ defineExpose({open,refresh:load,flush})
             <div v-else-if="view!=='cover'" class="books-progress" aria-hidden="true"><span :style="{width:Math.max(0,Math.min(100,book.progress))+'%'}"></span></div>
           </article>
         </div>
-        <div v-else ref="gallery" class="shelf-list" @scroll="context=null">
+        <div v-else ref="gallery" class="shelf-list" @scroll="onShelfScroll">
           <table><thead><tr><th><input type="checkbox" aria-label="全选结果" :disabled="locked" :checked="selection.length===visible.length" :indeterminate="selection.length>0&&selection.length<visible.length" @click="selectAll(true)"></th>
             <th v-for="key in columns" :key="key" :aria-sort="sort!==key?'none':direction==='asc'?'ascending':'descending'"><button @click="setSort(key)">{{key==='recent'&&showTrash?'移入时间':sorts.find(o=>o.value===key)?.label}}{{sort===key?(direction==='asc'?' ↑':' ↓'):''}}</button></th><th>操作</th>
           </tr></thead>
-          <tbody><tr v-for="b in visible" :key="b.id" :data-book="b.id" :draggable="!showTrash" :class="{'is-selected':selectedSet.has(b.id),'shelf-just-read':!selecting&&located===b.id}" tabindex="0" @dragstart="dragStart($event,b)" @click="clickBook($event,b)" @dblclick="!modal&&!showTrash&&!organizing&&open(b.id)" @contextmenu.prevent="more($event,b)" @keydown.enter.self.stop.prevent="!modal&&(organizing||showTrash?clickBook($event,b,true):open(b.id))" @keydown.space.self.stop.prevent="!modal&&clickBook($event,b,true)">
+          <tbody><tr v-for="b in visible" :key="b.id" :data-book="b.id" :draggable="!showTrash" :class="{'is-selected':selectedSet.has(b.id),'shelf-just-read':!selecting&&located===b.id}" tabindex="0" @dragstart="dragStart($event,b)" @click="clickBook($event,b)" @dblclick="!modal&&!showTrash&&!organizing&&open(b.id)" @contextmenu.prevent="more($event,b)" @keydown.shift.f10.stop.prevent="more($event,b)" @keydown.enter.self.stop.prevent="!modal&&(organizing||showTrash?clickBook($event,b,true):open(b.id))" @keydown.space.self.stop.prevent="!modal&&clickBook($event,b,true)">
             <td @dblclick.stop><input type="checkbox" :disabled="locked" :aria-label="'选择书籍：'+b.title" :checked="selectedSet.has(b.id)" @click.stop="clickBook($event,b,true)"></td>
             <td :title="b.title">
               <div class="shelf-list-title">
@@ -755,7 +816,7 @@ defineExpose({open,refresh:load,flush})
             </td>
             <td>{{duration(b.duration_seconds)}}</td>
             <td>{{showTrash?removedDate(b):displayDate(recentTime(b))}}<small class="shelf-inline-time">{{duration(b.duration_seconds)}}</small></td>
-            <td @dblclick.stop><button v-if="showTrash" :disabled="locked" :aria-label="'恢复书籍：'+b.title" @click.stop="restoreBooks([b.id])">恢复</button><button v-else :disabled="locked" :aria-label="'更多操作：'+b.title" title="更多操作" :aria-expanded="context?.book.id===b.id" @click.stop="more($event,b)"><Ellipsis/></button></td>
+            <td @dblclick.stop><button v-if="showTrash" :disabled="locked" :aria-label="'恢复书籍：'+b.title" @click.stop="restoreBooks([b.id])">恢复</button><button v-else :disabled="locked" :aria-label="'更多操作：'+b.title" title="更多操作" :aria-expanded="!batchMenu&&context?.book.id===b.id" @click.stop="more($event,b)"><Ellipsis/></button></td>
           </tr></tbody></table>
         </div>
       </div>
@@ -777,20 +838,38 @@ defineExpose({open,refresh:load,flush})
     <footer v-else class="books-footer"><span>{{showTrash?'恢复后保留分类、分组和阅读记录':'支持拖入文件或文件夹 · 拖动书籍到左侧即可整理'}}</span><span v-if="visible.length&&shelf!=='duplicates'">{{view==='table'?'双击书名阅读':view==='rows'?'图文列表':'每行 '+coverColumns+' 本'}}</span></footer>
     <div ref="ghost" class="shelf-ghost"><BookOpen/><span></span></div>
     <div v-if="!modal&&(hint||notice||undoToken)" class="shelf-notice" :class="{'is-dragging':hint}" role="status">{{hint||notice||'已整理书籍'}}<button v-if="undoToken&&!hint&&!showTrash" :disabled="locked" @click="organize([])">撤销</button></div>
-    <div v-if="context" ref="contextMenu" class="shelf-context" role="group" aria-label="书籍操作" :style="{left:context.x+'px',top:context.y+'px'}" @click="context=null">
-      <button v-if="showTrash" @click="restoreBooks([context.book.id])">恢复到书架</button>
+    <div v-if="context" ref="contextMenu" class="shelf-context" role="group"
+      :aria-label="batchMenu?'整理已选书籍':'书籍操作'" :style="{left:context.x+'px',top:context.y+'px'}"
+      @click.capture="beforeMenuAction" @click="($event.target as Element).closest('button')&&closeMenu()" @keydown="moveInMenu">
+      <strong class="shelf-menu-title" :title="batchMenu?'':context.book.title">
+        {{batchMenu?'已选 '+menuBooks.length+' 本':context.book.title}}
+      </strong>
+      <button v-if="showTrash" @click="restoreBooks(menuBooks.map(b=>b.id))"><RotateCcw/>{{batchMenu?'恢复所选':'恢复到书架'}}</button>
       <template v-else>
-        <button @click="open(context.book.id)">继续阅读</button><button @click="details(context.book)">书籍详情</button>
+        <template v-if="!batchMenu">
+          <button @click="open(context.book.id)"><BookOpen/>{{recentTime(context.book)?'继续阅读':'开始阅读'}}</button>
+          <button @click="details(context.book)"><Info/>书籍详情</button>
+          <div class="shelf-flags">
+            <button v-for="flag in flags" :key="flag.id" :aria-pressed="marked(context.book,flag.id)"
+              :title="flagLabel(context.book,flag)" :aria-label="flagLabel(context.book,flag)" @click="manageFlag(context.book,flag.id)">
+              <component :is="flag.icon"/>{{flag.title}}
+            </button>
+          </div>
+          <button @click="edit(context.book)"><Pencil/>编辑书籍与封面</button>
+        </template>
+        <button @click="metadata=menuBooks"><Tags/>整理书名与作者</button>
         <hr>
-        <button v-for="(name,key) in {pin:'置顶',favorite:'收藏',later:'加入待读',paused:'暂时搁置'}" :key="key" @click="manageFlag(context.book,key)">{{marked(context.book,key)?({pin:'取消置顶',favorite:'取消收藏',later:'移出待读',paused:'恢复在读'})[key]:name}}</button>
+        <button @click="assign('category',menuBooks)"><Folder/>移动到分类</button>
+        <button @click="assign('add',menuBooks)"><Layers/>加入分组</button>
+        <button v-if="activeGroup" @click="assign('move',menuBooks)"><FolderInput/>移动分组</button>
+        <button v-if="activeGroup" @click="organize(menuBooks,{action:'remove',group_ids:[activeGroup.id]})"><FolderMinus/>移出当前分组</button>
+        <button @click="assign('status',menuBooks)"><BookMarked/>修改阅读状态</button>
+        <template v-if="!batchMenu">
+          <button @click="details(context.book,'sessions')"><Clock/>阅读记录</button>
+          <button @click="details(context.book,'notes')"><Quote/>摘录与笔记</button>
+        </template>
         <hr>
-        <button @click="edit(context.book)">编辑书籍与封面</button><button @click="metadata=[context.book]">整理书名与作者</button>
-        <button @click="assign('category',[context.book])">移动到分类</button><button @click="assign('add',[context.book])">加入分组</button>
-        <button v-if="activeGroup" @click="organize([context.book],{action:'remove',group_ids:[activeGroup.id]})">移出当前分组</button>
-        <button @click="assign('status',[context.book])">修改阅读状态</button><button @click="details(context.book,'sessions')">阅读记录</button>
-        <button @click="details(context.book,'notes')">摘录与笔记</button>
-        <hr>
-        <button class="shelf-remove" @click="requestRemove([context.book])">移入回收站</button>
+        <button class="shelf-remove" @click="requestRemove(menuBooks)"><Trash2/>移入回收站</button>
       </template>
     </div>
     <BookShelfImport ref="importer" :generation="generation" :categories="categoryOptions" :groups="groups" @changed="refresh" @locate="locate" @error="msg=>error=msg" @imported="ids=>{imported=ids;switchShelf('imported')}"/>
