@@ -1,4 +1,9 @@
 /** 漫画翻页、跨话和图像尺寸计算。页码从 0 开始。 */
+export type Comic={id:string;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;new_count:number;current_title:string|null;mixed_source:number;completed:number|null;progress:{page?:number}}
+export function pageLabel(c:Comic){
+  const page=c.progress?.page
+  return c.current_title&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页':''
+}
 export type Chapter={id:string; title:string; page_count:number; is_read:boolean; downloaded?:boolean}
 export type Page={chapter:number; page:number}
 export type Picture={width:number; height:number; left:number; top:number; right:number; bottom:number}

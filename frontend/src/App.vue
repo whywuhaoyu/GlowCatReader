@@ -4,10 +4,12 @@ import {computed,defineAsyncComponent,nextTick,onMounted,onUnmounted,ref,watch} 
 import {ArrowRight,Bookmark,BookOpen,Clock3,GalleryVerticalEnd,LibraryBig,PanelLeft,PenLine,Plus,Settings2,X} from 'lucide-vue-next'
 import {api,native} from './api'
 import {workbenchApi,requestId} from './workbench'
-import type {Book,ChapterContent} from './book_types'
+import type {Book} from './book_types'
+import type {Comic} from './comic_pages'
+import {recentTime} from './book_shelf'
 import type {WritingProject,WritingReference} from './writing'
 import {hydratePreferencesFromDatabase} from './preferences_sync'
-import Cover from './components/Cover.vue'
+import RecentPage from './components/RecentPage.vue'
 import AppTooltip from './components/AppTooltip.vue'
 import DataPanel from './components/DataPanel.vue'
 
@@ -23,7 +25,6 @@ const tabs=[
 ] as const
 type Tab=typeof tabs[number]['id']|'settings'
 type Page={flush:()=>Promise<void>}
-type Comic={id:string;title:string;current_title:string;last_read:string;updated_at:string;count:number;trashed:number}
 const tab=ref<Tab>('recent'),generation=ref(''),root=ref(''),busy=ref(false),notice=ref(''),ready=ref(false)
 const narrow=ref(false),reading=ref(false),bookId=ref(''),comicId=ref('')
 const desktopRail=window.matchMedia('(min-width:1021px)')
@@ -31,12 +32,9 @@ const wide=ref(desktopRail.matches)
 const useRail=computed(()=>!narrow.value&&wide.value)
 function resizeRail(){wide.value=desktopRail.matches}
 const projectId=ref(''),chapterId=ref(''),sourceBookId=ref(''),references=ref<WritingReference[]>([]),editing=ref(false)
-const books=ref<Book[]>([]),comics=ref<Comic[]>([]),projects=ref<WritingProject[]>([]),excerpt=ref(''),chapter=ref('')
+const books=ref<Book[]>([]),comics=ref<Comic[]>([]),projects=ref<WritingProject[]>([])
 const selected=computed(()=>projects.value.find(x=>x.id===projectId.value)||projects.value[0])
 const view=ref<Page>(),assistant=ref<Page>(),config=ref<{unsaved:boolean;busy:boolean}>(),home=ref<HTMLElement>()
-const recent=computed(()=>books.value.filter(b=>!!b.last_opened_at||b.progress>0))
-const lead=computed(()=>recent.value[0]||books.value[0])
-const others=computed(()=>books.value.filter(x=>x.id!==lead.value?.id).slice(0,5))
 const immersive=computed(()=>reading.value||editing.value)
 const theme=ref(localStorage.getItem('inkdesk.theme')||'light')
 const settings=ref<'appearance'|'data'|'models'>('appearance'),modelOpen=ref(false)
@@ -44,7 +42,6 @@ const createOpen=ref(false),name=ref(''),goal=ref('')
 const countWords=(p:WritingProject)=>p.chapters.reduce((n,c)=>n+c.body.replace(/\s/g,'').length,0)
 const lastChapter=(p:WritingProject)=>[...p.chapters].sort((a,b)=>b.updated_at.localeCompare(a.updated_at))[0]
 const shortDate=(date:string)=>new Date(date).toLocaleDateString('zh-CN',{month:'long',day:'numeric'})
-const label=(b:Book)=>b.progress>0?'已读 '+Math.round(b.progress)+'%':b.last_opened_at?'已开始':'未读'
 let off:(()=>void)|undefined
 watch(theme,v=>{document.documentElement.dataset.theme=v;localStorage.setItem('inkdesk.theme',v)},{immediate:true})
 async function run(action:()=>Promise<void>){
@@ -53,23 +50,17 @@ async function run(action:()=>Promise<void>){
   try{await action()}catch(e){notice.value=e instanceof Error?e.message:String(e)}
   finally{busy.value=false}
 }
-async function load(){
-  const [shelf,items,works]=await Promise.all([
-    api<{items:Book[]}>('/books'),api<{items:Comic[]}>('/comics'),
-    workbenchApi<WritingProject[]>('/writing/projects')])
-  books.value=[...shelf.items].sort((a,b)=>(b.last_opened_at||'').localeCompare(a.last_opened_at||'')||b.created_at.localeCompare(a.created_at))
-  comics.value=items.items.filter(c=>!c.trashed).sort((a,b)=>(b.last_read||'').localeCompare(a.last_read||''))
+async function loadProjects(){
+  const works=await workbenchApi<WritingProject[]>('/writing/projects')
   projects.value=works.sort((a,b)=>b.updated_at.localeCompare(a.updated_at))
-  excerpt.value='';chapter.value=''
-  const b=lead.value
-  if(b&&b.format!=='pdf'){
-    const text=await api<ChapterContent>('/books/'+encodeURIComponent(b.id)+'/chapters/'+(b.state?.chapter||0)).catch(()=>null)
-    if(!text)return
-    chapter.value=text.title
-    const index=Math.max(0,b.state?.offset||0)
-    const first=text.text.slice(index,index+250).trim()||text.text.slice(0,250)
-    excerpt.value=first.split('\n').map(x=>x.trim()).filter(x=>x&&x!==text.title).join('　').slice(0,132)
-  }
+}
+async function load(){
+  const [shelf,items]=await Promise.all([
+    api<{items:Book[]}>('/books'),api<{items:Comic[]}>('/comics'),loadProjects()])
+  books.value=[...shelf.items].sort((a,b)=>recentTime(b).localeCompare(recentTime(a))
+    ||Number(b.progress>0)-Number(a.progress>0)||b.created_at.localeCompare(a.created_at))
+  comics.value=items.items.filter(c=>!c.trashed).sort((a,b)=>(b.last_read||'').localeCompare(a.last_read||'')
+    ||b.created_at.localeCompare(a.created_at))
 }
 async function initialize(){
   const info=await api('/bootstrap')
@@ -90,8 +81,9 @@ async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='
   comicId.value=where==='comics'?id:''
   sourceBookId.value=source
   references.value=refs
-  if(where==='recent'||where==='writing')await load()
+  if(where==='recent')await load()
   if(where==='writing'){
+    if(!id&&!source)await loadProjects()
     projectId.value=id;chapterId.value=chapter
     editing.value=!!(id||source)
   }
@@ -155,52 +147,9 @@ onUnmounted(()=>{
         <div v-if="!books.length&&!comics.length&&!projects.length" class="blank ink-first">
           <BookOpen/><h1>从一本书开始</h1>
           <p>把本地的 TXT、EPUB 或 PDF 放上书架。下次打开时，接着上次的位置读。</p>
-          <div class="row wrap"><button class="primary" @click="open('shelf')">打开书架</button><button @click="open('comics')">导入漫画</button><button @click="createOpen=true">写一部作品</button></div>
+          <div class="row wrap"><button class="primary" @click="open('shelf')">打开书架</button><button @click="open('comics')">打开漫画书架</button><button @click="createOpen=true">写一部作品</button></div>
         </div>
-        <div v-else class="ink-home-body">
-          <h1>{{lead&&(lead.last_opened_at||lead.progress>0)?'接着读':lead?'书架新书':comics.length?'最近的漫画':'最近写作'}}</h1>
-          <article v-if="lead" class="ink-lead">
-            <button class="cover-btn" :aria-label="lead.title" @click="open('shelf',lead.id)"><Cover :book="lead"/></button>
-            <div>
-              <div class="row wrap"><h2>{{lead.title}}</h2><small>{{chapter||lead.author}}</small></div>
-              <p v-if="excerpt">{{excerpt}}</p>
-              <p v-else-if="lead.format==='pdf'">PDF　·　第 {{lead.state?.page||1}} 页</p>
-              <div class="row wrap"><button class="primary" @click="open('shelf',lead.id)">{{lead.last_opened_at||lead.progress>0?'继续阅读':'开始阅读'}}</button>
-                <small>{{label(lead)}}<template v-if="lead.chapter_count>1&&lead.format!=='pdf'">　·　第 {{(lead.state?.chapter||0)+1}} / {{lead.chapter_count}} 章</template></small>
-              </div>
-            </div>
-          </article>
-          <div v-else-if="comics.length" class="ink-lead">
-            <img :src="'/api/comics/cover/'+comics[0].id" alt="">
-            <div><h2>{{comics[0].title}}</h2><p>{{comics[0].current_title}}</p><div><button class="primary" @click="open('comics',comics[0].id)">打开漫画</button></div></div>
-          </div>
-          <div v-else-if="projects.length" class="ink-lead">
-            <div><h2>{{projects[0].title}}</h2><p>{{projects[0].goal}}</p><div><button class="primary" @click="open('writing',projects[0].id)">继续写作</button></div></div>
-          </div>
-          <div class="ink-recent">
-            <div>
-              <h3>{{others.some(b=>b.last_opened_at)?'最近打开':'书架'}}</h3>
-              <div class="ink-row-books">
-                <button v-for="b in others" :key="b.id" :title="b.title" class="cover-btn" @click="open('shelf',b.id)">
-                  <Cover :book="b"/><strong class="clip">{{b.title}}</strong><small>{{label(b)}}</small>
-                </button>
-                <button v-if="!others.length" class="plain" @click="open('shelf')"><Plus/>前往书架</button>
-              </div>
-            </div>
-            <aside>
-              <h3>最近修改的文稿</h3>
-              <button class="list-row" v-for="p in projects.slice(0,3)" :key="p.id" @click="open('writing',p.id)">
-                <span class="clip grow">{{p.title}}</span><small>{{shortDate(p.updated_at)}}</small>
-              </button>
-              <button class="link" v-if="!projects.length" @click="createOpen=true"><PenLine/>新建作品</button>
-              <h3>最近看的漫画</h3>
-              <button v-for="c in comics.slice(0,3)" :key="c.id" class="list-row" @click="open('comics',c.id)">
-                <span class="clip grow">{{c.title}}</span><small>{{c.current_title||c.count+' 章'}}</small>
-              </button>
-              <button class="link" v-if="!comics.length" @click="open('comics')"><Plus/>打开漫画书架</button>
-            </aside>
-          </div>
-        </div>
+        <RecentPage v-else :books="books" :comics="comics" :projects="projects" @open="open"/>
       </main>
       <div class="tools-page" v-else-if="tab==='shelf'">
         <Books :use-rail="useRail" :key="generation+'-'+bookId" ref="view" :generation="generation" :initial-book-id="bookId" :assistant-before-close="async()=>{await assistant?.flush()}" @view-change="reading=$event">

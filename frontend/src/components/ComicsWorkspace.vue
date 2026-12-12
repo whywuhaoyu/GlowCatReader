@@ -2,6 +2,7 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {Archive,ArrowLeft,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,HardDrive,Heart,Layers,PenLine,Plus,RefreshCw,Search,SlidersHorizontal,Sparkles,Trash2,X} from 'lucide-vue-next'
 import {api,native} from '../api'
+import {pageLabel,type Comic} from '../comic_pages'
 import {droppedBookPaths} from '../book_drop'
 import AppSelect from './AppSelect.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
@@ -25,7 +26,6 @@ const statusLabels={all:'全部',want:'想看',reading:'在看',done:'已看完'
 const sorts=[{value:'last_read',label:'最近阅读'},{value:'updated_at',label:'最近更新'},{value:'created_at',label:'导入时间'},{value:'title',label:'漫画名称'},{value:'progress',label:'阅读进度'}]
 const types=[{key:'category',slot:'categories',label:'分类',icon:Folder},{key:'group_name',slot:'groups',label:'分组',icon:Layers}] as const
 type FolderType=typeof types[number]['key']
-type Comic={id:string;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;new_count:number;current_title:string;mixed_source:number;completed:number|null;progress:{page?:number}}
 const tab=ref<keyof typeof tabs>('shelf'),shelf=ref('all'),status=ref('all'),q=ref(''),sort=ref('last_read')
 const findInput=ref<HTMLInputElement>(),filtersOpen=ref(false)
 const tagFilter=ref<string[]>([]),authorFilter=ref(''),sourceFilter=ref(''),serialFilter=ref('')
@@ -78,10 +78,6 @@ function offlineLabel(c:Comic){
 }
 function byline(c:Comic){
   return [c.author,c.category,c.group_name].filter(Boolean).join(' · ')||'作者未知'
-}
-function pageLabel(c:Comic){
-  const page=c.progress?.page
-  return c.current_title&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页':''
 }
 function extraInfo(c:Comic){
   const status=c.status==='done'||c.new_count?coverLabel(c):''
@@ -412,7 +408,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
           <img v-if="!failed.has(c.id)" :src="cover(c)" alt="" @error="failed.add(c.id)"/><BookOpen v-else/>
           <span class="cm-resume-info">
             <b :title="c.title">{{c.title}}</b>
-            <span class="cm-current" :title="c.current_title"><span>{{c.current_title||'继续阅读'}}</span><small v-if="pageLabel(c)">{{pageLabel(c)}}</small></span>
+            <span class="cm-current" :title="c.current_title||undefined"><span>{{c.current_title||'继续阅读'}}</span><small v-if="pageLabel(c)">{{pageLabel(c)}}</small></span>
             <progress :value="c.read_count" :max="Math.max(1,c.count)" :aria-label="c.title+' 的阅读进度'"/>
             <small>已读 {{c.read_count}} / {{c.count}} 话</small>
           </span>

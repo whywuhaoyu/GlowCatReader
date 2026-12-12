@@ -1,7 +1,6 @@
 @import './shelf-layout.css';
 /* 书架、漫画和作品编辑。书籍正文使用独立阅读样式。 */
 .ink-window{--ink-serif:"Source Han Serif SC","Noto Serif CJK SC","Songti SC","SimSun",serif}
-.ink-window .ink-lead p{font-family:var(--ink-serif);line-height:2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .ink-window :is(.ink-home,.ink-works) :is(h1,h2){font-family:var(--ink-serif);font-weight:650}
 .ink-window .ink-library article h3{font-size:18px;font-family:var(--ink-serif)}
 .ink-window .ink-library article small{font-size:14px}

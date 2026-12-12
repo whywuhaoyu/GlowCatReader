@@ -5,7 +5,7 @@ import {Heart,Pause,Bookmark,Pin,BookOpen,Check,CheckSquare,ChevronDown,Clock,Co
 import {api,native} from '../api'
 import type {Category} from '../material_types'
 import type {Book,BookGroup} from '../book_types'
-import {useShelf,normalize,sorts,statusOptions,recentTime,displayDate,duration,type Shelf} from '../book_shelf'
+import {useShelf,normalize,sorts,statusOptions,recentTime,progressText,displayDate,duration,type Shelf} from '../book_shelf'
 import BookShelfFolders from './BookShelfFolders.vue'
 import FolderEditor from './FolderEditor.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
@@ -217,11 +217,6 @@ const modal=computed(()=>!!(editing.value||detail.value||metadata.value.length||
 const context=ref<{book:Book;x:number;y:number;batch:boolean;scrollTop:number;scrollLeft:number}|null>(null),selectedSet=computed(()=>new Set(selectedBooks.value))
 const selection=computed(()=>visible.value.filter(b=>selectedSet.value.has(b.id)))
 const selecting=computed(()=>organizing.value||selectedBooks.value.length>0)
-function progressText(value:number){
-  if(value>0&&value<1)return '<1%'
-  if(value>99&&value<100)return '>99%'
-  return Math.round(value)+'%'
-}
 function bookInfo(b:Book){
   return [b.author,categoryName(b.category_id),groupNames(b),b.format.toUpperCase()].filter(Boolean).join(' · ')
 }

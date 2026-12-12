@@ -13,6 +13,11 @@ export const sorts=[
 ]
 export const normalize=(text:string)=>text.toLocaleLowerCase().replace(/[\s《》]/g,'')
 export const recentTime=(b:Book)=>b.last_opened_at>b.state.updated_at?b.last_opened_at:b.state.updated_at||b.last_opened_at||''
+export function progressText(value:number){
+  if(value>0&&value<1)return '<1%'
+  if(value>99&&value<100)return '>99%'
+  return Math.round(value)+'%'
+}
 export const displayDate=(s:string)=>s?new Date(s).toLocaleDateString('zh-CN'):'未读'
 export const duration=(s:number)=>s>=3600?Math.floor(s/3600)+' 时 '+Math.floor(s%3600/60)+' 分':s>=60?Math.floor(s/60)+' 分':s+' 秒'
 export type Shelf='all'|'reading'|'added'|'duplicates'|'trash'|'imported'|'favorite'|'later'|'paused'
