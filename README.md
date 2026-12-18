@@ -9,7 +9,7 @@
 Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离线 · 原创写作
 
 [![CI](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml/badge.svg)](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml)
-[![当前版本](https://img.shields.io/badge/version-v0.2.0-5d6b57?style=flat-square&labelColor=252a25)](docs/releases/v0.2.0.md)
+[![当前版本](https://img.shields.io/badge/version-v0.2.1-5d6b57?style=flat-square&labelColor=252a25)](docs/releases/v0.2.1.md)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-396794?style=flat-square&labelColor=252a25)](BUILD.md)
 [![下载](https://img.shields.io/github/downloads/whywuhaoyu/GlowCatReader/total?label=downloads&style=flat-square&labelColor=252a25&color=6c5b7b)](https://github.com/whywuhaoyu/GlowCatReader/releases)
 [![许可](https://img.shields.io/badge/license-MIT-815f36?style=flat-square&labelColor=252a25)](LICENSE)
@@ -48,7 +48,7 @@ Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离�
 
 ![书架中的官方平台目录，支持搜索、收藏、置顶和隐藏](docs/assets/platform-directory.png)
 
-**想用光猫的排版**　在「发现小说」启用中文维基文库，试读《西游记》。也可以从文件、粘贴文本或 HTTPS 链接批量导入阅读 3 的静态 JSON 规则。搜书、加书、追更、书签和离线阅读都按来源记录。只有允许下载的来源才能保存章节。
+**想用光猫的排版**　在「发现小说」启用内置书源，可从 8 个来源查找作品，例如中文维基文库的《西游记》和鲁迅文集的《呐喊》。也可以从文件、粘贴文本或 HTTPS 链接批量导入阅读 3 的静态 JSON 规则。搜书、加书、追更、书签和离线阅读都按来源记录。只有允许下载的来源才能保存章节。
 
 [网络阅读和规则示例](docs/网络阅读.md) · [账号、联网与隐私](docs/数据与隐私.md)
 
@@ -73,7 +73,7 @@ Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离�
 
 图片目录和漫画压缩包可以保留原位置，或复制入库。单页、双页、连续和长条布局适合不同作品。大图可以放大查看局部，再回到整页。
 
-「发现漫画」把光猫直读、10 家官方平台和整卷下载分开。可从简繁中文译站、中文历史漫画、日文馆藏和连载中找作品。要收整卷，先核对授权和文件大小，下载后预览页序再入架。[查看可用来源和下载格式](docs/网络阅读.md#漫画从哪里找)
+「发现漫画」把光猫直读、10 家官方平台和整卷下载分开。可从崩坏3 官方漫画、創意漫畫大亂鬥、简繁中文译站、中文历史漫画、日文馆藏和连载中找作品。要收整卷，先核对授权和文件大小，下载后预览页序再入架。[查看可用来源和下载格式](docs/网络阅读.md#漫画从哪里找)
 
 ![整卷下载专区，列出格式、原站和可选卷册](docs/assets/comic-volumes.png)
 
@@ -103,12 +103,12 @@ Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离�
 
 ## 下载与安装
 
-1. 打开 [v0.2.0 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.0)，下载 [Windows x64 压缩包](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.0/GlowCatReader-v0.2.0-windows-x64.zip) 和同版本的 [SHA-256 校验文件](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.0/GlowCatReader-v0.2.0-SHA256SUMS.txt)。
-2. 在 PowerShell 中执行下方命令，与校验文件中 ZIP 对应行的 SHA-256 比对。
-3. 把压缩包完整解压到新目录，保留 `backend` 和 `third-party`。启动 `GlowCatReader.exe`，程序会自动启动本机服务。
+1. 打开 [v0.2.1 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.1)，选择 [Windows x64 安装程序](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.1/GlowCatReader-v0.2.1-windows-x64-setup.exe) 或 [Windows x64 便携包](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.1/GlowCatReader-v0.2.1-windows-x64.zip) 和同版本的 [SHA-256 校验文件](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.1/GlowCatReader-v0.2.1-SHA256SUMS.txt)。
+2. 在 PowerShell 中执行下方命令，与校验文件中同名文件的 SHA-256 比对。使用便携包时改用 ZIP 文件名。
+3. 运行安装程序后从开始菜单打开「光猫阅读」。使用便携包时，把压缩包完整解压到新目录，保留 `backend` 和 `third-party`。启动 `GlowCatReader.exe`，程序会自动启动本机服务。
 
 ```powershell
-Get-FileHash .\GlowCatReader-v0.2.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\GlowCatReader-v0.2.1-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 需要 Windows x64 和 Microsoft Edge WebView2 Runtime。发布包无需另装 Python、Node.js 或 Rust。当前 Windows 包未签名。升级前请创建完整备份，正常退出旧版。如果原来使用 `inkdesk.env` 指定数据盘，把自己的配置复制到新程序旁。

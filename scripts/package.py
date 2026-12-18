@@ -75,7 +75,7 @@ def files_for_release(stage):
     return result
 
 
-def package(stage, output):
+def package(stage, output, makensis=None):
     if git('status', '--porcelain'):
         raise ValueError('请从干净检出目录构建')
     desktop = json.loads((ROOT / 'desktop/tauri.conf.json').read_text(encoding='utf-8'))
@@ -107,9 +107,22 @@ def package(stage, output):
     meta = dict(product=APP, version=version, tag=tag, platform='windows-x64',
                 commit=git('rev-parse', 'HEAD'), archive=bundle.name,
                 bytes=bundle.stat().st_size, sha256=sha(bundle), files=files)
+    artifacts = [bundle]
+    if makensis:
+        # 直接使用已校验的 ZIP 内容，排除开发目录、编译缓存和未分发的依赖文件。
+        payload = stage.parent / (template + '-setup-input')
+        payload.mkdir()
+        with ZipFile(bundle) as z:
+            z.extractall(payload)
+        setup = output / f'{template}-windows-x64-setup.exe'
+        subprocess.run([str(makensis.resolve(strict=True)), '/V2', '/INPUTCHARSET', 'UTF8',
+                        f'/DVERSION={version}', f'/DPAYLOAD={payload / APP}', f'/DOUTPUT={setup}',
+                        str(ROOT / 'scripts' / 'installer.nsi')], check=True)
+        meta['installer'] = {'name': setup.name, 'bytes': setup.stat().st_size, 'sha256': sha(setup)}
+        artifacts.append(setup)
     manifest.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
     sums = output / f'{template}-SHA256SUMS.txt'
-    sums.write_text(''.join(f'{sha(f)}  {f.name}\n' for f in (bundle, manifest)), encoding='utf-8', newline='\n')
+    sums.write_text(''.join(f'{sha(f)}  {f.name}\n' for f in [*artifacts, manifest]), encoding='utf-8', newline='\n')
     print(template, len(files), '个文件', bundle.stat().st_size, '字节', meta['sha256'])
 
 
@@ -117,5 +130,6 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('stage', type=Path, help='编译生成的完整程序目录')
     cli.add_argument('output', type=Path, help='尚不存在的输出目录')
+    cli.add_argument('--makensis', type=Path, help='NSIS 3 的 makensis.exe 路径，指定后同时生成 Windows 安装程序')
     args = cli.parse_args()
-    package(args.stage, args.output)
+    package(args.stage, args.output, args.makensis)

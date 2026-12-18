@@ -10,13 +10,28 @@ use webview2_com::{
 };
 use windows::{
     core::{w, Interface, Result as WinResult, HSTRING, PWSTR},
-    Win32::Foundation::{HWND, RECT},
+    Win32::{
+        Foundation::{HWND, RECT},
+        System::SystemServices::SS_NOTIFY,
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE,
+            SWP_SHOWWINDOW, SW_HIDE, WINDOW_STYLE, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        },
+    },
 };
 
-// 控制器只能在创建它的 UI 线程使用，切换或关闭时也要处理仍在创建中的标签。
-#[derive(Default)]
+// 网页和主界面需要各自的宿主。共用 Wry 的 HWND 时，主界面会遮住已加载的网页。
+struct Host(HWND);
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        unsafe { let _ = DestroyWindow(self.0); }
+    }
+}
+
+// 创建回调也持有宿主。快速关闭标签时，等旧控制器关闭后再释放对应窗口。
 struct Tab {
-    owner: Rc<()>,
+    host: Rc<Host>,
     controller: Option<ICoreWebView2Controller>,
     bounds: Option<RECT>,
 }
@@ -60,10 +75,18 @@ fn layout(tab: &Tab) -> WinResult<()> {
     if let Some(c) = &tab.controller {
         unsafe {
             if let Some(rect) = tab.bounds {
-                c.SetBounds(rect)?;
+                let width = rect.right - rect.left;
+                let height = rect.bottom - rect.top;
+                // 宿主使用主窗客户区坐标，WebView2 使用宿主内部坐标。
+                c.SetBounds(RECT { left: 0, top: 0, right: width, bottom: height })?;
+                SetWindowPos(tab.host.0, Some(HWND_TOP), rect.left, rect.top, width, height,
+                             SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
                 c.NotifyParentWindowPositionChanged()?;
+                c.SetIsVisible(true)?;
+            } else {
+                let _ = ShowWindow(tab.host.0, SW_HIDE);
+                c.SetIsVisible(false)?;
             }
-            c.SetIsVisible(tab.bounds.is_some())?;
         }
     }
     Ok(())
@@ -71,14 +94,14 @@ fn layout(tab: &Tab) -> WinResult<()> {
 
 pub fn close_all() {
     let tabs = TABS.with(|t| t.take());
-    for c in tabs.into_values().filter_map(|t| t.controller) {
-        let _ = unsafe { c.Close() };
+    for tab in tabs.into_values() {
+        if let Some(c) = tab.controller { let _ = unsafe { c.Close() }; }
     }
 }
 
 fn remove(id: u32) {
     let tab = TABS.with(|t| t.borrow_mut().remove(&id));
-    if let Some(c) = tab.and_then(|t| t.controller) {
+    if let Some(c) = tab.as_ref().and_then(|t| t.controller.as_ref()) {
         let _ = unsafe { c.Close() };
     }
 }
@@ -199,18 +222,25 @@ fn initialize(window: &WebviewWindow, env: &ICoreWebView2Environment, id: u32, s
     Ok(())
 }
 
-fn create(view: tauri::webview::PlatformWebview, window: WebviewWindow, id: u32, site: Value, owner: Rc<()>) -> WinResult<()> {
+fn create(view: tauri::webview::PlatformWebview, window: WebviewWindow, id: u32, site: Value) -> WinResult<()> {
     let env = view.environment();
     let env10: ICoreWebView2Environment10 = env.cast()?;
-    let mut parent = HWND::default();
+    let main = window.hwnd().map_err(|_| windows::core::Error::empty())?;
     unsafe {
-        view.controller().ParentWindow(&mut parent)?;
+        let parent = CreateWindowExW(
+            Default::default(), w!("Static"), w!(""),
+            WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WINDOW_STYLE(SS_NOTIFY.0),
+            0, 0, 0, 0, Some(main), None, None, None,
+        )?;
+        let host = Rc::new(Host(parent));
+        let tab = Tab { host: Rc::clone(&host), controller: None, bounds: None };
+        TABS.with(|t| t.borrow_mut().insert(id, tab));
         let options = env10.CreateCoreWebView2ControllerOptions()?;
         let profile = format!("glowcat-{}", site["id"].as_str().unwrap_or_default());
         options.SetProfileName(&HSTRING::from(profile))?;
         let callback = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
             // 主文档重载或快速关开标签时，旧回调不能接管或移除新控件。
-            if !TABS.with(|t| t.borrow().get(&id).is_some_and(|tab| Rc::ptr_eq(&tab.owner, &owner))) {
+            if !TABS.with(|t| t.borrow().get(&id).is_some_and(|tab| Rc::ptr_eq(&tab.host, &host))) {
                 if let Some(c) = controller { c.Close()?; }
                 return Ok(());
             }
@@ -227,7 +257,7 @@ fn create(view: tauri::webview::PlatformWebview, window: WebviewWindow, id: u32,
             }
             let updated = TABS.with(|t| {
                 let mut tabs = t.borrow_mut();
-                if let Some(tab) = tabs.get_mut(&id).filter(|t|Rc::ptr_eq(&t.owner, &owner)) {
+                if let Some(tab) = tabs.get_mut(&id).filter(|t|Rc::ptr_eq(&t.host, &host)) {
                     tab.controller = Some(c.clone());
                     return layout(tab);
                 }
@@ -260,10 +290,7 @@ pub async fn platform_tab(window: WebviewWindow, id: u32, action: String, platfo
         if action == "open" {
             let Some(site) = site else { return };
             if TABS.with(|t| t.borrow().contains_key(&id)) { return; }
-            let tab = Tab::default();
-            let owner = Rc::clone(&tab.owner);
-            TABS.with(|t| t.borrow_mut().insert(id, tab));
-            if create(view, handle.clone(), id, site, owner).is_err() {
+            if create(view, handle.clone(), id, site).is_err() {
                 remove(id);
                 report(&handle, id, "unavailable", "");
             }

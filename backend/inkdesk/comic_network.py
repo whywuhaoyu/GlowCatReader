@@ -33,15 +33,16 @@ def create_network_schema(db):
         chapter_id TEXT PRIMARY KEY REFERENCES comic_chapters(id) ON DELETE CASCADE,
         status TEXT NOT NULL, done INTEGER DEFAULT 0, size INTEGER DEFAULT 0,
         error TEXT DEFAULT '', updated TEXT NOT NULL)''')
-    for i, src in enumerate(net.BUILTINS):
+    for src in net.BUILTINS:
         old = db.execute('SELECT data FROM comic_sources WHERE id=?',(src['id'],)).fetchone()
         if old:
             data = dict(src,enabled=bool(json.loads(old[0]).get('enabled')))
             if dumps(data)!=old[0]:
                 db.execute('UPDATE comic_sources SET data=? WHERE id=?',(dumps(data),src['id']))
             continue
-        db.execute('INSERT OR IGNORE INTO comic_sources(id,data,priority) VALUES(?,?,?)',
-                   (src['id'], dumps(dict(src, enabled=False)), i))
+        db.execute('''INSERT OR IGNORE INTO comic_sources(id,data,priority)
+                      SELECT ?,?,COALESCE(MAX(priority),-1)+1 FROM comic_sources''',
+                   (src['id'], dumps(dict(src, enabled=False))))
 
 
 def failure(e):

@@ -14,9 +14,19 @@ const running=ref(false),scheduled=ref(false),searched=ref(false),page=ref(1),sh
 const labels={waiting:'等待中',running:'下载中',paused:'已暂停',done:'已完成',failed:'失败'}
 const enabled=computed(()=>sources.value.filter(s=>s.enabled&&s.id!==props.from?.source_id))
 const options=computed(()=>[{value:'',label:'全部来源'},...enabled.value.map(s=>({value:s.id,label:s.name}))])
+const canPage=computed(()=>enabled.value.some(s=>s.kind==='legado'&&(!site.value||site.value===s.id)))
 const grouped=computed(()=>{
   const groups=new Map<string,NovelResult[]>()
-  for(const r of results.value){
+  // 首页轮流展示各站作品，慢站返回时仍按书源管理中的顺序排列。
+  const ranked=searched.value?results.value:[]
+  if(!searched.value){
+    const feeds=new Map<string,NovelResult[]>()
+    for(const s of enabled.value)if(s.builtin)feeds.set(s.id,[])
+    let longest=0
+    for(const r of results.value)longest=Math.max(longest,feeds.get(r.source)?.push(r)??0)
+    for(let i=0;i<longest;i++)for(const feed of feeds.values())if(feed[i])ranked.push(feed[i])
+  }
+  for(const r of ranked){
     if(author.value&&!normalize(r.author||'').includes(normalize(author.value)))continue
     if(status.value==='latest'&&!r.latest&&!r.updated||status.value==='shelf'&&!r.book_id)continue
     const id=r.author?normalize(r.title)+'|'+normalize(r.author):r.source+'|'+r.url
@@ -48,11 +58,11 @@ async function run(fn:()=>Promise<void>){
   try{await fn()}catch(e){errors.value=[friendlyError(e)]}
   finally{running.value=false}
 }
-async function search(n=1){
+async function search(n=1,discover=false){
   const token=++serial,word=query.value.trim()
-  const jobs=enabled.value.filter(s=>!site.value||s.id===site.value)
+  const jobs=enabled.value.filter(s=>(!site.value||s.id===site.value)&&(!discover||s.builtin))
   page.value=n;results.value=[];expanded.value=[];errors.value=[];message.value=''
-  pending.value=jobs.map(s=>s.name);searched.value=true
+  pending.value=jobs.map(s=>s.name);searched.value=!discover
   async function work(){
     while(jobs.length&&token===serial){
       const src=jobs.shift()!
@@ -66,9 +76,14 @@ async function search(n=1){
   await Promise.all(Array.from({length:Math.min(4,jobs.length)},work))
 }
 async function enable(){
-  await api('/novel-sources/rules/change',{ids:['wikisource'],enabled:true,generation:props.generation})
+  const ids=sources.value.filter(s=>s.builtin).map(s=>s.id)
+  await api('/novel-sources/rules/change',{ids,enabled:true,generation:props.generation})
   sources.value=await api('/novel-sources')
-  emit('changed');site.value='wikisource';query.value='';await search()
+  emit('changed');site.value=query.value='';await search(1,true)
+}
+function selectSite(){
+  author.value='';status.value=''
+  void search(1,!query.value.trim()&&!site.value)
 }
 async function check(key=''){
   message.value='正在检查目录…'
@@ -96,11 +111,8 @@ watch(()=>[props.section,props.from?.id],async()=>{
       query.value=props.from?.title||''
       sources.value=await api<Source[]>('/novel-sources')
       if(token!==serial)return
-      if(props.from&&enabled.value.length)void search()
-      else if(enabled.value.some(s=>s.id==='wikisource')){
-        const rows=await api<NovelResult[]>('/novel-sources/search',{source:'wikisource',query:''})
-        if(token===serial)results.value=rows
-      }else results.value=[]
+      if(enabled.value.length)void search(1,!props.from)
+      else results.value=[]
     }else if(props.section==='updates')await refresh()
     else{
       await poll()
@@ -128,7 +140,7 @@ defineExpose({refresh})
     <template v-if="section==='discover'">
       <div v-if="from" class="online-message">为《{{from.title}}》查找其他来源。原书来自{{from.source_name}}，进度和笔记单独保留。 <button class="online-link" @click="emit('clear')">退出换源</button></div>
       <form class="novel-search" @submit.prevent="search()">
-        <AppSelect v-model="site" label="搜索来源" :options="options" searchable/>
+        <AppSelect v-model="site" label="搜索来源" :options="options" searchable @change="selectSite"/>
         <input v-model="query" type="search" aria-label="搜索网络小说" placeholder="搜索书名或作者" maxlength="160">
         <button class="primary" :disabled="!enabled.length"><Search/>搜索</button>
       </form>
@@ -139,20 +151,20 @@ defineExpose({refresh})
       <p v-if="pending.length" role="status" class="online-message">正在搜索 {{pending.join('、')}}…</p>
       <div v-if="!enabled.length" class="blank">
         <BookOpen/><h2>{{from?'尚未启用其他来源':'选择你的第一份书源'}}</h2>
-        <p>中文维基文库收录《西游记》《三国演义》《红楼梦》和《儒林外史》。也可导入自己的阅读 3 静态小说规则。</p>
-        <div class="online-actions"><button class="primary" v-if="!from&&!sources.some(s=>s.id==='wikisource'&&s.enabled)" :disabled="running" @click="run(enable)">启用中文维基文库</button><button @click="emit('sources')">导入书源</button></div>
+        <p>内置来源有中文名著、原创奇幻、悬疑故事和日文小说。可在「管理书源」按站启用，或导入阅读 3 静态规则。</p>
+        <div class="online-actions"><button class="primary" v-if="!from&&sources.some(s=>s.builtin)" :disabled="running" @click="run(enable)">启用内置书源</button><button @click="emit('sources')">管理与导入</button></div>
       </div>
-      <h3 v-else-if="grouped.length">{{searched?'搜索结果':'公版经典'}}</h3>
+      <h3 v-else-if="grouped.length">{{searched?'搜索结果':'书源精选'}} · {{grouped.length}} 项</h3>
       <div v-for="[id,list] in grouped" :key="id" class="novel-result">
         <article v-for="r in expanded.includes(id)?list:list.slice(0,1)" :key="r.source+r.url">
-          <div><h3>{{r.title}}</h3><small>{{r.author||'作者未注明'}} · {{r.source_name}}</small></div>
+          <div><h3>{{r.title}}</h3><small>{{r.author&&r.author!==r.source_name?r.author+' · ':''}}{{r.source_name}}</small></div>
           <span v-if="r.updated||r.latest">{{r.latest||r.updated}}</span>
           <button v-if="list.length>1&&r===list[0]" class="online-link" @click="toggle(id)">{{list.length}} 个来源<ChevronUp v-if="expanded.includes(id)"/><ChevronDown v-else/></button>
           <button @click="emit('detail',r)">{{r.book_id?'已入架 · 查看':'查看目录'}}</button>
         </article>
       </div>
       <p v-if="enabled.length&&!pending.length&&!grouped.length" class="blank">{{searched?'没有符合条件的结果，可换个关键词再试。':'输入书名，搜索已启用的书源。'}}</p>
-      <div class="online-actions pager" v-if="searched&&enabled.some(s=>s.kind==='legado')">
+      <div class="online-actions pager" v-if="searched&&canPage">
         <button :disabled="page===1||!!pending.length" @click="search(page-1)">上一页</button><small>第 {{page}} 页</small><button :disabled="!results.length||!!pending.length" @click="search(page+1)">下一页</button>
       </div>
     </template>

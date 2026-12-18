@@ -126,7 +126,7 @@ onMounted(()=>{box.value?.showModal();void run(load)})
         <template v-if="book">
           <div class="novel-about">
             <img v-if="book.id&&book.cover_url" :src="book.cover_url" alt="" @error="($event.target as HTMLImageElement).hidden=true">
-            <div><p>{{book.author||'作者未注明'}} · {{book.source_name}} · {{book.chapter_count}} 章</p>
+            <div><p>{{book.author&&book.author!==book.source_name?book.author+' · ':''}}{{book.source_name}} · {{book.chapter_count}} 章</p>
               <p v-if="book.description">{{book.description}}</p>
               <small v-if="book.id">上次位置 · {{book.current_title}}　已下载 {{book.downloaded}} 章</small>
             </div>

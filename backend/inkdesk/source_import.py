@@ -48,8 +48,11 @@ def create_tables(db):
         id TEXT PRIMARY KEY, data TEXT NOT NULL, priority INTEGER NOT NULL)''')
     db.execute('''CREATE TABLE IF NOT EXISTS source_tests(
         family TEXT NOT NULL, id TEXT NOT NULL, checked TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(family,id))''')
-    db.execute('INSERT OR IGNORE INTO novel_sources VALUES(?,?,0)',
-               (novel_sources.WIKI['id'], dumps(dict(novel_sources.WIKI, enabled=False))))
+    # 已经排过序的自定义书源保持原位，新增内置来源依次排在末尾。
+    for src in novel_sources.BUILTINS.values():
+        db.execute('''INSERT OR IGNORE INTO novel_sources
+                      SELECT ?,?,COALESCE(MAX(priority),-1)+1 FROM novel_sources''',
+                   (src['id'], dumps(dict(src, enabled=False))))
 
 
 def identity(src):
@@ -116,7 +119,7 @@ def register(app, store, *, comic_network=None):
     base = '/api/comics/sources' if comic else '/api/novel-sources'
     table = 'comic_sources' if comic else 'novel_sources'
     family = 'comic' if comic else 'novel'
-    builtin = {item['id'] for item in net.BUILTINS} if comic else {novel_sources.WIKI['id']}
+    builtin = {item['id'] for item in net.BUILTINS} if comic else set(novel_sources.BUILTINS)
 
     def sources(db):
         return {r[0]:json.loads(r[1]) for r in db.execute(f'SELECT id,data FROM {table} ORDER BY priority,rowid')}
@@ -152,7 +155,11 @@ def register(app, store, *, comic_network=None):
             for item in data.items:
                 src = rules.normalize(item.rule, comic)
                 key = known.get(identity(src))
-                if identity(src) in reserved or key and item.action == 'skip':
+                # 同站自定义规则可以独立更新和另存。任何导入都不能覆盖内置记录。
+                if not key and identity(src) in reserved and item.action != 'copy':
+                    skipped += 1
+                    continue
+                if key and item.action == 'skip':
                     skipped += 1
                     continue
                 if item.action == 'copy':

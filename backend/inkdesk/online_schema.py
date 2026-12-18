@@ -43,8 +43,8 @@ def validate(db):
     sources = {}
     for key, raw in db.execute('SELECT id,data FROM novel_sources'):
         source = json.loads(raw)
-        if key == 'wikisource':
-            expected = dict(novel_sources.WIKI, enabled=bool(source.get('enabled')))
+        if key in novel_sources.BUILTINS:
+            expected = dict(novel_sources.BUILTINS[key], enabled=bool(source.get('enabled')))
         else:
             require(str(UUID(key)) == key, '小说来源标识不合法')
             expected = dict(source_rules.normalize(source['rules']), id=key, enabled=bool(source.get('enabled')),
@@ -85,7 +85,7 @@ def validate(db):
 def restore(db):
     for key, raw in list(db.execute('SELECT id,data FROM novel_sources')):
         src = json.loads(raw)
-        src.update(enabled=False, allow_download=key == 'wikisource')
+        src.update(enabled=False, allow_download=novel_sources.BUILTINS.get(key,{}).get('allow_download', False))
         db.execute('UPDATE novel_sources SET data=? WHERE id=?', (dumps(src),key))
     db.execute("UPDATE online_downloads SET status='paused',ticket='' WHERE status IN ('waiting','running')")
     db.execute("UPDATE online_books SET follow=0")

@@ -47,7 +47,7 @@ def create_app(root=None, frontend=None):
         jobs.cancel_all()
         workbench.shutdown()
 
-    app = FastAPI(title='光猫阅读本机接口', version='0.2.0', lifespan=lifespan)
+    app = FastAPI(title='光猫阅读本机接口', version='0.2.1', lifespan=lifespan)
     app.state.backups = backups
     app.state.store, app.state.shutdown = store, shutdown
     app.state.jobs, app.state.ai = jobs, ai
@@ -109,7 +109,7 @@ def create_app(root=None, frontend=None):
 
     @app.get('/api/health', response_model=r.Health)
     def health():
-        return {'app': 'InkDesk', 'version': '0.2.0', 'pid': os.getpid()}
+        return {'app': 'InkDesk', 'version': '0.2.1', 'pid': os.getpid()}
 
     @app.get('/api/bootstrap')
     def bootstrap():

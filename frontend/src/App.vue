@@ -259,7 +259,7 @@ onUnmounted(()=>{
             </div>
             <div class="option-row"><div>漫画联网<small>来源默认关闭。可以在漫画中添加来源、开启订阅和管理离线下载。</small></div>
             <button @click="open('comics')">管理漫画<ArrowRight/></button></div>
-            <div class="option-row"><div>光猫阅读<small>版本 0.2.0　·　Ctrl + 1 至 4 切换主要页面</small></div></div>
+            <div class="option-row"><div>光猫阅读<small>版本 0.2.1　·　Ctrl + 1 至 4 切换主要页面</small></div></div>
           </template>
           <DataPanel v-else-if="settings==='data'" ref="archive" :generation="generation" :root="root" :flush="flush" @restored="afterRestore"/>
           <div class="embedded-models" v-else><ModelSettings ref="config" :generation="generation"/></div>

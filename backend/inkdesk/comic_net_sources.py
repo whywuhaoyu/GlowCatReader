@@ -14,6 +14,8 @@ import httpx
 from lxml import etree, html
 from PIL import Image
 
+from . import comic_catalogs
+
 PEPPER = 'https://www.peppercarrot.com/'
 BUILTINS = [
     dict(id='pepper', name='小辣椒与萝卜头', kind='pepper', url=PEPPER,
@@ -39,13 +41,14 @@ BUILTINS = [
          author='佐藤秀峰', language='日文', region='日漫', note='《向黑杰克问好》 · 日文与英文 · ZIP 内含 PDF',allow_download=True),
     dict(id='wolf', name='Von Allan', kind='wolf', url='https://wolfs-head.vonallan.com/p/free-wolfs-head-digital-comics.html',
          author='Von Allan', language='英文', note='Wolf’s Head · 作者公开的 CBZ 整卷漫画', domains='archive.org',allow_download=True),
+    *comic_catalogs.CATALOGS,
 ]
 for _source in BUILTINS:
     _source.setdefault('region', '欧美漫画')
     _source.setdefault('language', '简体中文')
     _source.setdefault('allow_download', True)
 BUILTIN_MAP = {s['id']: s for s in BUILTINS}
-SERIES = set(BUILTIN_MAP) - {'wolf','densho'}
+SERIES = {'pepper', 'commons', 'xkcd-cn', 'xkcd-tw', 'xkcd', 'ndl', 'sss', 'browserling'}
 ARCHIVES = {'.zip', '.cbz', '.rar', '.cbr', '.7z', '.cb7', '.pdf'}
 IMAGES = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
 KNOWN_MIME = {'application/zip': '.zip', 'application/pdf': '.pdf', 'application/vnd.comicbook+zip': '.cbz',
@@ -176,7 +179,7 @@ def request(source, url, limit=MAX_META, *, method='GET', output=None, progress=
                         raise ValueError('请在来源设置中填写此服务器的密钥')
                     url = url.replace('{token}', token)
                 ip = resolve_host(host, port, same and source.get('lan', False))
-                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.0 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
+                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.1 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
                 if method == 'PROPFIND':
                     headers['Depth'] = '1'
                 auth = None
@@ -346,10 +349,24 @@ def discover(source, query='', folder=''):
         return extract(source, url, 'results')
     if kind == 'direct':
         return [entry(source['name'], base, 'file')]
-    if kind == 'legado':
+    if kind == 'weicomic':
+        from . import weicomic
+        return weicomic.search(source, query)
+    if kind == 'bh3':
+        rows = comic_catalogs.bh3_entries(source)
+    elif kind == 'legado':
         from . import source_rules
-        return source_rules.search(source,query)
-    if kind in SERIES:
+        if source.get('id') not in BUILTIN_MAP:
+            return source_rules.search(source, query)
+        if source.get('id') == 'comicutopia':
+            rows = comic_catalogs.utopia_entries(source)
+        elif source.get('title'):
+            rows = [entry(source['title'], base, author=source['author'])]
+        else:
+            rows = source_rules.search(source)
+            for row in rows:
+                row.setdefault('author', source.get('author', ''))
+    elif kind in SERIES:
         rows = [entry(source.get('title',source['name']), base, author=source['author'])]
     elif kind in ('wolf','densho'):
         from .comic_open import files
@@ -361,9 +378,16 @@ def discover(source, query='', folder=''):
 
 def episodes(source, item):
     url = item['url']
+    if source['kind'] == 'weicomic':
+        from . import weicomic
+        return weicomic.episodes(source, item)
+    if source['kind'] == 'bh3':
+        return comic_catalogs.bh3_entries(source, item)
     if source['kind'] == 'legado':
         from . import source_rules
         info,toc,node = source_rules.book_info(source,item)
+        if source.get('id') == 'comicutopia' and info.get('author'):
+            info['author'] = info['author'].lstrip('：: ')
         item.update({k:v for k,v in info.items() if k in ('author','description','title')})
         return source_rules.chapters(source,toc,node)
     if source['kind'] in SERIES - {'pepper','xkcd'}:
@@ -408,6 +432,11 @@ def episodes(source, item):
 
 def image_urls(source, episode):
     url = episode['url']
+    if source['kind'] == 'bh3':
+        return comic_catalogs.bh3_images(source, episode)
+    if source['kind'] == 'weicomic' and episode.get('mode') == 'weicomic':
+        from . import weicomic
+        return weicomic.images(source, episode)
     if episode.get('images'):
         return episode['images']
     mode = episode.get('mode')

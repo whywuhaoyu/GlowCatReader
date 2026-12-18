@@ -52,13 +52,15 @@ $env:INKDESK_DATA = "$run\demo"
 
 ## 4. 生成发行附件
 
+生成安装程序时需另装 NSIS 3 并指定 makensis.exe 的路径。省略 --makensis 时只打包便携版和对应的清单、校验文件。
+
 ```powershell
 git status --short
-& $python scripts/package.py $stage "$run\release"
+& $python scripts/package.py $stage "$run\release" --makensis (Get-Command makensis.exe).Source
 Get-FileHash "$run\release\*.zip" -Algorithm SHA256
 ```
 
-从目标提交的干净检出构建，核对版本、源码提交和测试结果后再打包。产物为 Windows x64 ZIP、逐文件 `manifest.json` 和 `SHA256SUMS.txt`，三个文件均带产品名和版本。打包器逐项复读 ZIP 检查摘要。发行目录中不要放本机 `.env`、数据库、缓存或用户资料。
+从目标提交的干净检出构建，核对版本、源码提交和测试结果后再打包。产物为 Windows x64 安装程序、ZIP 便携包、逐文件清单和 SHA-256 校验文件，文件名均带产品名和版本。安装程序使用已复核的 ZIP 内容。可用 /S /D=绝对路径 静默安装到空目录，静默模式不写开始菜单。打包器逐项复读 ZIP 检查摘要。发行目录中不要放本机 `.env`、数据库、缓存或用户资料。
 
 ## 排查
 

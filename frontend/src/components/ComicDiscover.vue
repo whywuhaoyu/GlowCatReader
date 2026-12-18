@@ -42,6 +42,18 @@ const archiveFor=(id:string)=>id?archives.find(a=>a.source===id):undefined
 const packs=computed(()=>archives.filter(a=>filter(a.region,a.language)&&matches(a.title,a.type,a.by,a.language)))
 const shown=computed(()=>rows.value.filter(r=>filter(r.region,r.language)&&
   (mode.value!=='光猫直读'||r.mode!=='file')&&(mode.value!=='整卷下载'||r.mode==='file'||r.mode==='folder')))
+// 发现首页给每个来源相同的展示空间。选站、检索或打开子目录时保留完整列表。
+const highlights=computed(()=>{
+  const counts=new Map<string,number>()
+  const preview=shown.value.filter(row=>{
+    if(searching.value||selected.value||folder.value)return true
+    const n=(counts.get(row.source)||0)+1
+    counts.set(row.source,n)
+    return n<=3
+  })
+  const more=Array.from(counts).filter(([,count])=>count>3)
+  return {preview,more}
+})
 const folder=ref(''),parents=ref<{url:string;name:string}[]>([]),folderTitle=ref('')
 const searching=ref(false),volumeList=ref(false)
 const catalog=computed(()=>!selected.value&&mode.value==='全部')
@@ -118,7 +130,8 @@ async function find(automatic=false,path?:string,retry=''){
         if(res.error)throw Error(res.error)
         delete errors.value[key]
         rows.value=rows.value.filter(r=>r.source!==key).concat(res.items)
-        rows.value.sort((a,b)=>sources.value.findIndex(s=>s.id===a.source)-sources.value.findIndex(s=>s.id===b.source))
+        const order=new Map(sources.value.map((s,i)=>[s.id,i]))
+        rows.value.sort((a,b)=>(order.get(a.source)??0)-(order.get(b.source)??0))
       }catch(e){if(index===seq)errors.value[key]=friendlyError(e)}
       finally{if(index===seq)pending.value=pending.value.filter(id=>id!==key)}
     }
@@ -228,11 +241,16 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
     </div>
     <div v-if="folder" class="online-actions"><button @click="prior"><ArrowLeft/>返回</button>{{folderTitle}}</div>
     <section v-if="shown.length||searching" class="discovery-block">
-      <div class="discover-heading"><h2>{{searching?(selected?source(selected)?.name:'搜索结果'):(mode==='全部'?'最近更新':'光猫直读')}}</h2>
+      <div class="discover-heading"><h2>{{searching?(selected?source(selected)?.name:'搜索结果'):(mode==='全部'?'直读精选':'光猫直读')}}</h2>
         <button v-if="searching" @click="tab('全部')">返回发现</button>
         <button v-else @click="emit('updates')">查看追更</button></div>
+      <div v-if="highlights.more.length" class="online-actions more-sources">
+        <button v-for="[id,count] in highlights.more" :key="id" @click="browse(id)">
+          {{source(id)?.name}} · 全部 {{count}} 部<ChevronRight/>
+        </button>
+      </div>
       <div class="discover-grid">
-        <article v-for="r in shown" :key="r.source+' '+r.url">
+        <article v-for="r in highlights.preview" :key="r.source+' '+r.url">
           <button class="mini-cover" :aria-label="'查看 '+r.title" @click="run(()=>open(r))" :disabled="busy">
             <img v-if="r.cover" :src="r.cover" loading="lazy" alt=""/>
             <FolderOpen v-else-if="r.mode==='folder'"/><BookOpen v-else/>
@@ -240,6 +258,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
           <div class="result-text">
             <strong :title="r.title">{{r.title}}</strong>
             <small :title="r.author">{{r.source_name}} · {{r.language||'自定义'}}{{r.size?' · '+size(r.size):''}}</small>
+            <small v-if="r.author&&r.author!==r.source_name&&!r.latest" :title="r.author">{{r.author}}</small>
             <small v-if="r.latest" :title="r.latest">最新 · {{r.latest}}</small>
             <div class="online-actions">
               <button class="online-link" :disabled="busy" @click="run(()=>open(r))">{{state(r)}}</button>
@@ -330,6 +349,8 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
 .discover .load-status{padding-top:10px}
 .discover .load-status small{overflow-wrap:anywhere}
 .discovery-block{padding:22px 0 30px}
+.more-sources{margin-bottom:18px}
+.more-sources svg{width:15px;height:15px}
 .discovery-block+.discovery-block{border-top:1px solid var(--ui-line)}
 .discover-heading{justify-content:space-between;margin-bottom:15px}
 .discover-heading h2{font-size:16px;font-weight:600;line-height:1.45;margin:0}
