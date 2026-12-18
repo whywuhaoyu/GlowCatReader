@@ -189,6 +189,8 @@ class Backups:
                     issues = validate_book_archive(snapshot_db, files, allow_damaged=allow_preservation)
                     from .comics import validate_comic_archive
                     validate_comic_archive(snapshot_db, files)
+                    from .online_schema import validate as validate_online
+                    validate_online(snapshot_db)
                     linked_chapters = copied_chapters = 0
                     if snapshot_db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='comic_chapters'").fetchone():
                         linked_chapters, copied_chapters = snapshot_db.execute(
@@ -269,6 +271,8 @@ class Backups:
                     create_book_tables(db)
                     from .comics import create_comic_tables
                     create_comic_tables(db)
+                    from . import online_schema
+                    online_schema.create_tables(db)
                     interrupt_book_questions(db)
                     # 外部任务不是备份资产；恢复后的库不续接旧代次的推理结果。
                     db.execute('UPDATE workbench_questions SET remote_id=NULL,instance_id=NULL')
@@ -284,7 +288,8 @@ class Backups:
                     from .comic_network import restore_network
                     with closing(sqlite3.connect(self.store.database.as_uri() + '?mode=ro', uri=True)) as previous_db:
                         unconfirmed = restore_local(db, previous_db)
-                        restore_network(db, previous_db)
+                    restore_network(db)
+                    online_schema.restore(db)
                     db.commit()
                 for folder in ['assets', 'imports', 'journal']:
                     (new_directory / folder).mkdir(exist_ok=True)

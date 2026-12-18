@@ -1,6 +1,6 @@
 [package]
-name = "inkdesk"
-version = "0.1.0"
+name = "glowcatreader"
+version = "0.2.0"
 description = "光猫阅读"
 edition = "2021"
 build = "build.rs"

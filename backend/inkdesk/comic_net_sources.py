@@ -18,9 +18,34 @@ PEPPER = 'https://www.peppercarrot.com/'
 BUILTINS = [
     dict(id='pepper', name='小辣椒与萝卜头', kind='pepper', url=PEPPER,
          author='David Revoy', note='简体中文 · CC BY 4.0 · www.peppercarrot.com'),
+    dict(id='commons', name='维基共享资源', kind='commons', url='https://commons.wikimedia.org/',
+         title='民国漫画期刊集粹', region='国漫', language='繁体中文', domains='upload.wikimedia.org,thumb.wikimedia.org',
+         author='民国漫画期刊集粹', note='中文历史期刊 · 仅收录文件页标为公有领域的卷册', allow_download=True),
+    dict(id='xkcd-cn', name='XKCD 简中译站', kind='xkcd-cn', url='https://xkcd.com.cn/', domains='imgs.xkcd.com.cn',
+         author='Randall Munroe', note='xkcd.com.cn · 原作 xkcd.com · CC BY-NC 2.5', allow_download=True),
+    dict(id='xkcd-tw', name='XKCD 繁中译站', kind='xkcd-tw', url='https://xkcd.tw/', language='繁体中文',
+         author='Randall Munroe · CQD 译', note='xkcd.tw · 原作 xkcd.com · 仅在线阅读', allow_download=False),
     dict(id='xkcd', name='XKCD 中文站', kind='xkcd', url='https://xkcd.in/',
-         author='Randall Munroe', note='最近更新 · 中文翻译 · CC BY-NC 2.5 · xkcd.in'),
+         author='Randall Munroe', note='CC BY-NC 2.5 · xkcd.in · 证书失效时请选简中或繁中译站'),
+    dict(id='ndl', name='日本国会图书馆', kind='ndl', url='https://dl.ndl.go.jp/api/iiif/851653/manifest.json',
+         title='北斎漫画 · 第八编', author='葛饰北斋', region='日漫', language='日文',
+         note='国立国会図書館 · IIIF 公开图页 · 仅在线阅读', allow_download=False),
+    dict(id='sss', name='SSS 公开订阅', kind='sss', url='https://taddy.org/feeds/sss/comicseries/ffccf57d-0959-4eef-90dc-a8fe1c402deb',
+         title='Infinite Colours', author='Infinite Colours · SSS', language='英文', domains='ay1.taddy.org,ax1.taddy.org',
+         note='由 Taddy 分发 · 版权归原作者 · 原图在线阅读，不提供下载',allow_download=False),
+    dict(id='browserling', name='Browserling 漫画', kind='browserling', url='https://comic.browserling.com/',
+         author='Browserling', language='英文', note='程序员与技术幽默 · comic.browserling.com · 在线阅读',allow_download=False),
+    dict(id='densho', name='電書バト', kind='densho', url='https://densho810.com/free/',
+         author='佐藤秀峰', language='日文', region='日漫', note='《向黑杰克问好》 · 日文与英文 · ZIP 内含 PDF',allow_download=True),
+    dict(id='wolf', name='Von Allan', kind='wolf', url='https://wolfs-head.vonallan.com/p/free-wolfs-head-digital-comics.html',
+         author='Von Allan', language='英文', note='Wolf’s Head · 作者公开的 CBZ 整卷漫画', domains='archive.org',allow_download=True),
 ]
+for _source in BUILTINS:
+    _source.setdefault('region', '欧美漫画')
+    _source.setdefault('language', '简体中文')
+    _source.setdefault('allow_download', True)
+BUILTIN_MAP = {s['id']: s for s in BUILTINS}
+SERIES = set(BUILTIN_MAP) - {'wolf','densho'}
 ARCHIVES = {'.zip', '.cbz', '.rar', '.cbr', '.7z', '.cb7', '.pdf'}
 IMAGES = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
 KNOWN_MIME = {'application/zip': '.zip', 'application/pdf': '.pdf', 'application/vnd.comicbook+zip': '.cbz',
@@ -33,10 +58,14 @@ def digest(s):
     return sha256(s.encode('utf-8')).hexdigest()
 
 
+def credential_path(root, source):
+    key = digest(source.get('id', '') + '\n' + source['url'])
+    return root / 'runtime' / ('comic-' + key + '.bin')
+
+
 def credential(root, source, new=None):
     """只向同一来源同一地址提供本机用户凭据。凭据不在数据库或备份内。"""
-    key = digest(source.get('id', '') + '\n' + source['url'])
-    path = root / 'runtime' / ('comic-' + key + '.bin')
+    path = credential_path(root,source)
     if new is None and not path.is_file():
         return {}
     if not hasattr(ctypes, 'windll'):
@@ -68,6 +97,8 @@ def origin(url):
         if (addr.scheme not in ('http', 'https') or not addr.hostname or addr.username is not None
                 or '\\' in url or any(ord(c) < 32 for c in url) or '%' in addr.hostname):
             raise ValueError
+        if addr.port == 0:
+            raise ValueError
         return addr.scheme, addr.hostname, addr.port or (443 if addr.scheme == 'https' else 80)
     except (TypeError, ValueError, AttributeError):
         raise ValueError('请输入有效的 HTTP 或 HTTPS 地址，不要在地址中填写账号密码') from None
@@ -81,8 +112,8 @@ def validate_source(data):
     base = origin(url)
     if len(url) > 4096 or not str(data.get('name', '')).strip():
         raise ValueError('请填写来源名称和有效的站点地址')
-    if re.search(r'(?i)[?&](token|api[_-]?key|password|secret|auth|signature)=([^&]+)', url.replace('{token}', '')):
-        raise ValueError('密钥请改用 {token} 占位符，在密钥栏单独填写')
+    from .source_rules import check_address, reject_dynamic
+    check_address(url,placeholder=True)
     lan = bool(data.get('lan')) and kind in ('opds', 'webdav')
     if base[0] == 'http' and not lan:
         raise ValueError('公网来源必须使用 HTTPS，局域网仅支持手动添加的个人服务器')
@@ -93,11 +124,16 @@ def validate_source(data):
     if not isinstance(rules, dict) or len(json.dumps(rules)) > 24000:
         raise ValueError('站点规则需要 JSON 对象，且不能超过 24 KB')
     if kind == 'site':
+        reject_dynamic(rules)
+        fields = {'format','search','results','resultsTitle','resultsUrl','title','author','description',
+                  'chapters','chaptersTitle','chaptersUrl','images','imagesUrl','reverse'}
+        rules = {k:v for k,v in rules.items() if k in fields}
         for field in ('search', 'results', 'chapters', 'images'):
             if field not in rules or not isinstance(rules[field], str):
                 raise ValueError(f'书源规则缺少 {field}')
         if any(not isinstance(v, (str, bool)) for v in rules.values()):
             raise ValueError('规则仅接受文本提取路径和开关')
+        check_address(urljoin(url,rules['search'].replace('{query}','sample')),placeholder=True)
     return dict(kind=kind, name=str(data['name']).strip()[:90], url=url, domains=','.join(domains),
                 lan=lan, rules=rules, enabled=bool(data.get('enabled', True)))
 
@@ -106,7 +142,7 @@ def resolve_host(host, port, lan):
     try:
         answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        raise ValueError('无法解析漫画源地址，请检查网络和域名') from None
+        raise ValueError('无法解析来源地址，请检查网络和域名') from None
     for item in sorted(answers, key=lambda a: a[0] != socket.AF_INET):
         ip = ipaddress.ip_address(item[4][0])
         if ip.is_multicast or ip.is_unspecified or ip.is_link_local or ip.is_loopback or ip.is_reserved:
@@ -126,16 +162,21 @@ def request(source, url, limit=MAX_META, *, method='GET', output=None, progress=
     try:
         with httpx.Client(timeout=httpx.Timeout(18, connect=8), trust_env=False) as client:
             for _ in range(5):
+                if source.get('_guard'):
+                    source['_guard']()
                 scheme, host, port = target = origin(url)
                 same = target == base
-                if not same and (scheme != 'https' or port != 443 or host not in source.get('domains', '').split(',')):
+                archive_host = source.get('kind') == 'wolf' and host.endswith('.archive.org')
+                if not same and (scheme != 'https' or port != 443 or (not archive_host and host not in source.get('domains', '').split(','))):
                     raise ValueError('该链接不在来源允许的域名内，请检查图片域名设置')
+                if not same and token and (token in url or secrets['token'] in unquote(url)):
+                    raise ValueError('跨站跳转不能携带来源密钥')
                 if '{token}' in url:
                     if not same or not token:
                         raise ValueError('请在来源设置中填写此服务器的密钥')
                     url = url.replace('{token}', token)
                 ip = resolve_host(host, port, same and source.get('lan', False))
-                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'InkDesk comic reader', 'Accept-Encoding': 'identity'}
+                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.0 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
                 if method == 'PROPFIND':
                     headers['Depth'] = '1'
                 auth = None
@@ -144,16 +185,24 @@ def request(source, url, limit=MAX_META, *, method='GET', output=None, progress=
                 elif same and token and '{token}' not in source['url']:
                     headers['Authorization'] = 'Bearer ' + secrets['token']
                 pinned = httpx.URL(url).copy_with(host=ip)
+                # 请求使用固定解析地址，同一 IP 可能对应多个域名。域名间不共享 HTTP 会话。
+                if not same:
+                    client.cookies.clear()
                 with client.stream(method, pinned, headers=headers, auth=auth,
                                    extensions={'sni_hostname': host}) as response:
                     if response.is_redirect and response.headers.get('location'):
                         url = urljoin(url, response.headers['location'])
                         continue
                     if not 200 <= response.status_code < 300:
-                        raise ValueError(f'漫画源响应 HTTP {response.status_code}，请检查访问权限或来源地址')
-                    total = int(response.headers.get('content-length', '0') or 0)
+                        raise ValueError(f'来源响应 HTTP {response.status_code}，请检查访问权限或来源地址')
+                    length = response.headers.get('content-length','0')
+                    if not length.isdigit() or len(length)>16:
+                        raise ValueError('来源返回的文件大小无效')
+                    total = int(length)
                     if total > limit:
                         raise ValueError('远程内容超过允许大小，请通过本地导入')
+                    if method == 'HEAD':
+                        return dict(size=total,mime=response.headers.get('content-type','').split(';')[0])
                     sink = output or BytesIO()
                     received, start = 0, time.monotonic()
                     for block in response.iter_bytes(65536):
@@ -164,9 +213,13 @@ def request(source, url, limit=MAX_META, *, method='GET', output=None, progress=
                         if progress:
                             progress(received, total)
                     return sink.getvalue() if not output else response.headers.get('content-type', '').split(';')[0]
-    except (httpx.HTTPError, OSError, UnicodeError):
-        raise ValueError('连接漫画源失败，请检查地址、网络、证书或磁盘空间') from None
-    raise ValueError('漫画源重定向次数过多')
+    except httpx.TimeoutException:
+        raise ValueError('连接或读取来源超时，请稍后重试') from None
+    except (httpx.HTTPError, OSError, UnicodeError) as e:
+        if 'CERTIFICATE_VERIFY_FAILED' in str(e):
+            raise ValueError('站点证书验证失败，请检查证书有效期或在官网核对') from None
+        raise ValueError('连接来源失败，请检查地址、网络、证书或磁盘空间') from None
+    raise ValueError('来源重定向次数过多')
 
 
 def verify_image(data):
@@ -293,15 +346,29 @@ def discover(source, query='', folder=''):
         return extract(source, url, 'results')
     if kind == 'direct':
         return [entry(source['name'], base, 'file')]
-    if kind in ('pepper', 'xkcd'):
-        rows = [entry(source['name'], base, author=source['author'])]
+    if kind == 'legado':
+        from . import source_rules
+        return source_rules.search(source,query)
+    if kind in SERIES:
+        rows = [entry(source.get('title',source['name']), base, author=source['author'])]
+    elif kind in ('wolf','densho'):
+        from .comic_open import files
+        rows = files(source)
     else:
         rows = catalog(source, folder or base)
-    return [i for i in rows if query.casefold() in (i['title'] + i.get('author', '')).casefold() or i['mode'] == 'folder']
+    return [i for i in rows if query.casefold() in (i['title'] + i.get('author', '') + source['name']).casefold() or i['mode'] == 'folder']
 
 
 def episodes(source, item):
     url = item['url']
+    if source['kind'] == 'legado':
+        from . import source_rules
+        info,toc,node = source_rules.book_info(source,item)
+        item.update({k:v for k,v in info.items() if k in ('author','description','title')})
+        return source_rules.chapters(source,toc,node)
+    if source['kind'] in SERIES - {'pepper','xkcd'}:
+        from .comic_open import series
+        return series(source)
     if source['kind'] == 'pepper':
         info = json.loads(request(source, PEPPER + '0_sources/episodes.json'))
         doc = html.fromstring(request(source, PEPPER + 'cn/webcomics/peppercarrot.html').decode('utf-8'))
@@ -344,6 +411,15 @@ def image_urls(source, episode):
     if episode.get('images'):
         return episode['images']
     mode = episode.get('mode')
+    if mode == 'legado':
+        from . import source_rules
+        return source_rules.body(source,url,comic=True)
+    if mode in ('xkcd-cn','xkcd-tw'):
+        from .comic_open import xkcd_images
+        return xkcd_images(source,url)
+    if mode == 'commons':
+        from .comic_open import commons_images
+        return commons_images(episode)
     if mode == 'stream':
         return [url.replace('{pageNumber}', str(i)).replace('{maxWidth}', '2400').replace('{maxHeight}', '4000')
                 for i in range(episode['count'])]

@@ -15,6 +15,7 @@ import {revealItem,useShelfLayout} from '../shelf_layout'
 import ComicReader from './ComicReader.vue'
 import ComicImport from './ComicImport.vue'
 import ComicStorage from './ComicStorage.vue'
+import {activePlatform} from '../platforms'
 import ComicNetwork from './ComicNetwork.vue'
 import ComicDetail from './ComicDetail.vue'
 import ComicBatchDialog from './ComicBatchDialog.vue'
@@ -347,7 +348,7 @@ async function locateTrash(id:string){
   row?.scrollIntoView({block:'center'});row?.querySelector<HTMLButtonElement>('.cm-restore')?.focus({preventScroll:true})
 }
 function shortcuts(e:KeyboardEvent){
-  if(e.defaultPrevented||e.isComposing||reading.value||modal.value||batch.value||document.querySelector('.settings-open,[aria-modal="true"],dialog[open]'))return
+  if(activePlatform.value||e.defaultPrevented||e.isComposing||reading.value||modal.value||batch.value||document.querySelector('.settings-open,[aria-modal="true"],dialog[open]'))return
   detailPane.value?.shortcuts(e)
   if(e.defaultPrevented)return
   if(e.target===findInput.value&&e.key==='Escape'&&q.value){e.preventDefault();q.value='';return}
@@ -408,7 +409,7 @@ defineExpose({flush:async()=>{await reader.value?.flush()}})
     <button v-if="lastMove&&tab==='shelf'&&!detail" :disabled="busy" @click="undoOrganization">撤销上次整理</button>
   </div>
   <ComicDetail v-if="detail" ref="detailPane" :comic="detail" @back="back" @read="(ch?:string,p?:number,o?:number)=>read(detail.id,ch,p,o)" @edit="edit" @rescan="showImport(undefined,undefined,'',detail.id)" @relink="relink(detail.id)" @refresh="refresh" @notice="notify"/>
-  <ComicNetwork v-if="tab!=='shelf'" v-show="!detail" :tab="tab" :library="data" @refresh="refresh" @open="open" @read="read" @trash="locateTrash"/>
+  <ComicNetwork v-if="tab!=='shelf'" v-show="!detail" @manage="switchTab('sources')" @updates="switchTab('updates')" @downloads="switchTab('downloads')" @import="showImport()" :tab="tab" :library="data" @refresh="refresh" @open="open" @read="read" @trash="locateTrash"/>
   <div v-else v-show="!detail" class="cm-layout">
     <Teleport to="#shelf-navigation" :disabled="!useRail">
     <aside v-show="!detail&&!reading" class="cm-aside library-nav" :class="{'shelf-dock':useRail}" aria-label="漫画空间"

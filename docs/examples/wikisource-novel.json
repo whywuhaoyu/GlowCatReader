@@ -1,0 +1,19 @@
+{
+  "bookSourceName": "中文维基文库 · 西游记示例",
+  "bookSourceUrl": "https://zh.wikisource.org/",
+  "bookSourceType": 0,
+  "searchUrl": "/wiki/Author:吳承恩",
+  "ruleSearch": {
+    "bookList": "#mw-content-text a[title=\"西遊記\"]",
+    "name": "text",
+    "bookUrl": "href"
+  },
+  "ruleToc": {
+    "chapterList": "@xpath://*[@id=\"mw-content-text\"]//a[contains(@title,\"西遊記/第\")]",
+    "chapterName": "text",
+    "chapterUrl": "href"
+  },
+  "ruleContent": {
+    "content": "@css:#mw-content-text .mw-parser-output > p"
+  }
+}

@@ -37,6 +37,9 @@ def main():
     app = create_app(args.data, args.frontend)
     logging.basicConfig(filename=str(Path(args.data) / 'logs' / 'application.log'), encoding='utf-8', level=logging.INFO,
                         format='%(asctime)s %(levelname)s %(message)s')
+    # HTTP 客户端的 INFO 日志会包含搜索词、作品地址或个人服务器参数。
+    logging.getLogger('httpx').setLevel(logging.WARNING)
+    logging.getLogger('httpcore').setLevel(logging.WARNING)
     # Windows 选择 Selector 循环，避免视频连接取消后 Proactor 清理异常阻塞正常退出。
     server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=actual_port, log_config=None, access_log=False,
                                          loop='asyncio:SelectorEventLoop' if os.name == 'nt' else 'auto'))

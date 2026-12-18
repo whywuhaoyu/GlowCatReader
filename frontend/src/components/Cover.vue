@@ -96,7 +96,7 @@ const rows=computed(()=>chars.value.length>6?Math.ceil(chars.value.length/2):cha
         <span class="ink-cover-title" :style="{color:colors[1]}">{{title}}</span>
       </foreignObject>
       <foreignObject x="18" y="213" width="145" height="28">
-        <span class="ink-cover-author" :style="{color:colors[1]}">{{book.author||book.format.toUpperCase()}}</span>
+        <span class="ink-cover-author" :style="{color:colors[1]}">{{book.author||book.source_name||book.format.toUpperCase()}}</span>
       </foreignObject>
     </svg>
   </span>

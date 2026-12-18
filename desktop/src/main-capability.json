@@ -21,6 +21,7 @@
     "allow-pick-font-file",
     "allow-list-system-fonts",
     "allow-open-web-link",
+    "allow-platform-tab",
     "allow-open-data",
     "allow-storage-info",
     "allow-open-storage-location",

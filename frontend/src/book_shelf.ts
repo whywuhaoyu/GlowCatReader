@@ -9,7 +9,7 @@ export const statusOptions=[{value:'want',label:'想读'},{value:'reading',label
 export const sorts=[
   {value:'recent',label:'最近阅读'},{value:'created',label:'导入时间'},{value:'title',label:'书名'},
   {value:'author',label:'作者'},{value:'progress',label:'阅读进度'},{value:'duration',label:'阅读时长'},
-  {value:'chapter',label:'章节数'},{value:'category',label:'分类'},{value:'group',label:'分组'},{value:'format',label:'格式'}
+  {value:'chapter',label:'章节数'},{value:'category',label:'分类'},{value:'group',label:'分组'},{value:'format',label:'格式'},{value:'source',label:'来源'}
 ]
 export const normalize=(text:string)=>text.toLocaleLowerCase().replace(/[\s《》]/g,'')
 export const recentTime=(b:Book)=>b.last_opened_at>b.state.updated_at?b.last_opened_at:b.state.updated_at||b.last_opened_at||''
@@ -85,7 +85,10 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
   })
   const fields=computed<Record<string,Filter>>(()=>({
     status:{label:'阅读状态',options:statusOptions,get:b=>[b.status]},
-    format:{label:'文件格式',options:['txt','epub','pdf'].map(value=>({value,label:value.toUpperCase()})),get:b=>[b.format]},
+    format:{label:'文件格式',options:['txt','epub','pdf','web'].map(value=>({value,label:value==='web'?'网络小说':value.toUpperCase()})),get:b=>[b.format]},
+    source:{label:'来源',options:[{value:'local',label:'本地图书'},{value:'web',label:'网络书源'},{value:'offline',label:'已下载'},{value:'fresh',label:'有新章节'},
+      ...Array.from(new Map([...books.value,...trashBooks.value].filter(b=>b.source_id).map(b=>[b.source_id!,b.source_name!]))).map(([value,label])=>({value,label}))],
+      get:b=>b.source_id?['web',b.source_id,...(b.downloaded?['offline']:[]),...(b.fresh?['fresh']:[])]:['local']},
     category:{label:'书籍分类',options:categoryOptions.value,get:b=>b.category_id?ancestors(b.category_id).map(c=>c.id):['']},
     group:{label:'书籍分组',options:[{value:'',label:'未分组'},...groups.value.map(g=>({value:g.id,label:g.name}))],get:b=>b.group_ids.length?b.group_ids:['']},
     progress:{label:'阅读进度',options:['未开始','未读完','已完成'].map(label=>({value:label,label})),get:b=>[b.progress>=100?'已完成':b.progress>0?'未读完':'未开始']},
@@ -97,7 +100,7 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
   const chips=computed(()=>Object.entries(fields.value).flatMap(([key,f])=>f.options.filter(o=>filters.value[key]?.includes(o.value)).map(o=>({key,...o}))))
   const recent=computed(()=>books.value.filter(b=>b.status==='reading'&&recentTime(b)&&!marked(b,'paused')).sort((a,b)=>recentTime(b).localeCompare(recentTime(a))))
   const added=computed(()=>books.value.filter(b=>timeBands(b.created_at).includes('7')))
-  const duplicates=computed(()=>duplicateSets(books.value).flat())
+  const duplicates=computed(()=>duplicateSets(books.value.filter(b=>!b.source_id)).flat())
   const activeGroup=computed(()=>groups.value.find(g=>g.id===selectedGroup.value))
   const visible=computed(()=>{
     const q=normalize(search.value),cat=selectedCategory.value,group=selectedGroup.value
@@ -108,11 +111,11 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
       if((tag==='favorite'||tag==='later'||tag==='paused')&&!marked(b,tag))return false
       if(cat!=='all'&&!(cat==='unclassified'?!b.category_id:direct.value?b.category_id===cat:ancestors(b.category_id).some(c=>c.id===cat)))return false
       if(group!=='all'&&!(group==='ungrouped'?!b.group_ids.length:b.group_ids.includes(group)))return false
-      if(q&&![b.title,b.author,b.format,categoryName(b.category_id),groupNames(b)].some(t=>normalize(t).includes(q)))return false
+      if(q&&![b.title,b.author,b.format,b.source_name||'本地图书',categoryName(b.category_id),groupNames(b)].some(t=>normalize(t).includes(q)))return false
       return checks.every(([key,options])=>fields.value[key].get(b).some(v=>options.includes(v)))
     })
     const key=sort.value==='recent'&&shelf.value==='added'?'created':sort.value
-    const value=(b:Book)=>key==='duration'?b.duration_seconds:key==='created'?b.created_at:key==='chapter'?b.chapter_count:key==='category'?categoryName(b.category_id):key==='group'?groupNames(b):key==='recent'?(showTrash.value?b.removed_at||'':recentTime(b)):b[key as 'title'|'author'|'format'|'progress']
+    const value=(b:Book)=>key==='source'?b.source_name||'本地图书':key==='duration'?b.duration_seconds:key==='created'?b.created_at:key==='chapter'?b.chapter_count:key==='category'?categoryName(b.category_id):key==='group'?groupNames(b):key==='recent'?(showTrash.value?b.removed_at||'':recentTime(b)):b[key as 'title'|'author'|'format'|'progress']
     const collator=new Intl.Collator('zh-CN',{numeric:true})
     return list.sort((a,b)=>{
       if(!showTrash.value&&marked(a,'pin')!==marked(b,'pin'))return marked(a,'pin')?-1:1
@@ -121,7 +124,7 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
     })
   })
   function setSort(key:string){
-    direction.value=key===sort.value?(direction.value==='asc'?'desc':'asc'):['title','author','format','category','group'].includes(key)?'asc':'desc'
+    direction.value=key===sort.value?(direction.value==='asc'?'desc':'asc'):['title','author','format','category','group','source'].includes(key)?'asc':'desc'
     sort.value=key
   }
   function resetFilters(){filters.value={};search.value='';direct.value=false}

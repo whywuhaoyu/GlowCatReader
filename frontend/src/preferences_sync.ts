@@ -2,6 +2,7 @@
 import {api} from './api'
 
 const SYNCED_KEYS = [
+  'inkdesk.platforms',
   'inkdesk.shelf.markers',
   'inkdesk.shelf.view',
   'inkdesk.shelf.density',
@@ -19,14 +20,27 @@ const SYNCED_KEYS = [
 
 let flushTimer: ReturnType<typeof setTimeout> | undefined
 const pending = new Map<string, unknown>()
+let saving: Promise<void> | undefined
 
-export async function hydratePreferencesFromDatabase(): Promise<boolean> {
+/** 启动时补齐本地偏好，恢复书库时以目标备份中的官网目录为准。
+ * @param restoring 是否刚切换到恢复后的书库
+ * @return 是否用数据库中的值补齐了缺失的本地偏好
+ * @author why
+ * @date 2026/12/18
+ */
+export async function hydratePreferencesFromDatabase(restoring=false): Promise<boolean> {
   try {
     const response = await api<{items: Record<string, unknown>}>('/preferences')
     const remote = response?.items || {}
     let restored = false
     const toPush: Record<string, unknown> = {}
     for (const key of SYNCED_KEYS) {
+      if (key === 'inkdesk.platforms' && restoring) {
+        // 旧备份没有平台偏好时也要回到默认值，不能把恢复前的自定义域名送进新库。
+        if (Object.prototype.hasOwnProperty.call(remote,key)) localStorage.setItem(key,JSON.stringify(remote[key]))
+        else localStorage.removeItem(key)
+        continue
+      }
       const localRaw = localStorage.getItem(key)
       if (localRaw === null && Object.prototype.hasOwnProperty.call(remote, key)) {
         const value = remote[key]
@@ -44,7 +58,8 @@ export async function hydratePreferencesFromDatabase(): Promise<boolean> {
       void api('/preferences', {items: toPush}).catch(() => {})
     }
     return restored
-  } catch {
+  } catch (error) {
+    if (restoring) throw error
     return false
   }
 }
@@ -52,11 +67,18 @@ export async function hydratePreferencesFromDatabase(): Promise<boolean> {
 export function syncPreference(key: string, value: unknown): void {
   pending.set(key, value)
   clearTimeout(flushTimer)
-  flushTimer = setTimeout(() => {
-    const items = Object.fromEntries(pending.entries())
-    pending.clear()
-    if (Object.keys(items).length) {
-      void api('/preferences', {items}).catch(() => {})
-    }
-  }, 400)
+  flushTimer = setTimeout(() => { void flushPreferences().catch(() => {}) }, 400)
+}
+
+export async function flushPreferences(): Promise<void> {
+  clearTimeout(flushTimer)
+  if (saving) await saving
+  if (!pending.size) return
+  const items = Object.fromEntries(pending)
+  pending.clear()
+  saving = api('/preferences', {items}).catch(error => {
+    for (const [key,value] of Object.entries(items)) if (!pending.has(key)) pending.set(key,value)
+    throw error
+  }).finally(() => { saving=undefined })
+  await saving
 }

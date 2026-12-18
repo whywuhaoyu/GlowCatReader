@@ -10,7 +10,7 @@ import subprocess
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = 'InkDesk'
+APP = 'GlowCatReader'
 SERVER = APP.lower() + '-server.exe'
 # 只允许发行程序的固定入口。禁止把安装后的数据目录重新压成发行包。
 ENTRIES = {f'{APP}.exe', f'backend/{SERVER}', 'LICENSE', 'third-party/README.md',
@@ -83,7 +83,7 @@ def package(stage, output):
     rust = tomllib.loads((ROOT / 'desktop/Cargo.toml').read_text(encoding='utf-8'))
     frontend = json.loads((ROOT / 'frontend/package.json').read_text(encoding='utf-8'))
     if (desktop['productName'] != rust['package']['description'] or
-            desktop['identifier'] != 'io.github.whywuhaoyu.' + APP.lower() or
+            desktop['identifier'] != 'io.github.whywuhaoyu.inkdesk' or
             not version == rust['package']['version'] == frontend['version']):
         raise ValueError('产品名称或版本不一致')
     tag = 'v' + version

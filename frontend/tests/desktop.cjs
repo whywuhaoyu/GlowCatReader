@@ -772,6 +772,61 @@ async function test() {
     await field('搜索书架').fill('没有这本示例书')
     await click('清除搜索与筛选')
     assert.equal(await field('搜索书架').inputValue(), '')
+
+    // 官网目录与静态预检应该完全离线。测试不访问网站，也不使用登录会话。
+    const novels = page.locator('.novel-nav')
+    await novels.getByRole('button', { name: '官方平台' }).click()
+    const directory = page.locator('.platform-cards article')
+    await directory.first().waitFor()
+    assert.equal(await directory.count(), 12)
+    await field('搜索平台名称或域名').fill('qidian.com')
+    await button('浏览器打开 起点中文网').waitFor()
+    assert.equal(await directory.count(), 1)
+    await field('搜索平台名称或域名').fill('')
+    await click('管理')
+    const sf = directory.filter({ hasText: '菠萝包轻小说' })
+    await sf.getByRole('button', { name: '置顶', exact: true }).click()
+    assert(await sf.getByRole('button', { name: '下移' }).isDisabled())
+    await click('完成')
+    await novels.getByRole('button', { name: '书源管理' }).click()
+    const novelRule = require('../../docs/examples/wikisource-novel.json')
+    const comicRule = require('../../docs/examples/xkcd-comic.json')
+    const verifyImport = async (sample, other, useFile) => {
+      await click('批量导入')
+      const rows = [sample, sample, other, { ...sample, searchUrl: '@js:unsupported()' }]
+      if (useFile) {
+        await page.locator('.rule-import input[type=file]').setInputFiles([
+          { name: 'batch.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(rows)) }
+        ])
+      } else {
+        await click('粘贴文本')
+        await field('规则 JSON').fill(JSON.stringify(rows))
+        await click('读取规则')
+      }
+      const preview = page.locator('.rule-results tbody')
+      await preview.waitFor()
+      assert.equal(await preview.locator('tr').count(), 4)
+      assert.equal(await preview.locator('input:checked').count(), 1)
+      assert.equal(await preview.locator('.online-warning').count(), 2)
+      assert.match(await preview.innerText(), /已存在/)
+      await click('导入选中项')
+      const site = page.locator('.source-manager tbody tr').filter({ hasText: sample.bookSourceName })
+      await site.getByRole('button', { name: '启用', exact: true }).waitFor()
+      await site.getByRole('button', { name: '确认授权', exact: true }).waitFor()
+    }
+    await verifyImport(novelRule, comicRule, false)
+    await page.locator('.nav-rail').getByRole('button', { name: '漫画', exact: true }).click()
+    const comics = page.locator('.cm-top')
+    await comics.getByRole('button', { name: '发现漫画' }).click()
+    await click('官方阅读')
+    await directory.first().waitFor()
+    assert.equal(await directory.count(), 10)
+    assert.equal(await page.locator('.discover input[type=search]').count(), 1)
+    await click('整卷下载')
+    await page.locator('.pack').first().waitFor()
+    assert.equal(await page.locator('.pack').count(), 5)
+    await comics.getByRole('button', { name: '漫画源管理' }).click()
+    await verifyImport(comicRule, novelRule, true)
     assert.deepEqual(problems, [])
   } finally {
     await browser.close()

@@ -49,6 +49,7 @@ const chapter=ref(''),excerpt=ref('')
 watch(book,async(b,_,onCleanup)=>{
   chapter.value='';excerpt.value=''
   if(!b||b.format==='pdf')return
+  if(b.source_id){chapter.value=b.current_title||'';excerpt.value=b.description||b.source_note||'';return}
   let current=true
   onCleanup(()=>{current=false})
   const text=await api<ChapterContent>('/books/'+encodeURIComponent(b.id)+'/chapters/'+b.state.chapter).catch(()=>null)
@@ -77,6 +78,7 @@ const cover=(c:Comic)=>'/api/comics/cover/'+encodeURIComponent(c.id)
         <header>
           <h2 :title="book.title">{{book.title}}</h2>
           <div v-if="book.author||book.format!=='pdf'" class="ink-byline">
+            <span class="clip">{{book.source_name||'本地图书'}}</span>
             <span v-if="book.author" class="clip" :title="book.author">{{book.author}}</span>
             <span v-if="chapter" class="clip" :title="chapter">{{chapter}}</span>
           </div>
@@ -123,7 +125,7 @@ const cover=(c:Comic)=>'/api/comics/cover/'+encodeURIComponent(c.id)
         <h3><button class="ink-section-link" @click="emit('open','shelf')">{{moreBooks.every(started)?'最近读过':'我的书架'}}<ChevronRight/></button></h3>
         <div class="ink-row-books">
           <button v-for="b in moreBooks" :key="b.id" :title="b.title" class="cover-btn" @click="emit('open','shelf',b.id)">
-            <Cover :book="b"/><strong>{{b.title}}</strong><small>{{label(b)}}</small>
+            <Cover :book="b"/><strong>{{b.title}}</strong><small>{{b.source_name||'本地图书'}} · {{label(b)}}</small>
           </button>
         </div>
       </section>

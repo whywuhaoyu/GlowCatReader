@@ -10,7 +10,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = 'InkDesk'
+APP = 'GlowCatReader'
 HTTP = build_opener(ProxyHandler({}))
 
 
@@ -46,14 +46,14 @@ def check(stage: Path, data: Path):
                 except OSError:
                     time.sleep(.25)
                     continue
-                if health != {'app': APP, 'version': version, 'pid': process.pid}:
+                if health != {'app': 'InkDesk', 'version': version, 'pid': process.pid}:
                     raise RuntimeError('端口响应与测试进程不匹配')
                 connected = True
                 break
             if not connected:
                 raise RuntimeError('本机服务启动超时或已退出')
             assert query('/api/bootstrap')['generation']
-            assets = stage / 'backend' / '_internal' / APP.lower() / 'web' / 'assets'
+            assets = stage / 'backend' / '_internal' / 'inkdesk' / 'web' / 'assets'
             workers = list(assets.glob('pdf.worker*.mjs'))
             if len(workers) != 1:
                 raise RuntimeError('发行包必须包含一个 PDF.js 阅读模块')

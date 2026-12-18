@@ -1,0 +1,152 @@
+<script setup lang="ts">
+import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
+import {ArrowDown,ArrowUp,CheckCheck,Download,Plus,Search,Upload,X} from 'lucide-vue-next'
+import {api,native} from '../api'
+import {dateLabel,friendlyError,kindNames,sourceBase,testLabels,type Source,type SourceTest} from '../online'
+import AppSelect from './AppSelect.vue'
+import RuleImport from './RuleImport.vue'
+const props=defineProps<{comic?:boolean}>()
+const emit=defineEmits<{edit:[site?:Source];changed:[]}>()
+const base=sourceBase(!!props.comic)+'/rules'
+const generation=ref(''),rows=ref<Source[]>([]),chosen=ref<string[]>([])
+const busy=ref(false),importing=ref(false),testing=ref(false),query=ref(''),term=ref('')
+const error=ref(''),message=ref(''),filter=ref('全部状态')
+const auth=ref<HTMLDialogElement>(),pending=ref<Source>()
+const filters=['全部状态','已启用','未启用','可阅读','检测失败','未检测'].map(value=>({value,label:value}))
+const visible=computed(()=>rows.value.filter(s=>[s.name,s.host,s.note,s.kind].join(' ').toLowerCase().includes(query.value.trim().toLowerCase()))
+  .filter(s=>filter.value==='全部状态'||filter.value==='已启用'&&s.enabled||filter.value==='未启用'&&!s.enabled||
+    filter.value==='可阅读'&&s.test?.level==='readable'||filter.value==='检测失败'&&s.test?.error||filter.value==='未检测'&&!s.test))
+const checked=computed(()=>visible.value.length>0&&visible.value.every(s=>chosen.value.includes(s.id)))
+const selected=computed(()=>rows.value.filter(s=>chosen.value.includes(s.id)))
+const exportable=computed(()=>selected.value.filter(s=>s.exportable))
+let stop=false
+onBeforeUnmount(()=>{stop=true})
+async function run(fn:()=>Promise<void>){
+  if(busy.value)return
+  busy.value=true;error.value=message.value=''
+  try{await fn()}catch(e){error.value=friendlyError(e)}
+  finally{busy.value=false}
+}
+function toggleAll(){
+  const ids=visible.value.map(s=>s.id)
+  chosen.value=checked.value?chosen.value.filter(id=>!ids.includes(id)):Array.from(new Set([...chosen.value,...ids]))
+}
+async function refresh(){
+  if(!generation.value)generation.value=(await api('/bootstrap')).generation
+  rows.value=await api<Source[]>(props.comic?base:sourceBase(false))
+}
+function finish(msg=''){
+  importing.value=false
+  void run(async()=>{await refresh();message.value=msg;if(msg)emit('changed')})
+}
+async function change(ids:string[],data:{enabled?:boolean;allow_download?:boolean}){
+  rows.value=await api<Source[]>(base+'/change',{ids,generation:generation.value,...data})
+  emit('changed')
+}
+function downloadPermission(site:Source){
+  if(site.allow_download!==false){void run(()=>change([site.id],{allow_download:false}));return}
+  pending.value=site;auth.value?.showModal()
+}
+function grant(){
+  auth.value?.close()
+  if(pending.value)void run(()=>change([pending.value!.id],{allow_download:true}))
+}
+async function move(site:Source,n:number){
+  const ids=rows.value.map(s=>s.id),i=ids.indexOf(site.id)
+  ids.splice(i,1);ids.splice(i+n,0,site.id)
+  rows.value=await api(base+'/order',{ids})
+}
+async function test(list:Source[]){
+  stop=false;testing.value=true
+  try{
+    for(const [i,s] of list.entries()){
+      if(stop)break
+      message.value='正在检测 '+(i+1)+' / '+list.length+' · '+s.name
+      try{s.test=await api<SourceTest>(base+'/test',{source:s.id,query:term.value.trim()});s.test.checked=new Date().toISOString()}
+      catch(e){s.test={level:'failed',stage:'检测',error:friendlyError(e)}}
+    }
+    message.value=stop?'已停止后续检测。':'本轮 '+list.filter(s=>s.test?.level==='readable').length+' 个来源可阅读，检测不会自动启用来源。'
+  }finally{testing.value=false}
+}
+async function saveRules(){
+  const data=await api(base+'/export',{ids:exportable.value.map(s=>s.id)})
+  if(!data.length)throw Error('选中项没有可导出的公开规则。')
+  const body=JSON.stringify(data,null,2),filename=props.comic?'光猫漫画源.json':'光猫小说书源.json'
+  if(window.__TAURI__){
+    if(!await native('save_markdown_export',{filename,body,format:'json'}))return
+  }else{
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(new Blob([body],{type:'application/json'}))
+    a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+  }
+  message.value='已导出 '+data.length+' 条公开规则，不含设备凭据。'
+}
+onMounted(()=>run(refresh))
+defineExpose({refresh})
+</script>
+<template>
+  <RuleImport v-if="importing" :generation="generation" :comic="!!comic" @back="finish"/>
+  <section v-else class="ui online-page source-manager">
+    <header class="online-head"><h1>{{comic?'漫画源管理':'书源管理'}}</h1>
+      <small>已启用 {{rows.filter(s=>s.enabled).length}} / {{rows.length}}</small>
+      <label class="online-query"><Search/><input type="search" v-model="query" placeholder="搜索来源或域名" aria-label="搜索来源或域名"></label>
+      <button v-if="comic" @click="emit('edit')" :disabled="busy"><Plus/>添加来源</button>
+      <button class="primary" :disabled="busy||!generation" @click="importing=true"><Upload/>批量导入</button>
+    </header>
+    <div class="online-filter">
+      <AppSelect v-model="filter" :options="filters" label="来源状态"/>
+      <input v-model="term" class="test-query" maxlength="160" aria-label="检测关键词" placeholder="检测关键词（选填）">
+      <button :disabled="!testing&&(busy||!selected.length)" @click="testing?stop=true:run(()=>test(selected))"><CheckCheck/>{{testing?'停止检测':'检测选中项'}}</button>
+      <button :disabled="busy||!chosen.length" @click="run(()=>change(chosen,{enabled:true}))">启用</button>
+      <button :disabled="busy||!chosen.length" @click="run(()=>change(chosen,{enabled:false}))">停用</button>
+      <button :disabled="busy||!exportable.length" title="选中导入的公开规则后导出，不含凭据" @click="run(saveRules)"><Download/>导出规则</button>
+      <small v-if="chosen.length">已选 {{chosen.length}}</small>
+    </div>
+    <p v-if="message||error" class="online-message" :class="{'online-warning':error}" role="status">{{error||message}}</p>
+    <table class="online-table">
+      <thead><tr><th><input type="checkbox" :disabled="!visible.length||busy" :checked="checked" aria-label="选择当前显示的全部来源" @change="toggleAll"></th>
+        <th>来源名称</th><th>检测结果</th><th>离线阅读</th><th>管理</th>
+      </tr></thead>
+      <tbody>
+        <tr v-for="(s,i) in visible" :key="s.id">
+          <td><input type="checkbox" :aria-label="'选择 '+s.name" v-model="chosen" :value="s.id" :disabled="busy"></td>
+          <td><strong>{{s.name}}</strong> <span class="online-tag" v-if="s.enabled">已启用</span>
+            <small>{{kindNames[s.kind]||s.language||'内置'}} · {{s.host}}</small><small v-if="s.note">{{s.note}}</small></td>
+          <td><template v-if="s.test">
+            <span :class="s.test.error?'online-warning':'online-tag'">{{testLabels[s.test.level]}} · {{s.test.stage}}</span>
+            <small>{{s.test.error||s.test.sample}}</small><small>{{dateLabel(s.test.checked)}}</small>
+          </template><small v-else>尚未检测</small></td>
+          <td><span v-if="s.builtin">{{s.allow_download?'支持':'仅在线'}}</span>
+            <button v-else class="online-link" :disabled="busy" @click="downloadPermission(s)">{{s.allow_download===false?'确认授权':'关闭离线'}}</button></td>
+          <td><div class="online-actions">
+            <button :disabled="busy" @click="run(()=>test([s]))">检测</button>
+            <button :disabled="busy" :class="{primary:!s.enabled}" :aria-pressed="s.enabled" @click="run(()=>change([s.id],{enabled:!s.enabled}))">{{s.enabled?'停用':'启用'}}</button>
+            <button v-if="comic&&!s.builtin&&s.kind!=='legado'" :disabled="busy" @click="emit('edit',s)">编辑</button>
+            <button v-if="comic&&!s.builtin&&s.kind!=='legado'" :disabled="busy" @click="emit('edit',{...s,id:'',enabled:false,name:s.name+' 副本'})">复制</button>
+            <button class="icon" aria-label="上移来源" :disabled="busy||!i||visible.length!==rows.length" @click="run(()=>move(s,-1))"><ArrowUp/></button>
+            <button class="icon" aria-label="下移来源" :disabled="busy||i===rows.length-1||visible.length!==rows.length" @click="run(()=>move(s,1))"><ArrowDown/></button>
+          </div></td>
+        </tr>
+      </tbody>
+    </table>
+    <div v-if="!visible.length&&!busy" class="blank">没有符合条件的来源。</div>
+    <p class="source-help">检测会访问所选站点并尝试读取首章。停用后停止联网和追更，保留已下载的内容。{{comic?'手动添加支持 OPDS、WebDAV、静态站点和文件直链。':'当前支持阅读 3 的常用静态文本规则。'}}</p>
+    <dialog class="ui new-work" ref="auth">
+      <section class="sheet"><header class="sheet-top"><h2>确认来源允许下载</h2><button class="icon" aria-label="关闭" @click="auth?.close()"><X/></button></header>
+        <div class="sheet-body"><p>「{{pending?.name}}」由你导入。请核对原站许可，仅在允许保存到本机时启用离线功能。此操作不会自动下载。</p></div>
+        <footer class="sheet-actions"><button @click="auth?.close()">仅在线阅读</button><button class="primary" @click="grant">已确认允许下载</button></footer>
+      </section>
+    </dialog>
+  </section>
+</template>
+<style scoped>
+.ui.source-manager .test-query{width:165px;font-size:13px}
+.source-manager .online-filter{gap:5px}
+.source-manager .online-filter button:not(:disabled){border:1px solid var(--ui-line)}
+.source-manager .online-table{table-layout:fixed}
+.source-manager th:first-child{width:42px}
+.source-manager th:nth-child(4){width:100px}
+.source-manager th:last-child{width:230px}
+.source-help{padding:20px 0;color:var(--ui-muted);line-height:1.75;font-size:13px}
+@container (max-width:820px){.source-manager th:last-child{width:138px}.source-manager th:nth-child(4){width:82px}.source-manager .online-table :is(td,th){padding:9px 6px}}
+</style>

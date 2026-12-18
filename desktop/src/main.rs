@@ -16,6 +16,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 mod book_drop;
+mod platforms;
 
 const DEFAULT_PORT: u16 = 18772;
 fn load_portable_env() {
@@ -417,7 +418,8 @@ async fn save_markdown_export(
     let extension = match format.as_deref().unwrap_or("md") {
         "md" => "md",
         "txt" => "txt",
-        _ => return Err("只支持 Markdown 或 TXT 导出".to_string()),
+        "json" => "json",
+        _ => return Err("只支持 Markdown、TXT 或 JSON 导出".to_string()),
     };
     if body.len() > 64 * 1024 * 1024 {
         return Err("内容过大，请按章节导出".to_string());
@@ -435,6 +437,8 @@ async fn save_markdown_export(
         };
         let label = if extension == "txt" {
             "TXT 文本"
+        } else if extension == "json" {
+            "JSON 规则"
         } else {
             "Markdown 文档"
         };
@@ -551,7 +555,7 @@ fn main() {
     let app=tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(w)=app.get_webview_window("main"){let _=w.unminimize();let _=w.show();let _=w.set_focus();}}))
         .manage(control.clone())
-        .invoke_handler(tauri::generate_handler![pick_file,pick_book_files,pick_book_folder,pick_book_cover,pick_font_file,list_system_fonts,open_web_link,open_data,storage_info,open_storage_location,save_markdown_export,finish_exit,mark_ready,pick_comics])
+        .invoke_handler(tauri::generate_handler![pick_file,pick_book_files,pick_book_folder,pick_book_cover,pick_font_file,list_system_fonts,open_web_link,platforms::platform_tab,open_data,storage_info,open_storage_location,save_markdown_export,finish_exit,mark_ready,pick_comics])
         .setup(move |app|{
             let control=setup_control.clone();
             app.add_capability(include_str!("main-capability.json").replace("APPPORT",&control.port.to_string()))?;
@@ -572,6 +576,7 @@ fn main() {
                     // 新文档替换旧页面后，等待它注册关闭监听并调用 mark_ready。
                     if matches!(payload.event(),tauri::webview::PageLoadEvent::Started){
                         window.state::<Control>().ready.store(false,Ordering::SeqCst);
+                        platforms::close_all();
                     }
                 })
                 .build()?;
@@ -589,8 +594,8 @@ fn main() {
             thread::spawn(move ||{
                 let result=(||->Result<(),String>{
                     let exe=env::current_exe().map_err(|e|e.to_string())?;
-                    let backend=exe.parent().ok_or("程序目录无效")?.join("backend").join("inkdesk-server.exe");
-                    if !backend.is_file(){return Err("缺少随程序交付的 backend/inkdesk-server.exe，请重新完整部署程序目录。".into())}
+                    let backend=exe.parent().ok_or("程序目录无效")?.join("backend").join("glowcatreader-server.exe");
+                    if !backend.is_file(){return Err("缺少随程序交付的 backend/glowcatreader-server.exe，请重新完整部署程序目录。".into())}
                     fs::create_dir_all(control.root.join("logs")).map_err(|e|e.to_string())?;
                     let log=OpenOptions::new().create(true).append(true).open(control.root.join("logs").join("server-console.log")).map_err(|e|e.to_string())?;
                     let child=Command::new(backend).arg("--data").arg(&control.root).arg("--port").arg(launch_port.to_string()).arg("--parent").arg(std::process::id().to_string())

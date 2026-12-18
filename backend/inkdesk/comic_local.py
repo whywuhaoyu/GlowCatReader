@@ -12,7 +12,10 @@ import re
 import shutil
 import threading
 import time
-from zipfile import ZipFile
+import stat
+from contextlib import contextmanager
+from tempfile import TemporaryFile
+from zipfile import BadZipFile, ZipFile
 
 from fastapi import APIRouter
 from lxml import etree
@@ -21,7 +24,7 @@ from pydantic import BaseModel, Field
 from typing import Literal
 
 from .books import digest_file
-from .comic_archive import ARCHIVES, IMAGES, MAX_ENTRIES, MAX_PAGE, MAX_XML, archive_page, list_archive
+from .comic_archive import ARCHIVES, IMAGES, checked_name, MAX_ENTRIES, MAX_PAGE, MAX_XML, archive_page, list_archive
 from .imports import PDF_LOCK, pdfium
 from .store import atomic_json, dumps, now, uid
 
@@ -87,21 +90,58 @@ def _chapter(path, kind, digest, names, title, info=None, *, count=None, group='
             'pages': pages, 'locator': locator, 'fingerprint': _hash([digest, group])}
 
 
+@contextmanager
+def _pdf_file(path, zipped):
+    """单卷 PDF 有时装在一层 ZIP 里。只按流读取单个普通文件，绝不按包内路径写入。"""
+    if not zipped:
+        yield path
+        return
+    with ZipFile(path) as archive:
+        items = [i for i in archive.infolist() if not i.is_dir()]
+        if len(items)!=1 or checked_name(items[0].filename).suffix.lower()!='.pdf':
+            raise ValueError('仅支持单份 PDF 的整卷 ZIP')
+        info = items[0]
+        if (not 0 < info.file_size <= 1024**3 or info.flag_bits & 1 or stat.S_ISLNK(info.external_attr >> 16)
+                or info.file_size > 200*max(1,info.compress_size)):
+            raise ValueError('包内 PDF 过大、已加密或条目类型不安全')
+        with TemporaryFile() as output, archive.open(info) as stream:
+            size = 0
+            while data := stream.read(1024*1024):
+                size += len(data)
+                if size>info.file_size:
+                    raise ValueError('整卷 PDF 超过标记大小')
+                output.write(data)
+            if size!=info.file_size:
+                raise ValueError('整卷 PDF 不完整')
+            output.seek(0)
+            yield output
+
+
+def _pdf_volume(path):
+    try:
+        with ZipFile(path) as archive:
+            items = [i for i in archive.infolist() if not i.is_dir()]
+            return len(items)==1 and checked_name(items[0].filename).suffix.lower()=='.pdf'
+    except BadZipFile:
+        raise ValueError('漫画压缩包损坏') from None
+
+
 def scan_file(path):
     path = _safe(path)
     ext = path.suffix.lower()
     if ext not in SUPPORTED or not path.stat().st_size:
         raise ValueError('请选择可读取的漫画压缩包或 PDF')
     digest = digest_file(path)
-    if ext == '.pdf':
+    zipped = ext in ('.zip','.cbz') and _pdf_volume(path)
+    if ext == '.pdf' or zipped:
         try:
-            with PDF_LOCK, pdfium.PdfDocument(path) as pdf:
+            with _pdf_file(path,zipped) as source, PDF_LOCK, pdfium.PdfDocument(source) as pdf:
                 count = len(pdf)
         except Exception as exc:
             raise ValueError('PDF 已加密、损坏或无法打开') from exc
         if not 0 < count <= MAX_ENTRIES:
             raise ValueError('PDF 页数无效或超过上限')
-        return [_chapter(path, 'pdf', digest, [], path.stem, count=count)]
+        return [_chapter(path, 'zip-pdf' if zipped else 'pdf', digest, [], path.stem, count=count)]
     kind = ARCHIVES[ext]
     groups, metadata = list_archive(path, kind)
     chapters = []
@@ -180,9 +220,10 @@ def read_local(store, locator, index):
         path = store.directory / path
     try:
         _safe(path, directory=kind == 'images')
-        if kind == 'pdf' and path.suffix.lower() == '.pdf':
+        if (kind == 'pdf' and path.suffix.lower() == '.pdf' or
+                kind == 'zip-pdf' and path.suffix.lower() in ('.zip','.cbz')):
             try:
-                with PDF_LOCK, pdfium.PdfDocument(path) as doc:
+                with _pdf_file(path,kind=='zip-pdf') as source, PDF_LOCK, pdfium.PdfDocument(source) as doc:
                     page = doc[index]
                     width, height = page.get_size()
                     if min(width, height) <= 0:

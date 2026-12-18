@@ -1,4 +1,4 @@
-"""InkDesk 本机接口。前端和接口同源，拒绝跨站写入。"""
+"""光猫阅读本机接口。前端和接口同源，拒绝跨站写入。"""
 from contextlib import asynccontextmanager
 import json
 import logging
@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import threading
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from . import models as m, responses as r
@@ -37,13 +39,15 @@ def create_app(root=None, frontend=None):
     @asynccontextmanager
     async def lifespan(app):
         comic_network.start()
+        online.start()
         yield
+        online.shutdown()
         comic_network.shutdown()
         ai.stop()
         jobs.cancel_all()
         workbench.shutdown()
 
-    app = FastAPI(title='InkDesk 本机接口', version='0.1.0', lifespan=lifespan)
+    app = FastAPI(title='光猫阅读本机接口', version='0.2.0', lifespan=lifespan)
     app.state.backups = backups
     app.state.store, app.state.shutdown = store, shutdown
     app.state.jobs, app.state.ai = jobs, ai
@@ -56,12 +60,17 @@ def create_app(root=None, frontend=None):
     register_migration(app, store)
     comic_network = register_comics(app, store, backups)
     app.state.comic_network = comic_network
+    from .online_routes import register as register_online
+    online = register_online(app,store,comic_network)
+    app.state.online_books = online
 
     @app.middleware('http')
     async def local_only(request: Request, call_next):
         host = request.headers.get('host', '').split(':')[0]
         if host not in ['127.0.0.1', 'localhost', 'testserver']:
             return JSONResponse({'detail': '仅允许本机访问'}, status_code=403)
+        if request.headers.get('sec-fetch-site') in ('same-site', 'cross-site'):
+            return JSONResponse({'detail': '拒绝其他页面的跨站请求'}, status_code=403)
         origin = request.headers.get('origin')
         if origin and origin not in [f'http://{request.headers.get("host")}']:
             return JSONResponse({'detail': '拒绝其他页面的跨站请求'}, status_code=403)
@@ -75,18 +84,32 @@ def create_app(root=None, frontend=None):
             response.headers['Cache-Control'] = 'no-cache'
         return response
 
+    def reading_request(request):
+        return request.url.path.startswith(('/api/novel-sources/', '/api/online-books/',
+                                            '/api/comics/sources/', '/api/comics/downloads/volumes/'))
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_failed(request, error):
+        # 不回显第三方规则、表单中的凭据或带参数的链接。
+        if reading_request(request):
+            return JSONResponse({'detail': '网络阅读参数无效，请检查来源、文件或操作内容。'}, status_code=422)
+        return await request_validation_exception_handler(request, error)
+
     @app.exception_handler(ValueError)
     async def invalid(_, error):
         return JSONResponse({'detail': str(error)}, status_code=400)
 
     @app.exception_handler(Exception)
-    async def unexpected(_, error):
+    async def unexpected(request, error):
+        if reading_request(request):
+            logging.error('网络阅读操作失败 (%s)', type(error).__name__)
+            return JSONResponse({'detail': '网络阅读操作未完成，请检查来源或重新加载。'}, status_code=500)
         logging.exception('接口操作失败', exc_info=error)
         return JSONResponse({'detail': '操作未完成，已有数据保留。' + str(error)}, status_code=500)
 
     @app.get('/api/health', response_model=r.Health)
     def health():
-        return {'app': 'InkDesk', 'version': '0.1.0', 'pid': os.getpid()}
+        return {'app': 'InkDesk', 'version': '0.2.0', 'pid': os.getpid()}
 
     @app.get('/api/bootstrap')
     def bootstrap():

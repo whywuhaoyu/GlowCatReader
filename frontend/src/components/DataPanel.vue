@@ -90,7 +90,7 @@ defineExpose({busy})
       </section>
       <section>
         <h2><Import/>恢复与迁入</h2>
-        <p>选择光猫阅读的备份，核对离线页数再恢复。迁入旧书架时请选择分拣包，订阅默认暂停。模型密钥不会随备份导出。</p>
+        <p>选择光猫阅读的备份，核对离线页数再恢复。迁入旧书架时请选择分拣包，订阅默认暂停。平台登录状态和模型密钥不会随备份导出。</p>
         <input v-if="!desktop" v-model.trim="path" :disabled="busy" aria-label="备份或分拣包路径" placeholder="输入本机 ZIP 或分拣包的完整路径">
         <div class="row wrap">
           <button :disabled="busy||(!desktop&&!path)" @click="inspect('restore')"><Upload/>从文件恢复</button>
@@ -142,7 +142,7 @@ defineExpose({busy})
             <template v-else-if="preview.summary"><dt>迁入记录</dt><dd>{{preview.summary}}</dd></template>
           </dl>
           <p v-if="preview.comic_linked_chapters" class="archive-warning">有 {{preview.comic_linked_chapters}} 章漫画引用原位置，请另行保留原件。原件移动后需要重新定位。</p>
-          <p v-if="restoring">恢复后会切换到这份备份，漫画网络来源暂停。程序会先备份当前书库，原有数据目录也会保留。</p>
+          <p v-if="restoring">恢复后会切换到这份备份，小说和漫画网络来源都会暂停，平台登录状态不随备份迁移。程序会先备份当前书库，原有数据目录也会保留。</p>
           <p v-else-if="preview.existing">这份分拣包已经导入，未重复写入。</p>
           <p v-else>只迁入上方列出的记录。迁入的网络订阅默认暂停。</p>
           <details class="archive-location">

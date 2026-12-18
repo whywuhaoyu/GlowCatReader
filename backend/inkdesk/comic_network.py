@@ -18,6 +18,8 @@ from . import comic_net_sources as net
 
 
 def create_network_schema(db):
+    from . import comic_volumes
+    comic_volumes.create_tables(db)
     db.execute('''CREATE TABLE IF NOT EXISTS comic_sources(
         id TEXT PRIMARY KEY, data TEXT NOT NULL, priority INTEGER NOT NULL,
         checked TEXT DEFAULT '', error TEXT DEFAULT '')''')
@@ -32,6 +34,12 @@ def create_network_schema(db):
         status TEXT NOT NULL, done INTEGER DEFAULT 0, size INTEGER DEFAULT 0,
         error TEXT DEFAULT '', updated TEXT NOT NULL)''')
     for i, src in enumerate(net.BUILTINS):
+        old = db.execute('SELECT data FROM comic_sources WHERE id=?',(src['id'],)).fetchone()
+        if old:
+            data = dict(src,enabled=bool(json.loads(old[0]).get('enabled')))
+            if dumps(data)!=old[0]:
+                db.execute('UPDATE comic_sources SET data=? WHERE id=?',(dumps(data),src['id']))
+            continue
         db.execute('INSERT OR IGNORE INTO comic_sources(id,data,priority) VALUES(?,?,?)',
                    (src['id'], dumps(dict(src, enabled=False)), i))
 
@@ -45,6 +53,16 @@ def single(db, sql, args):
     if not row:
         raise ValueError('记录已失效，请刷新后重试')
     return row
+
+
+def matching_volume(db, source_key, chapters):
+    """重新获取只恢复相同版本的文件，不把旧进度套用到修订卷。"""
+    existing = db.execute("""SELECT h.id,h.fingerprint,h.page_count FROM comic_chapters h
+        JOIN comics c ON c.id=h.comic_id
+        WHERE c.source='network' AND c.source_key=? ORDER BY h.position""",(source_key,)).fetchall()
+    if existing and [(r[1],r[2]) for r in existing] != [(c['fingerprint'],c['pages']) for c in chapters]:
+        raise ValueError('原站文件或章节已变化。已保留原进度，请从原站取得新版本后单独导入')
+    return existing
 
 
 def _locations(store):
@@ -106,7 +124,19 @@ def without_tokens(data, secret):
     token = secret.get('token')
     if token:
         result = result.replace(net.quote(token, safe=''), '{token}').replace(token, '{token}')
-    return json.loads(result)
+    clean = json.loads(result)
+    # 服务器临时签发的链接也不能返回给界面或进入书库和备份。
+    from .source_rules import check_address
+    pending = [clean]
+    while pending:
+        item = pending.pop()
+        if isinstance(item,dict):
+            pending.extend(item.values())
+        elif isinstance(item,list):
+            pending.extend(item)
+        elif isinstance(item,str) and item.lower().startswith(('http://','https://')):
+            check_address(item,placeholder=True)
+    return clean
 
 
 class ActivityChange(BaseModel):
@@ -132,7 +162,7 @@ class Network:
     def start(self):
         self.reconcile()
         self.stop.clear()
-        for fn in (self._worker, self._worker, self._schedule):
+        for fn in (self._worker, self._worker, self._schedule, self.volumes.worker):
             t = threading.Thread(target=fn, daemon=True, name='comic-' + fn.__name__)
             self.workers.append(t)
             t.start()
@@ -152,6 +182,7 @@ class Network:
 
     def reconcile(self):
         with self.store.transaction() as db:
+            db.execute("UPDATE comic_volumes SET status='paused' WHERE status IN ('running','waiting')")
             db.execute("UPDATE comic_downloads SET status='waiting' WHERE status='running'")
             for row in db.execute('''SELECT h.id,h.locator,h.page_count FROM comic_chapters h
                                    JOIN comics c ON h.comic_id=c.id WHERE c.source='network' AND h.downloaded=1'''):
@@ -170,11 +201,20 @@ class Network:
                     db.execute("UPDATE comic_downloads SET status='failed',done=0,error='离线文件缺失，请重新下载' WHERE chapter_id=?", (row['id'],))
 
     def source(self, key, *, disabled=False):
-        with self.store.transaction() as db:
-            data = json.loads(single(db, 'SELECT data FROM comic_sources WHERE id=?', (key,))[0])
+        with self.store.read() as db:
+            generation = self.store.meta(db,'generation')
+            saved = single(db, 'SELECT data FROM comic_sources WHERE id=?', (key,))[0]
+            data = json.loads(saved)
         if not disabled and not data['enabled']:
             raise ValueError('该来源已停用，已下载内容仍可离线查看')
-        data['_secret'] = net.credential(self.store.root, data)
+        def guard():
+            with self.store.read() as db:
+                if (self.stop.is_set() or generation != self.store.meta(db,'generation')
+                        or single(db, 'SELECT data FROM comic_sources WHERE id=?', (key,))[0] != saved):
+                    raise ValueError('漫画源已更改、停用或书库已切换，请重新打开')
+        data['_guard'] = guard
+        data['_secret'] = (net.credential(self.store.root, data)
+                           if data['kind'] in ('site','direct','opds','webdav') else {})
         return data
 
     def save(self, data):
@@ -183,34 +223,51 @@ class Network:
             old = db.execute('SELECT data,priority FROM comic_sources WHERE id=?', (key,)).fetchone()
             if not old and data.get('id'):
                 raise ValueError('漫画源已失效，请重新添加')
-            if key in ('pepper','xkcd'):
+            if key in net.BUILTIN_MAP:
                 src = dict(json.loads(old[0]), enabled=bool(data.get('enabled', False)))
+            elif old and json.loads(old[0])['kind']=='legado':
+                src = dict(json.loads(old[0]), enabled=bool(data.get('enabled',False)))
             else:
                 src = dict(net.validate_source(data), id=key)
+                previous = json.loads(old[0]) if old else {}
+                # 新来源与副本只准在线。改了目标或提取规则后需重新确认下载许可。
+                unchanged = old and all(previous.get(k)==src.get(k) for k in ('url','kind','domains','lan','rules'))
+                src['allow_download'] = bool(unchanged and previous.get('allow_download', True))
+                if not unchanged:
+                    db.execute("DELETE FROM source_tests WHERE family='comic' AND id=?",(key,))
                 if any(data.get(field) for field in ('user', 'password', 'token')) or data.get('clear'):
                     secret = {k: str(data.get(k) or '') for k in ('user', 'password', 'token')}
                     net.credential(self.store.root, src, secret)
             priority = old[1] if old else db.execute('SELECT COALESCE(MAX(priority),0)+1 FROM comic_sources').fetchone()[0]
             db.execute('''INSERT INTO comic_sources(id,data,priority) VALUES(?,?,?)
                 ON CONFLICT(id) DO UPDATE SET data=excluded.data,error='',checked='' ''', (key, dumps(src), priority))
-            if not src['enabled']:
-                db.execute("""UPDATE comic_downloads SET status='paused',updated=? WHERE status IN ('waiting','running')
-                    AND chapter_id IN (SELECT h.id FROM comic_chapters h JOIN comic_subscriptions s
-                    ON h.comic_id=s.comic_id WHERE s.source_id=?)""", (now(), key))
-                db.execute("UPDATE comic_subscriptions SET auto=0 WHERE source_id=?", (key,))
+            if not src['enabled'] or not src.get('allow_download', True):
+                from .source_import import pause
+                pause(db,key,True)
         return src
 
-    def search(self, key, query='', folder='', test=False):
+    def search(self, key, query='', folder='', test=False, volumes=False):
         src = self.source(key)
         generation = self.store.generation()
         try:
             if test and src['kind'] == 'direct':
                 net.request(src,src['url'],4*1024**3,method='HEAD')
-            rows = net.discover(src, query.strip(), folder)
-            if src['kind'] in ('pepper','xkcd'):
+            if volumes and src['kind']=='commons':
+                from .comic_open import commons
+                rows = [net.entry('民国漫画期刊集粹 · '+r['title'], r['url'], 'file', ext='.pdf',
+                                  size=r['size'], author=src['author']) for r in commons(src)]
+                rows = [r for r in rows if query.strip() in r['title']]
+            else:
+                rows = net.discover(src, query.strip(), folder)
+            if src['kind'] in net.SERIES and rows and not volumes:
                 chapters = net.episodes(src, dict(url=src['url']))
                 if not chapters:
-                    raise ValueError('来源未返回中文章节')
+                    raise ValueError('来源未返回可阅读的章节')
+                if not test and not src.get('_cover') and src['kind']!='sss':
+                    try:
+                        src['_cover'] = net.image_urls(src,chapters[0])[0]
+                    except (ValueError,IndexError):
+                        pass
                 for item in rows:
                     item.update(latest=chapters[-1]['title'],count=len(chapters))
                     if not test and src.get('_cover'):
@@ -218,6 +275,10 @@ class Network:
                             item['cover'] = thumbnail(src,src['_cover'])
                         except ValueError:
                             pass
+            for row in rows:
+                row.setdefault('language',src.get('language','其他'))
+                row.setdefault('region',src.get('region','其他'))
+                row['source_name'] = src['name']
             result = dict(items=[dict(i, source=key) for i in without_tokens(rows, src['_secret'])], error='')
         except Exception as e:
             result = dict(items=[], error=failure(e))
@@ -236,6 +297,7 @@ class Network:
         generation = self.store.generation()
         src = self.source(key)
         item = {k: item[k] for k in ('url', 'mode', 'title', 'count', 'ext') if k in item}
+        item = without_tokens(item, src['_secret'])
         if not isinstance(item.get('title'), str) or not item['title'].strip():
             raise ValueError('缺少漫画标题')
         source_key = net.digest(key + '\n' + item['url'])
@@ -249,7 +311,11 @@ class Network:
                     return dict(id=row['id'], added=0)
                 existing = row['id']
         if item['mode'] == 'file':
-            return self._import_file(src, item, generation, source_key)
+            if not src.get('allow_download',True):
+                raise ValueError('请在漫画源管理中确认来源允许下载')
+            if src['kind'] not in ('direct','opds','webdav','densho','wolf','commons'):
+                raise ValueError('此来源只允许在线阅读')
+            return self.volumes.queue(key,item,generation)
         if item['mode'] == 'stream' and not 0 < int(item.get('count',0)) <= 30000:
             raise ValueError('页数无效')
         if src['kind'] == 'site' and not existing:
@@ -258,6 +324,7 @@ class Network:
         if not episodes:
             raise ValueError('没有可阅读的章节')
         with self.store.transaction(generation) as db:
+            src['_guard']()
             comic_id = self._series(db, src, item, source_key)
             sub = single(db, 'SELECT auto FROM comic_subscriptions WHERE comic_id=?', (comic_id,))
             known = {row[0] for row in db.execute('SELECT fingerprint FROM comic_chapters WHERE comic_id=?', (comic_id,))}
@@ -275,7 +342,7 @@ class Network:
                             dumps(loc), fingerprint, int(bool(existing))))
                 if not existing and key == 'pepper' and added == 0:
                     db.execute('UPDATE comics SET cover_page=1,cover_chapter=? WHERE id=?', (chapter_id, comic_id))
-                if existing and sub['auto']:
+                if existing and sub['auto'] and src.get('allow_download',True):
                     db.execute("INSERT INTO comic_downloads(chapter_id,status,updated) VALUES(?,'waiting',?)", (chapter_id, now()))
                 known.add(fingerprint)
                 added += 1
@@ -300,47 +367,42 @@ class Network:
                    (comic_id, src['id'], dumps(item), now()))
         return comic_id
 
-    def _import_file(self, src, item, generation, source_key):
-        from .comic_local import scan_download
-        with self.write_lock:
-            root = safe_path(self.store, uid())
-            root.mkdir(parents=True)
-        pending = root / 'archive.pending'
-        with pending.open('xb') as output:
-            mime = net.request(src, item['url'], 4 * 1024**3, output=output,
-                               progress=lambda *_: self._guard(generation))
-        ext = net.suffix(item['url'])
-        if ext not in net.ARCHIVES:
-            ext = net.KNOWN_MIME.get(mime) or item.get('ext')
-        if ext not in net.ARCHIVES:
-            raise ValueError('直链需提供 PDF、ZIP、CBZ、RAR、CBR、7Z 或 CB7 格式的漫画文件')
+    def commit_volume(self, src, item, generation, source_key, preview, chapters):
+        from .comic_storage import record_download
         with self.write_lock:
             self._guard(generation)
-            path = pending.with_suffix(ext)
-            pending.replace(path)
-            from .comic_storage import record_download
-            record_download(self.store, path)
-            chapters = scan_download(SimpleNamespace(directory=root.parent.parent), path)
-            if not chapters:
-                raise ValueError('文件中未找到可读漫画')
-            with self.store.transaction(generation) as db:
-                comic_id = self._series(db, src, item, source_key)
-                added = 0
-                for i, chapter in enumerate(chapters):
-                    prior = db.execute('SELECT id FROM comic_chapters WHERE comic_id=? AND position=?',(comic_id, i)).fetchone()
-                    if prior:
-                        db.execute('UPDATE comic_chapters SET downloaded=1,locator=?,page_count=? WHERE id=?',
-                                   (dumps(chapter['locator']), chapter['pages'], prior[0]))
-                    else:
-                        added += 1
-                        db.execute('''INSERT INTO comic_chapters(id,comic_id,title,position,page_count,locator,fingerprint,downloaded)
-                                      VALUES(?,?,?,?,?,?,?,1)''',
-                                   (uid(), comic_id, item['title'] if len(chapters)==1 else chapter['title'], i,
-                                    chapter['pages'], dumps(chapter['locator']), chapter['fingerprint']))
-                if added:
-                    db.execute("""UPDATE comics SET updated_at=?,status=CASE WHEN status='done' THEN 'reading' ELSE status END
-                                  WHERE id=?""", (now(), comic_id))
-        return dict(id=comic_id, added=len(chapters))
+            path = preview.with_name('archive'+preview.suffix)
+            moved = False
+            try:
+                with self.store.transaction(generation) as db:
+                    src['_guard']()
+                    task = single(db,"SELECT * FROM comic_volumes WHERE id=? AND status='ready'",(source_key,))
+                    if (task['source_id']!=src['id'] or not src.get('allow_download',True)
+                            or task['folder']!=preview.parent.name or path.exists()):
+                        raise ValueError('授权或整卷任务已变化，请刷新下载管理')
+                    comic_id = self._series(db, src, item, source_key)
+                    existing = matching_volume(db,source_key,chapters)
+                    for i, chapter in enumerate(chapters):
+                        chapter['locator']['path'] = path.relative_to(path.parent.parent.parent).as_posix()
+                        locator = dumps(chapter['locator'])
+                        if existing:
+                            db.execute('UPDATE comic_chapters SET downloaded=1,locator=? WHERE id=?',(locator,existing[i][0]))
+                        else:
+                            db.execute("""INSERT INTO comic_chapters(id,comic_id,title,position,page_count,locator,fingerprint,downloaded)
+                                          VALUES(?,?,?,?,?,?,?,1)""",
+                                       (uid(),comic_id,item['title'] if len(chapters)==1 else chapter['title'],
+                                        i,chapter['pages'],locator,chapter['fingerprint']))
+                    db.execute("UPDATE comic_volumes SET status='done',comic_id=?,updated=? WHERE id=?",
+                               (comic_id,now(),source_key))
+                    # 原站已改版、书架变化和撤权先在事务内检查。文件落盘或提交失败时恢复待入架状态。
+                    preview.rename(path)
+                    moved = True
+                    record_download(self.store, path)
+            except Exception:
+                if moved and path.is_file() and not preview.exists():
+                    path.rename(preview)
+                raise
+        return dict(id=comic_id, added=0 if existing else len(chapters))
 
     def _guard(self, generation):
         if self.stop.is_set() or self.store.generation() != generation:
@@ -362,6 +424,7 @@ class Network:
                 raise ValueError('该话没有可阅读的图片或页数过多')
             loc['images'] = images
             with self.store.transaction(generation) as db:
+                src['_guard']()
                 db.execute('UPDATE comic_chapters SET locator=?,page_count=? WHERE id=?', (dumps(loc),len(images),chapter_id))
             return loc, len(images)
 
@@ -392,6 +455,8 @@ class Network:
         src = self.source(loc['source_id'])
         data = net.verify_image(net.request(src, loc['images'][index], net.MAX_IMAGE))
         self._guard(generation)
+        if src['kind']=='sss':
+            return data
         with self.cache_lock:
             if cache_key not in self.cache:
                 self.cache[cache_key] = data
@@ -403,8 +468,11 @@ class Network:
 
     def enqueue(self, comic_id, selected):
         with self.store.transaction() as db:
-            row = single(db, '''SELECT s.item FROM comic_subscriptions s JOIN comics c ON c.id=s.comic_id
-                                WHERE comic_id=? AND trashed=0''', (comic_id,))
+            row = single(db, '''SELECT s.item,o.data FROM comic_subscriptions s JOIN comics c ON c.id=s.comic_id
+                                JOIN comic_sources o ON o.id=s.source_id WHERE comic_id=? AND trashed=0''', (comic_id,))
+            source = json.loads(row[1])
+            if not source['enabled'] or not source.get('allow_download',True):
+                raise ValueError('来源已停用或未获离线授权')
             if json.loads(row[0])['mode'] == 'file':
                 raise ValueError('此来源提供整本文件，请使用重新获取文件')
             ids = {r[0] for r in db.execute('SELECT id FROM comic_chapters WHERE comic_id=? AND downloaded=0', (comic_id,))}
@@ -427,7 +495,8 @@ class Network:
                         JOIN comic_subscriptions s ON s.comic_id=c.id
                         JOIN comic_sources src ON src.id=s.source_id
                         WHERE d.status='waiting' AND c.trashed=0 AND h.downloaded=0
-                        AND json_extract(src.data,'$.enabled')=1 AND NOT EXISTS (
+                        AND json_extract(src.data,'$.enabled')=1 AND COALESCE(json_extract(src.data,'$.allow_download'),1)=1
+                        AND NOT EXISTS (
                             SELECT 1 FROM comic_downloads active JOIN comic_chapters other ON active.chapter_id=other.id
                             JOIN comic_subscriptions o ON o.comic_id=other.comic_id
                             WHERE active.status='running' AND o.source_id=s.source_id)
@@ -453,6 +522,8 @@ class Network:
 
     def _download(self, key, generation, ticket):
         loc, count = self.prepare(key)
+        if not self.source(loc['source_id']).get('allow_download',True):
+            raise ValueError('当前来源只允许在线阅读')
         folder = safe_path(self.store, key)
         started, received, written = time.monotonic(), 0, 0
         for i in range(count):
@@ -543,6 +614,8 @@ def thumbnail(src,url):
 
 def register_network(app, store):
     network = Network(store)
+    from . import comic_volumes
+    network.volumes = comic_volumes.register(app,network)
     base = '/api/comics/'
 
     def activity(db):
@@ -565,6 +638,8 @@ def register_network(app, store):
                 if data.paused:
                     # 让当前下载票据失效。恢复队列时只接续等待项，手动暂停的条目不重启。
                     db.execute("UPDATE comic_downloads SET status='waiting',updated=? WHERE status='running'", (now(),))
+                    db.execute("""UPDATE comic_volumes SET status='waiting',folder='',received=0,updated=?
+                                WHERE status='running'""", (now(),))
             return activity(db)
 
     @app.get(base+'sources')
@@ -595,7 +670,8 @@ def register_network(app, store):
 
     @app.post(base+'sources/search')
     def search(data: dict):
-        return network.search(data['source'],data.get('query',''),data.get('folder',''),data.get('test',False))
+        return network.search(data['source'],data.get('query',''),data.get('folder',''),data.get('test',False),
+                              volumes=data.get('volumes',False) and data['source']=='commons')
 
     @app.post(base+'sources/check-rule')
     def check_rule(data: dict):
@@ -653,7 +729,7 @@ def register_network(app, store):
     def updates():
         with store.transaction() as db:
             return [dict(row) for row in db.execute("""SELECT s.comic_id,c.title,c.favorite,c.completed,c.updated_at,s.checked,s.last_success,s.error,s.auto,
-                json_extract(o.data,'$.enabled') AS enabled,
+                json_extract(o.data,'$.enabled') AS enabled,COALESCE(json_extract(o.data,'$.allow_download'),1) AS allow_download,
                 (SELECT title FROM comic_chapters WHERE comic_id=c.id ORDER BY position DESC LIMIT 1) AS latest,
                 (SELECT title FROM comic_chapters WHERE comic_id=c.id AND id=json_extract(c.progress,'$.chapter_id')) AS current_title,
                 json_extract(c.progress,'$.page') AS page,
@@ -671,6 +747,11 @@ def register_network(app, store):
     @app.post(base+'updates/auto')
     def toggle(data: dict):
         with store.transaction() as db:
+            if data.get('auto'):
+                src = json.loads(single(db, '''SELECT o.data FROM comic_subscriptions s JOIN comic_sources o
+                    ON s.source_id=o.id WHERE s.comic_id=?''',(data['id'],))[0])
+                if not src['enabled'] or not src.get('allow_download',True):
+                    raise ValueError('当前来源不支持自动下载')
             db.execute('UPDATE comic_subscriptions SET auto=? WHERE comic_id=?', (int(bool(data.get('auto'))),data['id']))
         return True
 
@@ -720,7 +801,8 @@ def register_network(app, store):
             if data.get('new'):
                 selected = [r[0] for r in db.execute('SELECT id FROM comic_chapters WHERE comic_id=? AND is_new=1', (data['id'],))]
         if item['mode'] == 'file':
-            return dict(count=network.import_item(sub['source_id'],item)['added'])
+            result = network.import_item(sub['source_id'],item)
+            return dict(count=result['added'],task=result.get('task'))
         return dict(count=network.enqueue(data['id'],selected))
 
     @app.post(base+'downloads/action')
@@ -739,6 +821,13 @@ def register_network(app, store):
                 raise ValueError('下载状态已变化，请刷新后重试')
             allowed = (expected,)
         with store.transaction() as db:
+            if status=='waiting':
+                for key in set(keys):
+                    row = single(db, """SELECT o.data FROM comic_chapters h JOIN comic_subscriptions s ON s.comic_id=h.comic_id
+                        JOIN comic_sources o ON o.id=s.source_id WHERE h.id=?""",(key,))
+                    src = json.loads(row[0])
+                    if not src['enabled'] or not src.get('allow_download', True):
+                        raise ValueError('来源已停用或未获离线授权')
             marks = ','.join('?' for _ in allowed)
             db.executemany(f"""UPDATE comic_downloads SET status=?,updated=?,error=''
                 WHERE chapter_id=? AND status IN ({marks}) AND EXISTS (
@@ -751,24 +840,25 @@ def register_network(app, store):
 
 
 
-def restore_network(db, previous_db):
-    """恢复只继承当前设备已信任的来源，阻止归档注入后台请求、凭据或旧任务。"""
+def restore_network(db):
+    """恢复配置和离线记录，需重新启用来源、确认自定义来源下载授权。"""
     check = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='comic_sources'"
     if not db.execute(check).fetchone():
         return
-    prior = dict(previous_db.execute('SELECT id,data FROM comic_sources')) if previous_db and previous_db.execute(check).fetchone() else {}
     builtins = {src['id']:src for src in net.BUILTINS}
     for key, raw in list(db.execute('SELECT id,data FROM comic_sources')):
         src = json.loads(raw)
         if key in builtins:
-            restored = dict(builtins[key], enabled=bool(src.get('enabled')))
+            restored = dict(builtins[key])
         else:
             if str(UUID(key)) != key or src.get('id') != key:
                 raise ValueError('漫画来源标识与配置不匹配')
-            restored = dict(net.validate_source(src), id=key)
-            if json.loads(prior.get(key, '{}')) != restored:
-                restored['enabled'] = False
-        restored["enabled"] = False
+            if src.get('kind')=='legado':
+                from . import source_rules
+                restored = dict(source_rules.normalize(src['rules'], True),id=key,allow_download=False)
+            else:
+                restored = dict(net.validate_source(src), id=key, allow_download=False)
+        restored['enabled'] = False
         db.execute("UPDATE comic_sources SET data=?,error='',checked='' WHERE id=?",(dumps(restored),key))
     for key, source_id, raw in db.execute('''SELECT h.id,s.source_id,h.locator FROM comic_chapters h
         LEFT JOIN comic_subscriptions s ON s.comic_id=h.comic_id WHERE json_extract(h.locator,'$.kind')='network' '''):
@@ -779,5 +869,6 @@ def restore_network(db, previous_db):
         if loc.pop('images', None) is not None:
             db.execute('UPDATE comic_chapters SET locator=? WHERE id=?',(dumps(loc),key))
     db.execute("UPDATE comic_downloads SET status='paused' WHERE status IN ('waiting','running')")
-    db.execute('UPDATE comic_subscriptions SET auto=0,checked=?', (now(),))
+    db.execute("UPDATE comic_subscriptions SET auto=0,checked=?", (now(),))
+    db.execute("DELETE FROM comic_volumes WHERE status!='done'")
     db.execute("UPDATE meta SET value='false' WHERE key='comic_scheduled'")

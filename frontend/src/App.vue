@@ -8,10 +8,12 @@ import type {Book} from './book_types'
 import type {Comic} from './comic_pages'
 import {recentTime} from './book_shelf'
 import type {WritingProject,WritingReference} from './writing'
-import {hydratePreferencesFromDatabase} from './preferences_sync'
+import {flushPreferences,hydratePreferencesFromDatabase} from './preferences_sync'
 import WritingLibrary from './components/WritingLibrary.vue'
 import RecentPage from './components/RecentPage.vue'
 import AppTooltip from './components/AppTooltip.vue'
+import {activePlatform,clearPlatforms,hydratePlatforms} from './platforms'
+import PlatformTabs from './components/PlatformTabs.vue'
 import DataPanel from './components/DataPanel.vue'
 
 const Books=defineAsyncComponent(()=>import('./components/BooksWorkspace.vue'))
@@ -61,17 +63,18 @@ async function loadProjects(){
   projects.value=works.sort((a,b)=>b.updated_at.localeCompare(a.updated_at))
 }
 async function load(){
-  const [shelf,items]=await Promise.all([
-    api<{items:Book[]}>('/books'),api<{items:Comic[]}>('/comics'),loadProjects()])
-  books.value=[...shelf.items].sort((a,b)=>recentTime(b).localeCompare(recentTime(a))
+  const [shelf,items,web]=await Promise.all([
+    api<{items:Book[]}>('/books'),api<{items:Comic[]}>('/comics'),api<{items:Book[]}>('/online-books'),loadProjects()])
+  books.value=[...shelf.items,...web.items.filter(b=>!b.removed)].sort((a,b)=>recentTime(b).localeCompare(recentTime(a))
     ||Number(b.progress>0)-Number(a.progress>0)||b.created_at.localeCompare(a.created_at))
   comics.value=items.items.filter(c=>!c.trashed).sort((a,b)=>(b.last_read||'').localeCompare(a.last_read||'')
     ||b.created_at.localeCompare(a.created_at))
 }
-async function initialize(){
+async function initialize(restoring=false){
   const info=await api('/bootstrap')
   root.value=info.data_root;generation.value=info.generation
-  await hydratePreferencesFromDatabase()
+  await hydratePreferencesFromDatabase(restoring)
+  hydratePlatforms()
   await load()
   ready.value=true
 }
@@ -79,9 +82,11 @@ async function flush(){
   if(config.value?.unsaved||config.value?.busy)throw new Error('请先保存或取消模型设置。')
   await assistant.value?.flush()
   await view.value?.flush()
+  await flushPreferences()
 }
 async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source=''){
   await flush()
+  activePlatform.value=0
   editing.value=false;reading.value=false
   bookId.value=where==='shelf'?id:''
   comicId.value=where==='comics'?id:''
@@ -123,7 +128,8 @@ function closeModels(){
 }
 function afterRestore(message:string){
   void run(async()=>{
-    await initialize()
+    await clearPlatforms()
+    await initialize(true)
     await go('recent')
     notice.value=message
   })
@@ -162,6 +168,7 @@ async function close(){
   if(archive.value?.busy)throw new Error('数据操作正在进行，请稍后再关闭。')
   await flush()
   if(createDialog.value?.open&&(name.value||goal.value))throw new Error('新作品还没保存。请先创建作品或取消。')
+  await clearPlatforms()
   await api('/shutdown',{}).catch(async e=>{if(await api('/health').catch(()=>null))throw e})
   await native('finish_exit')
 }
@@ -209,10 +216,11 @@ onUnmounted(()=>{
       <button v-for="n in tabs" :key="n.id" class="nav-link" :class="{active:n.id===tab}" :title="n.name" :aria-label="n.name" :disabled="!ready||busy||archive?.busy" @click="open(n.id)">
         <component :is="n.icon"/><span>{{n.name}}</span>
       </button>
-      <div id="shelf-navigation" v-show="(tab==='shelf'||tab==='comics')&&!reading&&useRail"/>
+      <div id="shelf-navigation" v-show="(tab==='shelf'||tab==='comics')&&!reading&&useRail&&!activePlatform"/>
       <div class="foot"><button class="nav-link" :class="{active:tab==='settings'}" aria-label="设置" :disabled="!ready||busy||archive?.busy" @click="open('settings')"><Settings2/><span>设置</span></button></div>
     </nav>
     <div class="content">
+      <PlatformTabs :visible="ready&&!immersive&&(tab==='shelf'||tab==='comics')" :comic="tab==='comics'"/>
       <div v-if="!ready" class="ui panel"><div class="blank"><BookOpen/><h2>{{notice?'无法打开书库':'正在打开书库'}}</h2><button v-if="notice" @click="run(initialize)">重新加载</button></div></div>
       <main v-else-if="tab==='recent'" ref="home" class="ui panel ink-home">
         <div v-if="!books.length&&!comics.length&&!projects.length" class="blank ink-first">
@@ -222,14 +230,14 @@ onUnmounted(()=>{
         </div>
         <RecentPage v-else :books="books" :comics="comics" :projects="projects" @open="open"/>
       </main>
-      <div class="tools-page" v-else-if="tab==='shelf'">
+      <div class="tools-page" v-show="!activePlatform" v-else-if="tab==='shelf'">
         <Books :use-rail="useRail" :key="generation+'-'+bookId" ref="view" :generation="generation" :initial-book-id="bookId" :assistant-before-close="async()=>{await assistant?.flush()}" @view-change="reading=$event">
           <template #assistant="{book,chapter:pos,page,offset,selection,jump,close:hide,initialIntent,refreshNotes}">
             <BookAssistant v-if="book" ref="assistant" :generation="generation" bank-id="" :book="book" :chapter="pos" :page="page" :position-offset="offset" :selection="selection" :jump="jump" :close="hide" :initial-intent="initialIntent" @note-saved="refreshNotes" @profile-changed="value=>Object.assign(book,value)" @model-settings="showModels" @writing="refs=>run(()=>go('writing','','',refs,book.id))"/>
           </template>
         </Books>
       </div>
-      <div class="tools-page" v-else-if="tab==='comics'">
+      <div class="tools-page" v-show="!activePlatform" v-else-if="tab==='comics'">
         <Comics :use-rail="useRail" :key="generation+'-'+comicId" ref="view" :initial-comic-id="comicId" @view-change="reading=$event"/>
       </div>
       <div v-else-if="editing" class="tools-page">
@@ -251,7 +259,7 @@ onUnmounted(()=>{
             </div>
             <div class="option-row"><div>漫画联网<small>来源默认关闭。可以在漫画中添加来源、开启订阅和管理离线下载。</small></div>
             <button @click="open('comics')">管理漫画<ArrowRight/></button></div>
-            <div class="option-row"><div>光猫阅读<small>版本 0.1.0　·　Ctrl + 1 至 4 切换主要页面</small></div></div>
+            <div class="option-row"><div>光猫阅读<small>版本 0.2.0　·　Ctrl + 1 至 4 切换主要页面</small></div></div>
           </template>
           <DataPanel v-else-if="settings==='data'" ref="archive" :generation="generation" :root="root" :flush="flush" @restored="afterRestore"/>
           <div class="embedded-models" v-else><ModelSettings ref="config" :generation="generation"/></div>

@@ -1,6 +1,6 @@
-# 为光猫阅读 InkDesk 贡献代码和文档
+# 为光猫阅读 GlowCat Reader 贡献代码和文档
 
-欢迎提交可以复现的问题、介绍具体用法、改进排版或补充回归测试。开始前可以先在 [Issues](https://github.com/whywuhaoyu/InkDesk/issues) 查找同类反馈。涉及隐私时先读[安全说明](SECURITY.md)。
+欢迎提交可以复现的问题、介绍具体用法、改进排版或补充回归测试。开始前可以先在 [Issues](https://github.com/whywuhaoyu/GlowCatReader/issues) 查找同类反馈。涉及隐私时先读[安全说明](SECURITY.md)。
 
 ## 一次改动解决一个问题
 

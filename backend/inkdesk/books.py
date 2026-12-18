@@ -1226,7 +1226,10 @@ class Books:
     def settings(self, book_id=None):
         with self.store.transaction() as db:
             global_settings = self.store.meta(db, 'book_reading_settings') or {}
-            if book_id:
+            if book_id and book_id.startswith('web-'):
+                from .online_books import one
+                book_settings = json.loads(one(db, 'SELECT settings FROM online_books WHERE id=?', (book_id,))[0])
+            elif book_id:
                 data = json.loads(self.row(db, book_id)['data'])
                 book_settings = data.get('settings', {})
             else:
@@ -1244,7 +1247,9 @@ class Books:
                 or not 1 <= request.settings['arrowLines'] <= 20):
             raise ValueError('按键滚动行数应为 1 至 20 行')
         with self.store.transaction(request.generation) as db:
-            if request.book_id:
+            if request.book_id and request.book_id.startswith('web-'):
+                db.execute('UPDATE online_books SET settings=? WHERE id=?',(dumps(request.settings),request.book_id))
+            elif request.book_id:
                 row = self.row(db, request.book_id)
                 data = json.loads(row['data'])
                 data['settings'] = request.settings

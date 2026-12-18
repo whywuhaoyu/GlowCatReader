@@ -129,6 +129,8 @@ class Store:
             create_book_tables(db)
             from .comics import create_comic_tables
             create_comic_tables(db)
+            from .online_schema import create_tables as create_online_tables
+            create_online_tables(db)
             interrupt_book_questions(db)
             interrupt_pending(db)
             product = self.meta(db, 'product')

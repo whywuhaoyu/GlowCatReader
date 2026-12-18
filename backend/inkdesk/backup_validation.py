@@ -31,3 +31,5 @@ def validate_database(db, directory):
     validate_workbench(db)
     from .books_validation import validate_books
     validate_books(db, directory, require)
+    from .online_schema import validate as validate_online
+    validate_online(db)

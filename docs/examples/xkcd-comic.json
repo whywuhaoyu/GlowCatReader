@@ -1,0 +1,22 @@
+{
+  "bookSourceName": "XKCD 简中 · 单话示例",
+  "bookSourceUrl": "https://xkcd.com.cn/",
+  "bookSourceType": 2,
+  "searchUrl": "/",
+  "imageDomains": [
+    "imgs.xkcd.com.cn"
+  ],
+  "ruleSearch": {
+    "bookList": "@xpath:(//a[contains(@href,\"archive\")])[1]",
+    "name": "text",
+    "bookUrl": "href"
+  },
+  "ruleToc": {
+    "chapterList": "@xpath:(//a[starts-with(@href,\"/2\") or starts-with(@href,\"/3\")])[1]",
+    "chapterName": "text",
+    "chapterUrl": "href"
+  },
+  "ruleContent": {
+    "content": "@css:img[src*=\"imgs.xkcd.com.cn\"]@src"
+  }
+}

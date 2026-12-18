@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
-import {ArrowLeft,Bookmark,BookmarkCheck,Check,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Clock3,Copy,Highlighter,List,Maximize,MessageCircle,Minimize,MousePointer2,Search,Settings2,X} from 'lucide-vue-next'
+import {ArrowLeft,Bookmark,BookmarkCheck,Check,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Clock3,Copy,Download,Highlighter,List,Maximize,MessageCircle,Minimize,MousePointer2,Search,Settings2,X} from 'lucide-vue-next'
+import {locatePassage,novelPath,passage} from '../online'
 import {api,native} from '../api'
 import type {ReaderPosition,ReaderSelection} from '../pdf_reader'
-import type {BookDetail,BookAnnotation,BookFont,BookGroup,BookMark,BookSelection,ChapterContent,ReaderSettings} from '../book_types'
+import type {BookDetail,BookAnnotation,BookFont,BookGroup,BookMark,BookSelection,ChapterContent,Passage,ReaderSettings} from '../book_types'
 import type {MaterialItem} from '../material_types'
 import {normalize} from '../book_shelf'
 import {date} from '../types'
@@ -17,12 +18,13 @@ import '../reader-tools.css'
 import '../reader-navigation.css'
 import '../reader-options.css'
 
-const props=defineProps<{bookId:string;generation:string;groups?:BookGroup[];initialSourcePage?:number;initialSourceOffset?:number;initialSourceQuote?:string;initialAssistantIntent?:'question'|'outline'|'draft';assistantBeforeClose?:()=>Promise<void>}>()
+const props=defineProps<{bookId:string;generation:string;groups?:BookGroup[];initialSourcePage?:number;initialSourceChapter?:string;initialSourceOffset?:number;initialSourceQuote?:string;initialAssistantIntent?:'question'|'outline'|'draft';assistantBeforeClose?:()=>Promise<void>}>()
 const emit=defineEmits<{back:[];changed:[];'open-material':[id:string]}>()
+const online=props.bookId.startsWith('web-')
 const failedCover=ref('')
 const highlights=CSS.highlights as HighlightRegistry & Pick<Map<string,Highlight>,'set'|'delete'>
 const book=ref<BookDetail|null>(null),content=ref<ChapterContent|null>(null),chapter=ref(0),page=ref(1),pdfState=reactive<ReaderPosition>({page:1,zoom:1,scroll:0})
-const left=ref<'toc'|'bookmarks'|'notes'|'search'|'sessions'|null>(null),right=ref<'settings'|'assistant'|null>(props.initialAssistantIntent?'assistant':null),scope=ref<'global'|'book'>('global')
+const left=ref<'toc'|'bookmarks'|'notes'|'search'|'sessions'|null>(null),right=ref<'settings'|'assistant'|null>(!online&&props.initialAssistantIntent?'assistant':null),scope=ref<'global'|'book'>('global')
 const optionTabs=[{id:'theme',label:'主题'},{id:'layout',label:'排版'},{id:'font',label:'字体'},{id:'more',label:'更多'}] as const
 const settingsTab=ref<typeof optionTabs[number]['id']>('theme')
 const settings=reactive<ReaderSettings>({...defaultReaderSettings}),fontList=ref<BookFont[]>([]),fontFamilies=reactive<Record<string,string>>({})
@@ -160,7 +162,7 @@ const panelOpen=computed(()=>!!(left.value||right.value||operationsOpen.value||m
 const nearChapterEnd=ref(false)
 const endVisible=ref(false),finishDismissed=ref(false),finishDialog=ref<HTMLDialogElement>()
 const finishing=ref(false),finishError=ref(''),joinFinished=ref(false)
-const finishedGroup=computed(()=>props.groups?.find(group=>group.name==='已读完'&&!book.value?.group_ids.includes(group.id)))
+const finishedGroup=computed(()=>online?undefined:props.groups?.find(group=>group.name==='已读完'&&!book.value?.group_ids.includes(group.id)))
 const offerFinish=computed(()=>endVisible.value&&!finishDismissed.value&&book.value?.status!=='read'&&!loading.value&&!chapterLoading.value)
 const toolsOpen=computed(()=>!immersive.value||panelOpen.value||toolsPinned.value||pointerAtTools.value||offerFinish.value)
 function trackToolEdge(event:PointerEvent){
@@ -245,7 +247,7 @@ const firstPosition=computed(()=>chapter.value===0&&(settings.mode==='scroll'||p
 const lastPosition=computed(()=>chapter.value+1>=(book.value?.chapters.length||0)&&(settings.mode==='scroll'||pageNavigation.atEnd))
 const chapterHtml=computed(()=>{
   const html=settings.style==='original'?(content.value?.original_html||content.value?.html):content.value?.html
-  if(book.value?.format!=='txt'||settings.style==='original'&&settings.align==='default'&&settings.indent)return html||''
+  if((book.value?.format!=='txt'&&!online)||settings.style==='original'&&settings.align==='default'&&settings.indent)return html||''
   // 隐藏 TXT 自带的段首空白，保留原文本节点，使个人排版不会叠加缩进或改变原文偏移。
   return (html||'').replace(/<p>([ \t\u3000\u00a0]+)/g,(_,spaces:string)=>'<p><span hidden aria-hidden="true">'+spaces+'</span>')
 })
@@ -363,7 +365,7 @@ watch([settings,left,right,chapterLoading,readerWidth],resetReadingSample,{flush
 let saveTimer:ReturnType<typeof setTimeout>|undefined,settingsTimer:ReturnType<typeof setTimeout>|undefined,activityTimer:ReturnType<typeof setInterval>|undefined
 let settingsVersion=0,sequence=0,restoring=false,disposed=false,positionRevision=0,savedRevision=0,writing:Promise<void>|null=null,pendingSeconds=0,lastActivity=Date.now(),lastTick=Date.now()
 let pendingSettings:{book_id:string|null;settings:ReaderSettings}|null=null,settingsWriting:Promise<void>|null=null
-type StateWrite={generation:string;request_id:string;session_id:string;chapter:number;offset:number;chapter_length:number;page:number;zoom:number;scroll:number;duration_seconds:number}
+type StateWrite={chapter_id?:string;anchor?:Passage;generation:string;request_id:string;session_id:string;chapter:number;offset:number;chapter_length:number;page:number;zoom:number;scroll:number;duration_seconds:number}
 let pendingWrite:{payload:StateWrite;revision:number}|null=null
 const pendingKey=(generation=props.generation)=>`inkdesk.book-state-pending.v1:${encodeURIComponent(generation)}:${encodeURIComponent(props.bookId)}`
 function storePending(payload:StateWrite){try{localStorage.setItem(pendingKey(payload.generation),JSON.stringify(payload))}catch{throw new Error('无法保存阅读记录恢复信息，请检查本机存储后重试。')}}
@@ -378,7 +380,7 @@ async function recoverPending(){
     if(!stored||stored.generation!==props.generation||typeof stored.request_id!=='string'||!stored.request_id||typeof stored.session_id!=='string'||!stored.session_id||
       ![stored.chapter,stored.offset,stored.page,stored.zoom,stored.scroll,stored.chapter_length,stored.duration_seconds].every(Number.isFinite))throw new Error()
     // 只重放接口允许的写入字段，兼容早期错误快照中多出的只读 updated_at。
-    payload={generation:stored.generation,request_id:stored.request_id,session_id:stored.session_id,chapter:stored.chapter,offset:stored.offset,page:stored.page,zoom:stored.zoom,scroll:stored.scroll,chapter_length:stored.chapter_length,duration_seconds:stored.duration_seconds}
+    payload={generation:stored.generation,request_id:stored.request_id,session_id:stored.session_id,chapter:stored.chapter,...(online?{chapter_id:stored.chapter_id,anchor:stored.anchor}:{}),offset:stored.offset,page:stored.page,zoom:stored.zoom,scroll:stored.scroll,chapter_length:stored.chapter_length,duration_seconds:stored.duration_seconds}
   }catch{throw new Error('阅读记录恢复信息无效，已保留原记录，请检查后重试。')}
   await api(path()+'/state',payload);clearPending(payload.request_id)
 }
@@ -386,13 +388,26 @@ let resizeObserver:ResizeObserver|undefined,lastWidth=0,lastHeight=0
 type ViewAnchor={offset:number;top:number}
 let viewAnchor:ViewAnchor|null=null,restoreRevision=0
 let chapterEndScroll:number|null=null
-const path=()=>'/books/'+encodeURIComponent(props.bookId)
+const path=()=>novelPath(props.bookId)
+const stableChapter=(index:number)=>online?{chapter_id:book.value?.chapters[index]?.id}:{}
+const currentChapter=computed(()=>book.value?.chapters[chapter.value])
+const addingChapter=ref(false)
+async function downloadCurrent(){
+  const id=currentChapter.value?.id
+  if(!id||addingChapter.value)return
+  addingChapter.value=true
+  try{
+    const {queued}=await api<{queued:number}>('/online-books/downloads/queue',{generation:props.generation,book_id:props.bookId,scope:'selected',ids:[id]})
+    notice.value=queued?'已加入下载队列，可在书架的下载管理中查看。':'本章已下载或正在排队。'
+  }catch(e){error.value=fail(e)}finally{addingChapter.value=false}
+}
 let openedReported=false
 async function reportOpened(){if(openedReported)return;openedReported=true;try{await api(path()+'/open',{generation:props.generation});emit('changed')}catch(e){error.value=fail(e)}}
 const fail=(e:unknown)=>e instanceof Error?e.message:'操作未完成，请重试。'
 function active(){lastActivity=Date.now()}
 async function checkAssistant(){if(right.value==='assistant')await props.assistantBeforeClose?.()}
 async function setRight(panel:'settings'|'assistant'){
+  if(online&&panel==='assistant')return
   try{
     if(right.value==='assistant')await checkAssistant()
     if(right.value===panel){dismissPanel('right');return}
@@ -419,7 +434,7 @@ async function setLeft(panel:'toc'|'bookmarks'|'notes'|'search'|'sessions'){
 }
 let relatedLoad=0
 async function loadRelatedNotes(){
-  if(left.value!=='notes')return
+  if(online||left.value!=='notes')return
   const current=++relatedLoad
   try{
     const items=await api<MaterialItem[]>('/workbench/books/'+encodeURIComponent(props.bookId)+'/notes')
@@ -488,24 +503,28 @@ async function load(){
     const saved=await api<{book_settings:Partial<ReaderSettings>}>('/books/settings?book_id='+encodeURIComponent(props.bookId))
     scope.value=saved.book_settings&&Object.keys(saved.book_settings).length?'book':'global';await loadSettings()
     Object.assign(currentPosition,{chapter:detail.state.chapter,offset:detail.state.offset,page:detail.state.page,zoom:detail.state.zoom,scroll:detail.state.scroll})
-    const target=props.initialSourcePage&&props.initialSourcePage>=1&&props.initialSourcePage<=detail.chapter_count?props.initialSourcePage:null
+    const requested=online&&props.initialSourceChapter?detail.chapters.find(c=>c.id===props.initialSourceChapter):undefined
+    if(online&&props.initialSourceChapter&&!requested)throw Error('当前书源目录已变化，请从目录重新选择章节。')
+    const target=requested?requested.index+1:props.initialSourcePage&&props.initialSourcePage>=1&&props.initialSourcePage<=detail.chapter_count?props.initialSourcePage:null
     chapter.value=target&&detail.format!=='pdf'?target-1:detail.state.chapter||0;page.value=target&&detail.format==='pdf'?target:detail.state.page||1
     Object.assign(pdfState,{page:page.value,zoom:detail.state.zoom||1,scroll:target?0:detail.state.scroll||0})
     loading.value=false
-    if(detail.format!=='pdf'&&!await loadChapter(chapter.value,target?(props.initialSourceOffset||0):detail.state.offset||0,undefined,false,target?0:detail.state.scroll))return
+    if(detail.format!=='pdf'&&!await loadChapter(chapter.value,target?(props.initialSourceOffset||0):detail.state.offset||0,undefined,false,target?0:detail.state.scroll,target?undefined:detail.state.anchor))return
     if(detail.format!=='pdf'&&content.value&&!error.value)await reportOpened()
     if(target&&detail.format!=='pdf'){currentPosition.chapter=chapter.value;currentPosition.page=page.value;currentPosition.offset=props.initialSourceOffset||0;currentPosition.scroll=0;positionRevision++
       if(props.initialSourceQuote){const range=rangeAt(currentPosition.offset,props.initialSourceQuote);if(range)flash(range)}}
   }catch(e){error.value=fail(e)}finally{loading.value=false;lastTick=Date.now()}
 }
 const failedNavigation=ref<{index:number;offset:number;fraction?:number;message:string}|null>(null)
-async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=false,savedScroll=0){
+async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=false,savedScroll=0,anchor?:Passage){
   const request=++sequence
   chapterLoading.value=true
   try{
     if(savePrevious)await flush(false)
     if(disposed||request!==sequence)return false
-    const response=index===content.value?.index?content.value:await api<ChapterContent>(path()+'/chapters/'+index)
+    const stable=stableChapter(index).chapter_id
+    const suffix=stable?'?chapter_id='+encodeURIComponent(stable):''
+    const response=index===content.value?.index?content.value:await api<ChapterContent>(path()+'/chapters/'+index+suffix)
     if(disposed||request!==sequence)return false
     if(failedNavigation.value?.message===error.value)error.value=''
     failedNavigation.value=null
@@ -518,6 +537,11 @@ async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=f
     await nextTick()
     if(disposed||request!==sequence)return false
     const length=chapterLength.value
+    if(online&&anchor){
+      const match=locatePassage(response.text,anchor,offset)
+      if(match===undefined)notice.value='原站正文有变化，未能唯一匹配原句。请核对位置，原笔记仍保留。'
+      else if(match!==offset){offset=match;notice.value='原站正文有变化，已按原句恢复阅读位置。'}
+    }
     // 全图、空白章节没有可用的文字锚点，scroll 保存章内比例。文字章沿用字符偏移。
     currentPosition.scroll=length?0:Math.max(0,Math.min(1,offset<0?1:fraction??savedScroll))
     const target=fraction===undefined?offset:Math.round(Math.max(0,Math.min(1,fraction))*length)
@@ -671,7 +695,8 @@ async function finishBook(){
     if(!isPdf.value)markPosition(true)
     await flush(false)
     if(disposed)return
-    await api('/books/organize',{generation:props.generation,book_ids:[current.id],action:'status',status:'read',group_ids:group?[group.id]:[]})
+    if(online)await api(path()+'/finish',{generation:props.generation})
+    else await api('/books/organize',{generation:props.generation,book_ids:[current.id],action:'status',status:'read',group_ids:group?[group.id]:[]})
     current.status='read'
     if(group)current.group_ids.push(group.id)
     finishDialog.value?.close()
@@ -710,8 +735,8 @@ async function flush(checkClosing=true){
   if(checkClosing&&searchBusy.value&&searchId.value)await cancelSearch()
   await saveSettings()
   if(writing){await writing;if(positionRevision!==savedRevision||pendingSeconds)await flush(checkClosing);return}
-  if(!book.value||!pendingWrite&&positionRevision===savedRevision&&!pendingSeconds)return
-  if(!pendingWrite){const seconds=Math.min(60,pendingSeconds);pendingSeconds-=seconds;const request_id=globalThis.crypto?.randomUUID?.()||('state-'+Date.now()+'-'+Math.random().toString(36).slice(2));pendingWrite={revision:positionRevision,payload:{generation:props.generation,request_id,session_id:sessionId,chapter:currentPosition.chapter,offset:currentPosition.offset,page:currentPosition.page,zoom:currentPosition.zoom,scroll:currentPosition.scroll,chapter_length:isPdf.value?0:chapterLength.value,duration_seconds:seconds}}}
+  if(!book.value||online&&!content.value||!pendingWrite&&positionRevision===savedRevision&&!pendingSeconds)return
+  if(!pendingWrite){const seconds=Math.min(60,pendingSeconds);pendingSeconds-=seconds;const request_id=globalThis.crypto?.randomUUID?.()||('state-'+Date.now()+'-'+Math.random().toString(36).slice(2));pendingWrite={revision:positionRevision,payload:{generation:props.generation,request_id,session_id:sessionId,chapter:currentPosition.chapter,...stableChapter(currentPosition.chapter),...(online?{anchor:passage(content.value!.text,currentPosition.offset)}:{}),offset:currentPosition.offset,page:currentPosition.page,zoom:currentPosition.zoom,scroll:currentPosition.scroll,chapter_length:isPdf.value?0:chapterLength.value,duration_seconds:seconds}}}
   const current=pendingWrite;saving.value=true
   const operation=(async()=>{try{storePending(current.payload);await api(path()+'/state',current.payload);clearPending(current.payload.request_id,current.payload.generation);if(pendingWrite===current)pendingWrite=null;savedRevision=current.revision;if(book.value){const p=current.payload;book.value.state={chapter:p.chapter,offset:p.offset,page:p.page,zoom:p.zoom,scroll:p.scroll,updated_at:new Date().toISOString()};const position=isPdf.value?p.page:p.chapter+(p.chapter_length?p.offset/p.chapter_length:Math.min(1,p.scroll));book.value.progress=Math.min(100,Math.max(0,100*position/Math.max(1,book.value.chapter_count)))}emit('changed')}finally{saving.value=false}})()
   writing=operation;try{await operation}finally{if(writing===operation)writing=null}
@@ -726,7 +751,7 @@ async function goTo(index:number,offset=0,fraction?:number){
   saveTimer=setTimeout(()=>{void flush(false).catch(e=>{error.value=fail(e)})},900)
   return true
 }
-type Lookup={chapter:number;offset:number;top:number;scroll:number;pdf?:ReaderPosition}
+type Lookup={chapter:number;chapter_id?:string;offset:number;top:number;scroll:number;pdf?:ReaderPosition}
 const historyKey='inkdesk.reader.return.'+props.generation+':'+props.bookId
 const previousPlaces=ref<Lookup[]>([]),nextPlaces=ref<Lookup[]>([])
 try{
@@ -739,7 +764,7 @@ function savePlaces(){
 }
 function currentPlace():Lookup{
   const anchor=isPdf.value?{offset:0,top:0}:viewAnchor||readAnchor()
-  return {chapter:chapter.value,...anchor,scroll:currentPosition.scroll,pdf:pdf.value?.position()}
+  return {chapter:chapter.value,...stableChapter(chapter.value),...anchor,scroll:currentPosition.scroll,pdf:pdf.value?.position()}
 }
 function rememberPlace(place:Lookup){
   const list=previousPlaces.value
@@ -759,7 +784,9 @@ async function revisit(back=true){
     if(dest.pdf){
       if(!await pdf.value?.goTo(dest.pdf.page,'',dest.pdf))return
     }else{
-      if(!await goTo(dest.chapter,dest.offset))return
+      const index=online&&dest.chapter_id?book.value?.chapters.find(c=>c.id===dest.chapter_id)?.index:dest.chapter
+      if(index===undefined){notice.value='跳转记录对应的章节已失效。';return}
+      if(!await goTo(index,dest.offset))return
       currentPosition.scroll=dest.scroll
       restoreAnchor(dest)
     }
@@ -798,7 +825,9 @@ function showNotes(){
   const all=nodes()
   for(const item of book.value.annotations){
     if(item.chapter!==chapter.value)continue
-    const range=rangeAt(item.offset,item.quote,false,all)
+    const pos=online&&content.value?locatePassage(content.value.text,{before:'',after:item.quote},item.offset):item.offset
+    if(pos===undefined)continue
+    const range=rangeAt(pos,item.quote,false,all)
     if(range)visibleNotes.set(item,range)
   }
   highlights.set('book-notes',new Highlight(...visibleNotes.values()))
@@ -849,6 +878,13 @@ async function jumpFromSidebar(index:number,offset=0,quote='',fragment?:string,f
       flash(range)
     }else notice.value='已打开对应章节，未找到该脚注。'
   }else if(quote){
+    if(online&&content.value&&!fromSearch){
+      const found=locatePassage(content.value.text,{before:'',after:quote},offset)
+      if(found!==undefined&&found!==offset){
+        offset=found
+        restoreAnchor({offset,top:42})
+      }
+    }
     const range=rangeAt(offset,quote,fromSearch)
     if(range)flash(range)
     else notice.value='已回到记录位置，未找到完整原句，请对照正文核对。'
@@ -941,7 +977,8 @@ async function addBookmark(){
     const text=body.value?.textContent||''
     const excerpt=text.slice(Math.min(offset,Math.max(0,text.length-35))).replace(/\s+/g,' ').trim().slice(0,35)
     const title=isPdf.value?'第 '+page.value+' 页':chapterTitle.value.slice(0,145)+(excerpt?' · '+excerpt:'')
-    const mark=await api<BookMark>(path()+'/bookmarks',{generation:props.generation,chapter:pos,offset,title})
+    const mark=await api<BookMark>(path()+'/bookmarks',{generation:props.generation,chapter:pos,...stableChapter(pos),offset,title,
+      ...(online?{quote:passage(text,offset)?.after||''}:{})})
     book.value.bookmarks.push(mark);notice.value='已添加书签。'
   }catch(e){error.value=fail(e)}finally{bookmarkBusy.value=false}
 }
@@ -976,7 +1013,7 @@ async function restoreBookmark(){
   try{
     const {title,chapter,offset}=item
     if(!book.value.bookmarks.some(mark=>mark.chapter===chapter&&mark.offset===offset)){
-      const mark=await api<BookMark>(path()+'/bookmarks',{generation:props.generation,title,chapter,offset})
+      const mark=await api<BookMark>(path()+'/bookmarks',{generation:props.generation,title,chapter,...stableChapter(chapter),offset,...(online?{quote:item.quote}:{})})
       book.value.bookmarks.push(mark)
     }
     undoMark.value=undefined;notice.value='已恢复书签。'
@@ -1011,10 +1048,11 @@ async function saveAnnotation(){
     const url=path()+'/annotations'
     const item=noteId.value
       ?await api<BookAnnotation>(url+'/'+encodeURIComponent(noteId.value)+'/edit',data)
-      :await api<BookAnnotation>(url,{...data,...noteDraft.value,request_id:noteRequest})
+      :await api<BookAnnotation>(url,{...data,...noteDraft.value,...stableChapter(noteDraft.value.chapter),request_id:noteRequest})
     const list=book.value.annotations,index=list.findIndex(row=>row.id===item.id)
     if(index<0)list.push(item)
-    else list[index]=item
+    // 追更可能已在前方插章。当前阅读器仍使用打开时的目录，编辑笔记不改变它所属的章节。
+    else list[index]=online?{...item,chapter:list[index].chapter}:item
     annotationBusy.value=false;closeAnnotation();clearSelection();notice.value='已保存摘录。'
   }catch(e){annotationError.value=fail(e)}finally{annotationBusy.value=false}
 }
@@ -1059,6 +1097,16 @@ async function doSearch(){
   searched.value=search.value.trim()
   searchBusy.value=true;searchFinished.value=false;searchId.value='';searchProgress.value={completed:0,total:0};results.value=[];error.value=''
   try{
+    if(online){
+      const {items}=await api<{items:{chapter_id:string;offset:number;quote:string}[]}>(path()+'/search?q='+encodeURIComponent(searched.value))
+      const indices=new Map(book.value?.chapters.map(item=>[item.id,item.index]))
+      results.value=items.flatMap(item=>{
+        const index=indices.get(item.chapter_id)
+        return index===undefined?[]:[{chapter:index,offset:item.offset,quote:item.quote}]
+      })
+      searchFinished.value=true
+      return
+    }
     const started=await api<{id:string}>(path()+'/search/start',{generation:props.generation,query:search.value.trim()})
     searchId.value=started.id
     if(disposed){await cancelSearch();return}
@@ -1181,7 +1229,8 @@ defineExpose({flush,jump})
     <div class="book-reader-identity">
       <button class="book-tool" title="返回书架" aria-label="返回书架" @click="goBack"><ArrowLeft/><span v-if="!immersive">返回书架</span></button>
       <template v-if="immersive">
-        <strong class="book-toolbar-title" :title="book?.title">{{book?.title}}</strong>
+        <strong class="book-toolbar-title" :title="book?.title">{{book?.title}}<template v-if="online"> · {{book?.source_name}}</template></strong>
+        <button v-if="online&&book?.allow_download&&book.source_enabled&&!currentChapter?.missing&&!currentChapter?.downloaded" :disabled="addingChapter||chapterLoading" class="book-tool" title="下载当前章节" aria-label="下载当前章节" @click="downloadCurrent"><Download/></button>
         <button class="book-tool" :class="{active:currentBookmark}" :disabled="bookmarkBusy||chapterLoading" :title="currentBookmark?'当前位置已有书签':'添加当前位置书签'" aria-label="添加当前位置书签" @click="addBookmark"><component :is="currentBookmark?BookmarkCheck:Bookmark"/></button>
         <button class="book-tool" :title="fullscreen?'退出全屏':'全屏阅读'" :aria-label="fullscreen?'退出全屏':'全屏阅读'" :aria-pressed="fullscreen" @click="toggleFullscreen"><component :is="fullscreen?Minimize:Maximize"/></button>
         <div class="book-reading-time" :title="book?.title"><span v-if="readerExtras.clock">{{clockTime}}</span><span v-else>本次阅读 {{Math.floor(sessionSeconds/60)}} 分钟</span><span title="根据本次持续阅读的速度估算">本章剩余 {{remainingTime}}</span></div>
@@ -1197,12 +1246,12 @@ defineExpose({flush,jump})
       <button v-for="tab in navigationTabs" :key="tab.key" class="book-tool" :class="{active:left===tab.key}" :aria-expanded="showLeft&&left===tab.key" :aria-label="tab.label" :title="tab.label" @click="setLeft(tab.key)">
         <component :is="tab.icon"/><span v-if="tab.key==='toc'">目录</span>
       </button>
-      <button v-if="!isPdf" class="book-tool" :class="{active:left==='search'}" :aria-expanded="left==='search'" aria-label="搜索" title="全书搜索" @click="setLeft('search')"><Search/></button>
+      <button v-if="!isPdf" class="book-tool" :class="{active:left==='search'}" :aria-expanded="left==='search'" aria-label="搜索" :title="online?'搜索已下载章节':'全书搜索'" @click="setLeft('search')"><Search/></button>
     </nav>
     <div class="book-reader-tools book-window-tools">
       <button v-if="!isPdf" class="book-tool book-operations-trigger" :class="{selected:operationsOpen}" :aria-expanded="operationsOpen" aria-label="阅读操作" title="阅读操作" @click="operationsOpen=!operationsOpen"><MousePointer2/></button>
       <button v-if="!isPdf" class="book-tool" :class="{selected:right==='settings'}" :aria-expanded="right==='settings'" aria-label="排版" title="阅读选项 · 排版" @click="setRight('settings')"><Settings2/><span>排版</span></button>
-      <button class="book-tool" :class="{selected:right==='assistant'}" :aria-expanded="right==='assistant'" aria-label="阅读助手" title="阅读助手" @click="setRight('assistant')"><MessageCircle/><span>阅读助手</span></button><slot name="window-controls"/>
+      <button v-if="!online" class="book-tool" :class="{selected:right==='assistant'}" :aria-expanded="right==='assistant'" aria-label="阅读助手" title="阅读助手" @click="setRight('assistant')"><MessageCircle/><span>阅读助手</span></button><slot name="window-controls"/>
     </div>
   </header>
   <dialog ref="finishDialog" class="book-finish-dialog" aria-label="确认读完" @cancel.prevent="dismissFinish" @keydown.stop>
@@ -1226,8 +1275,8 @@ defineExpose({flush,jump})
         </div>
         <div class="book-nav-identity">
           <strong :title="book.title">{{book.title}}</strong><span v-if="book.author" :title="book.author">{{book.author}}</span>
-          <small>已读 {{Math.floor(book.duration_seconds/60)}} 分钟</small>
-          <button v-if="!isPdf" class="book-nav-search" :aria-expanded="left==='search'" @click="setLeft('search')"><Search/>全书搜索</button>
+          <small :title="book.source_name"><template v-if="online">{{book.source_name}} · </template>已读 {{Math.floor(book.duration_seconds/60)}} 分钟</small>
+          <button v-if="!isPdf" class="book-nav-search" :aria-expanded="left==='search'" @click="setLeft('search')"><Search/>{{online?'搜索离线正文':'全书搜索'}}</button>
         </div>
         <button class="book-nav-close" aria-label="收起书籍导航" title="收起" @click="dismissPanel('left')"><X/></button>
       </header>
@@ -1240,7 +1289,7 @@ defineExpose({flush,jump})
           <template v-for="(item,index) in filteredChapters" :key="isPdf?index:item.index">
           <button v-if="!isPdf&&!tocSearch&&volumes.get(item.index)===item.index" class="reader-volume" :aria-expanded="!collapsedVolumes.has(item.index)" @click="foldVolume(item.index)">{{collapsedVolumes.has(item.index)?'展开':'收起'}}本卷</button>
           <button :class="{active:item===activeEntry}" :aria-current="item===activeEntry?'location':undefined" @click="jumpFromSidebar(item.index)">
-            <span>{{item.title}}</span><small>{{item.index+1}}</small>
+            <span>{{item.title}}</span><small>{{online&&book.chapters[item.index]?.downloaded?'离线 · ':''}}{{item.index+1}}</small>
           </button>
           </template>
           <div v-if="!filteredChapters.length" class="book-side-empty">没有匹配的条目。</div>
@@ -1251,7 +1300,7 @@ defineExpose({flush,jump})
         <div v-if="!book.bookmarks.length" class="book-side-empty">还没有书签。</div>
         <div v-else class="book-side-list">
           <div v-for="item in book.bookmarks" :key="item.id" class="book-side-entry">
-            <button @click="jumpFromSidebar(item.chapter,item.offset)">{{item.title}}<small v-if="!isPdf">章内位置 {{item.offset+1}}</small></button>
+            <button @click="jumpFromSidebar(item.chapter,item.offset,item.quote)">{{item.title}}<small v-if="!isPdf">章内位置 {{item.offset+1}}</small></button>
             <button aria-label="删除书签" :disabled="bookmarkBusy" @click="deleteBookmark(item)"><X/></button>
           </div>
         </div>
@@ -1267,13 +1316,13 @@ defineExpose({flush,jump})
             <button aria-label="编辑心得" @click="editNote(item)"><Highlighter/></button>
             <button aria-label="删除摘录" @click="requestDeleteNote(item)"><X/></button>
           </div>
-          <div class="book-side-heading">关联笔记 · {{matchingRelated.length}}</div>
-          <div v-if="!matchingRelated.length" class="book-side-empty">{{noteTerm?'没有匹配的笔记。':'暂无关联笔记。'}}</div>
+          <div v-if="!online" class="book-side-heading">关联笔记 · {{matchingRelated.length}}</div>
+          <div v-if="!online&&!matchingRelated.length" class="book-side-empty">{{noteTerm?'没有匹配的笔记。':'暂无关联笔记。'}}</div>
           <button v-for="item in matchingRelated" :key="item.id" @click="emit('open-material',item.id)"><strong>{{item.title}}</strong><small>{{date(item.updated_at,'date')}}</small></button>
         </div>
       </template>
       <template v-else-if="left==='sessions'"><div v-if="!sessions.length" class="book-side-empty">暂无阅读记录。</div><div v-else class="book-side-list"><div v-for="item in sessions" :key="item.id" class="book-side-entry"><span>{{date(item.started_at,'full')}}<small>阅读约 {{Math.floor(item.duration_seconds/60)}} 分钟</small></span></div></div></template>
-      <template v-else><form class="book-search-form" @submit.prevent="doSearch"><input v-model="search" placeholder="搜索书中内容" aria-label="搜索书中内容"><button :disabled="searchBusy">搜索</button></form><div v-if="searchBusy" class="book-side-empty">正在搜索<span v-if="searchProgress.total"> {{searchProgress.completed}} / {{searchProgress.total}} 章</span>… <button :disabled="searchCancelling||!searchId" @click="requestCancelSearch">取消</button></div><div class="book-side-list book-result-list"><button v-for="(item,i) in results" :key="i" @click="jumpFromSidebar(item.chapter,item.offset,searched,undefined,true)"><strong>{{book.chapters.find(c=>c.index===item.chapter)?.title||'正文'}}</strong><small><template v-for="(part,j) in resultParts(item.quote)" :key="j"><mark v-if="j===1">{{part}}</mark><template v-else>{{part}}</template></template></small></button><div v-if="!results.length&&!searchBusy" class="book-side-empty">{{searchFinished?'没有找到匹配内容。':'输入关键词并搜索。'}}</div><div v-if="results.length>=100" class="book-side-empty">最多显示 100 条结果，请缩小搜索范围。</div></div></template>
+      <template v-else><form class="book-search-form" @submit.prevent="doSearch"><input v-model="search" :placeholder="online?'只搜索已下载的章节':'搜索书中内容'" aria-label="搜索书中内容"><button :disabled="searchBusy">搜索</button></form><div v-if="searchBusy" class="book-side-empty">正在搜索<span v-if="searchProgress.total"> {{searchProgress.completed}} / {{searchProgress.total}} 章</span>… <button v-if="!online" :disabled="searchCancelling||!searchId" @click="requestCancelSearch">取消</button></div><div class="book-side-list book-result-list"><button v-for="(item,i) in results" :key="i" @click="jumpFromSidebar(item.chapter,item.offset,searched,undefined,true)"><strong>{{book.chapters.find(c=>c.index===item.chapter)?.title||'正文'}}</strong><small><template v-for="(part,j) in resultParts(item.quote)" :key="j"><mark v-if="j===1">{{part}}</mark><template v-else>{{part}}</template></template></small></button><div v-if="!results.length&&!searchBusy" class="book-side-empty">{{searchFinished?'没有找到匹配内容。':'输入关键词并搜索。'}}</div><div v-if="results.length>=100" class="book-side-empty">最多显示 100 条结果，请缩小搜索范围。</div></div></template>
     </aside>
     <div v-if="isPdf" class="book-pdf-host"><PdfReader ref="pdf" :initial-quote="initialSourceQuote" @lookup="rememberPdf" :book-directory-open="showLeft&&left==='toc'" @toggle-book-directory="setLeft('toc')" :url="'/api/books/'+encodeURIComponent(book.id)+'/file'" :title="book.title" :initial-state="pdfState" @state="pdfPosition" @selection="pdfSelection"/><div v-if="selection" class="book-pdf-selection book-selection-actions"><button @click="editNote()">添加摘录</button><button @click="copySelection">复制</button><button @click="right!=='assistant'&&setRight('assistant')">解释选文</button></div></div>
     <div v-else ref="readingSurface" class="book-reading-surface" :class="'theme-'+settings.theme" @click="togglePaperTools">
@@ -1282,7 +1331,7 @@ defineExpose({flush,jump})
         <div v-else-if="chapterLoading" class="books-empty">正在打开章节…</div>
         <div v-else class="books-empty"><button @click="load">重新打开章节</button></div>
       </div>
-      <div v-if="selection" ref="selectionToolbar" :inert="drawerOpen" class="book-selection-actions" :style="selectionToolbarPosition" role="toolbar" aria-label="选文操作" @mousedown.prevent><button @click="editNote()"><Highlighter/>添加摘录</button><button @click="copySelection"><Copy/>复制</button><button @click="right!=='assistant'&&setRight('assistant')"><MessageCircle/>解释选文</button><button class="book-selection-close" aria-label="取消选文" title="取消选文" @click="clearSelection"><X/></button></div>
+      <div v-if="selection" ref="selectionToolbar" :inert="drawerOpen" class="book-selection-actions" :style="selectionToolbarPosition" role="toolbar" aria-label="选文操作" @mousedown.prevent><button @click="editNote()"><Highlighter/>添加摘录</button><button @click="copySelection"><Copy/>复制</button><button v-if="!online" @click="right!=='assistant'&&setRight('assistant')"><MessageCircle/>解释选文</button><button class="book-selection-close" aria-label="取消选文" title="取消选文" @click="clearSelection"><X/></button></div>
       <div v-if="readerExtras.line&&!toolsOpen" class="book-focus-line" :style="{width:livePercent+'%'}" aria-hidden="true"></div>
       <nav ref="bottomTools" class="book-page-actions" aria-label="阅读导航">
         <button class="book-nav-arrow" :disabled="chapterLoading||saving||firstPosition" :title="settings.mode==='page'?'上一页':'上一章'" :aria-label="settings.mode==='page'?'上一页':'上一章'" @click="movePage(-1)"><ChevronLeft/></button>

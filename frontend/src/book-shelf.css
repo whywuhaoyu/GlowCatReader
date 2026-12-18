@@ -201,6 +201,13 @@
 .ink-window .books-grid[data-view=cover] .books-item-title{
   position:absolute;bottom:34px;right:5px;height:auto;margin:0;opacity:0;pointer-events:none
 }
+.shelf-source-chip{
+  position:absolute;left:6px;bottom:17%;max-width:calc(100% - 16px);padding:2px 6px;
+  color:white;font-weight:500;font-size:11px;line-height:16px;
+  background:rgb(28 26 23 / 74%);border-radius:4px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;pointer-events:none
+}
+.books-item:is(:hover,:focus-within) .shelf-source-chip{opacity:0}
 .shelf-cover-caption{
   position:absolute;inset:auto 0 0;display:flex;align-items:center;min-height:66px;
   padding:6px 38px 6px 10px;text-align:left;color:var(--ui-ink);
@@ -260,6 +267,7 @@
 .shelf-space .shelf-list th[aria-sort]:not([aria-sort=none]) button{color:var(--ui-accent);font-weight:600}
 .shelf-space .shelf-list th button{font-size:12px;padding-inline:0}
 .shelf-space .shelf-list th:nth-child(9){width:97px}
+.shelf-space .shelf-list th:nth-child(10){width:10%}
 .shelf-space .shelf-list .shelf-list-title{gap:11px;font-weight:550}
 .shelf-space .shelf-list tr[data-book]{scroll-margin-top:41px}
 .shelf-book-copy{min-width:0}
@@ -272,6 +280,7 @@
 .shelf-list :is(th,td):last-child{text-align:center}
 .shelf-list td:nth-child(n+7){font-variant-numeric:tabular-nums}
 @container book-table (max-width:929px){
+  .shelf-space .shelf-list th:nth-child(10){width:102px}
   .shelf-list :is(th,td):is(:nth-child(4),:nth-child(5),:nth-child(6)){display:none}
   .shelf-list th:nth-child(2){width:auto}
   .shelf-list th:nth-child(3){width:15%}
@@ -279,6 +288,7 @@
   .shelf-book-copy>small{display:block}
 }
 @container book-table (max-width:704px){
+  .shelf-space .shelf-list :is(th,td):nth-child(10){display:none}
   .shelf-list :is(th,td):is(:nth-child(3),:nth-child(8)){display:none}
   .shelf-list th:last-child{width:49px}
   .shelf-inline-author{display:inline}

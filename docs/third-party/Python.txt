@@ -1,4 +1,4 @@
-Python  /  InkDesk 0.1.0  ·  Windows x64
+Python  /  GlowCat Reader 0.2.0  ·  Windows x64
 
 以下清单包含运行时组件和部分构建工具。同一许可原文列出一次，其上方注明适用的组件。原文版权归各自权利人所有。
 
@@ -10,6 +10,7 @@ annotated-types  |  0.8.0  |  MIT  |  https://pypi.org/project/annotated-types/0
 anyio  |  4.15.1  |  MIT  |  https://pypi.org/project/anyio/4.15.1/
 certifi  |  2026.7.22  |  MPL-2.0  |  https://pypi.org/project/certifi/2026.7.22/
 click  |  8.5.0  |  BSD-3-Clause  |  https://pypi.org/project/click/8.5.0/
+cssselect  |  1.3.0  |  BSD-3-Clause  |  https://pypi.org/project/cssselect/1.3.0/
 fastapi  |  0.141.1  |  MIT  |  https://pypi.org/project/fastapi/0.141.1/
 h11  |  0.16.0  |  MIT  |  https://pypi.org/project/h11/0.16.0/
 httpcore  |  1.0.9  |  BSD-3-Clause  |  https://pypi.org/project/httpcore/1.0.9/
@@ -7420,3 +7421,38 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+cssselect 1.3.0
+
+Copyright (c) 2007-2012 Ian Bicking and contributors. See AUTHORS
+for more details.
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in
+the documentation and/or other materials provided with the
+distribution.
+
+3. Neither the name of Ian Bicking nor the names of its contributors may
+be used to endorse or promote products derived from this software
+without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL IAN BICKING OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

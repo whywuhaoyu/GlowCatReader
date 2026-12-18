@@ -2,25 +2,25 @@
 
 <img src="desktop/loading/icon.svg" width="68" alt="" />
 
-# 光猫阅读 InkDesk
+# 光猫阅读 GlowCat Reader
 
 **把想读的书、在追的漫画和自己写的故事收在一处**
 
-Windows 桌面 · 私人书架 · 沉浸阅读 · 离线漫画 · 章节历史
+Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离线 · 原创写作
 
-[![CI](https://github.com/whywuhaoyu/InkDesk/actions/workflows/ci.yml/badge.svg)](https://github.com/whywuhaoyu/InkDesk/actions/workflows/ci.yml)
-[![预览版本](https://img.shields.io/badge/version-v0.1.0-5d6b57?style=flat-square&labelColor=252a25)](docs/releases/v0.1.0.md)
+[![CI](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml/badge.svg)](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml)
+[![当前版本](https://img.shields.io/badge/version-v0.2.0-5d6b57?style=flat-square&labelColor=252a25)](docs/releases/v0.2.0.md)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-396794?style=flat-square&labelColor=252a25)](BUILD.md)
-[![下载](https://img.shields.io/github/downloads/whywuhaoyu/InkDesk/total?label=downloads&style=flat-square&labelColor=252a25&color=6c5b7b)](https://github.com/whywuhaoyu/InkDesk/releases)
+[![下载](https://img.shields.io/github/downloads/whywuhaoyu/GlowCatReader/total?label=downloads&style=flat-square&labelColor=252a25&color=6c5b7b)](https://github.com/whywuhaoyu/GlowCatReader/releases)
 [![许可](https://img.shields.io/badge/license-MIT-815f36?style=flat-square&labelColor=252a25)](LICENSE)
 
-[下载与安装](#下载与安装) · [书架](#按你习惯的方式找书) · [小说阅读](#安静地读一本书) · [漫画](#在本机读漫画) · [原创写作](#从灵感写到成稿) · [使用说明](docs/使用说明.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/whywuhaoyu/InkDesk/issues)
+[下载与安装](#下载与安装) · [书架](#按你习惯的方式找书) · [网络阅读](#在官网和光猫之间选择) · [小说阅读](#安静地读一本书) · [漫画](#在本机读漫画) · [原创写作](#从灵感写到成稿) · [使用说明](docs/使用说明.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/whywuhaoyu/GlowCatReader/issues)
 
 <br />
 
 <img src="docs/assets/hero-showcase.png" alt="光猫阅读最近页，从雾港来信第七章接着读，或回到最近写的故事" width="100%" />
 
-<sub>本页展示 main 分支在 Windows 上的实机画面。已发布的 v0.1.0 仍叫「闲卷」，尚未包含新版书架。更名后原书库和备份可继续使用。</sub>
+<sub>原项目名为 InkDesk。v0.2.0 起使用 GlowCat Reader，保留原书库、偏好和备份兼容性。</sub>
 
 </div>
 
@@ -41,6 +41,16 @@ Windows 桌面 · 私人书架 · 沉浸阅读 · 离线漫画 · 章节历史
 查看原图　[宫格](docs/assets/bookshelf.png) · [纯封面](docs/assets/shelf-covers.png) · [列表](docs/assets/shelf-list.png) · [表格](docs/assets/shelf-table.png)
 
 《雾港来信》可以放在「短篇小说」分类，同时加入「周末慢读」和「海边故事」两个分组。把封面拖到侧栏就能整理，选错了可以撤销。[整理和筛选书架](docs/使用说明.md#筛选书籍和漫画)
+
+## 在官网和光猫之间选择
+
+**已经在平台追书**　从「书架 → 官方平台」进入起点、番茄、菠萝包、少年梦等 12 家小说网站。可在主窗口同时打开多个标签，各平台分别登录，使用原站的书架和阅读页。刺猬猫在浏览器打开。遇到验证或客户端限制，可以转到浏览器或官方客户端。
+
+![书架中的官方平台目录，支持搜索、收藏、置顶和隐藏](docs/assets/platform-directory.png)
+
+**想用光猫的排版**　在「发现小说」启用中文维基文库，试读《西游记》。也可以从文件、粘贴文本或 HTTPS 链接批量导入阅读 3 的静态 JSON 规则。搜书、加书、追更、书签和离线阅读都按来源记录。只有允许下载的来源才能保存章节。
+
+[网络阅读和规则示例](docs/网络阅读.md) · [账号、联网与隐私](docs/数据与隐私.md)
 
 ## 安静地读一本书
 
@@ -63,6 +73,10 @@ Windows 桌面 · 私人书架 · 沉浸阅读 · 离线漫画 · 章节历史
 
 图片目录和漫画压缩包可以保留原位置，或复制入库。单页、双页、连续和长条布局适合不同作品。大图可以放大查看局部，再回到整页。
 
+「发现漫画」把光猫直读、10 家官方平台和整卷下载分开。可从简繁中文译站、中文历史漫画、日文馆藏和连载中找作品。要收整卷，先核对授权和文件大小，下载后预览页序再入架。[查看可用来源和下载格式](docs/网络阅读.md#漫画从哪里找)
+
+![整卷下载专区，列出格式、原站和可选卷册](docs/assets/comic-volumes.png)
+
 **联网由你打开。** 需要追更时，再添加有权使用的来源并启用。订阅检查和下载分别管理。出门前先确认要读的章节已经下载完成。
 
 [查看漫画原图](docs/assets/comic-view.png) · [格式和来源配置](docs/漫画格式.md) · [离线文件怎样备份](docs/离线备份.md)
@@ -83,31 +97,31 @@ Windows 桌面 · 私人书架 · 沉浸阅读 · 离线漫画 · 章节历史
 
 ## 数据在本机
 
-在「设置 → 数据与备份」创建[完整备份](docs/assets/backup.png)。备份包含托管文件和已经下载的离线漫画页。引用原位置的漫画需要另存原件，或在创建时勾选一并备份。恢复前可以核对文件数量和离线页数。
+在「设置 → 数据与备份」创建[完整备份](docs/assets/backup.png)。备份包含托管文件、已下载的小说章节和离线漫画页。引用原位置的漫画需要另存原件，或在创建时勾选一并备份。恢复前可以核对文件数量和离线页数。
 
 [数据与隐私](docs/数据与隐私.md) · [迁移与恢复](docs/迁移与恢复.md)
 
 ## 下载与安装
 
-1. 在 [GitHub Releases](https://github.com/whywuhaoyu/InkDesk/releases) 选择标有 **Pre-release** 的 v0.1.0，下载 [Windows x64 压缩包](https://github.com/whywuhaoyu/InkDesk/releases/download/v0.1.0/InkDesk-v0.1.0-windows-x64.zip) 和同版本的 [SHA-256 校验文件](https://github.com/whywuhaoyu/InkDesk/releases/download/v0.1.0/InkDesk-v0.1.0-SHA256SUMS.txt)。
+1. 打开 [v0.2.0 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.0)，下载 [Windows x64 压缩包](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.0/GlowCatReader-v0.2.0-windows-x64.zip) 和同版本的 [SHA-256 校验文件](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.0/GlowCatReader-v0.2.0-SHA256SUMS.txt)。
 2. 在 PowerShell 中执行下方命令，与校验文件中 ZIP 对应行的 SHA-256 比对。
-3. 把压缩包完整解压到新目录，保留 `backend` 和 `third-party`。启动 `InkDesk.exe`，程序会自动启动本机服务。
+3. 把压缩包完整解压到新目录，保留 `backend` 和 `third-party`。启动 `GlowCatReader.exe`，程序会自动启动本机服务。
 
 ```powershell
-Get-FileHash .\InkDesk-v0.1.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\GlowCatReader-v0.2.0-windows-x64.zip -Algorithm SHA256
 ```
 
-需要 Windows x64 和 Microsoft Edge WebView2 Runtime。发布包无需另装 Python、Node.js 或 Rust。预览版没有代码签名，第一次使用建议先试用示例，升级前请备份自己的数据。
+需要 Windows x64 和 Microsoft Edge WebView2 Runtime。发布包无需另装 Python、Node.js 或 Rust。当前 Windows 包未签名。升级前请创建完整备份，正常退出旧版。如果原来使用 `inkdesk.env` 指定数据盘，把自己的配置复制到新程序旁。
 
-新库默认不启动外部来源和模型。希望试用图中的新版书架，可以[从源码构建](#从源码构建)，再按构建说明在单独目录生成演示书库。
+新库默认不启用网络来源、追更和模型。保留旧程序和个人数据目录，不要把新包覆盖解压到旧程序中。示例书库可按[构建说明](BUILD.md)在单独目录生成。
 
 ## 从源码构建
 
 使用 PowerShell 7、Python 3.12 x64、Node.js 22 和 Rust MSVC 工具链。
 
 ```powershell
-git clone https://github.com/whywuhaoyu/InkDesk.git
-Set-Location InkDesk
+git clone https://github.com/whywuhaoyu/GlowCatReader.git
+Set-Location GlowCatReader
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
 pwsh -NoProfile -File scripts/build.ps1 -Python .\.venv\Scripts\python.exe
@@ -117,7 +131,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Python .\.venv\Scripts\python.exe
 
 ## 参与贡献
 
-可通过 [Issues](https://github.com/whywuhaoyu/InkDesk/issues) 提交问题和改进建议。提交代码前请阅读[贡献指南](CONTRIBUTING.md)和[架构说明](docs/架构说明.md)。涉及隐私或安全的问题请按[安全说明](SECURITY.md)处理。
+可通过 [Issues](https://github.com/whywuhaoyu/GlowCatReader/issues) 提交问题和改进建议。提交代码前请阅读[贡献指南](CONTRIBUTING.md)和[架构说明](docs/架构说明.md)。涉及隐私或安全的问题请按[安全说明](SECURITY.md)处理。
 
 ## 开源许可
 

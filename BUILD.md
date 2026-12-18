@@ -1,4 +1,4 @@
-# 在 Windows 构建光猫阅读 InkDesk
+# 在 Windows 构建光猫阅读 GlowCat Reader
 
 使用 Windows x64、PowerShell 7、Git、Python 3.12 x64、Node.js 22（含 npm）、Rust stable 的 `x86_64-pc-windows-msvc` 工具链。安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」和 Windows SDK。运行桌面端需要 Microsoft Edge WebView2 Runtime，浏览器回归测试另需 Microsoft Edge。
 
@@ -7,8 +7,8 @@
 首次构建会下载依赖。在仓库根目录的同一个 PowerShell 窗口执行下面的命令。
 
 ```powershell
-git clone https://github.com/whywuhaoyu/InkDesk.git
-Set-Location InkDesk
+git clone https://github.com/whywuhaoyu/GlowCatReader.git
+Set-Location GlowCatReader
 py -3.12 -m venv .venv
 $python = (Resolve-Path .\.venv\Scripts\python.exe).Path
 & $python -m pip install -r requirements-lock.txt
@@ -32,7 +32,7 @@ if (-not $line) { throw '未取得构建目录，请先检查上方的错误' }
 $stage = $line.Substring(8)
 ```
 
-脚本按锁文件安装前端依赖，执行 TypeScript 检查和 Vite 构建，再构建 Rust 窗口、打包 Python 服务、复制许可证。`$stage` 是完整程序目录。只复制 `InkDesk.exe` 会导致本机服务无法启动。机器已缓存依赖时，可给 `build.ps1` 加 `-Offline`，此选项只约束 npm 和 Cargo。
+脚本按锁文件安装前端依赖，执行 TypeScript 检查和 Vite 构建，再构建 Rust 窗口、打包 Python 服务、复制许可证。`$stage` 是完整程序目录。只复制 `GlowCatReader.exe` 会导致本机服务无法启动。机器已缓存依赖时，可给 `build.ps1` 加 `-Offline`，此选项只约束 npm 和 Cargo。
 
 ## 3. 从空库到真实窗口
 
@@ -41,12 +41,14 @@ $run = Join-Path "$PWD\build" ([guid]::NewGuid().ToString("N"))
 & $python scripts/smoke.py $stage "$run\check"
 & $python scripts/demo.py "$run\demo"
 $env:INKDESK_DATA = "$run\demo"
-& "$stage\${n}.exe"
+& "$stage\GlowCatReader.exe"
 ```
 
 `smoke.py` 会先启动打包后的服务，核对产品、版本、进程和空库，再用单独的演示库在 Edge 中操作页面。最后两行用于人工检查桌面窗口。请先正常退出已打开的光猫阅读，同一标识的第二个进程会唤起原窗口。环境变量只在当前终端及子进程生效。再次测试时重新生成 `$run`。
 
-从最近打开小说，切换黑夜和护眼主题，确认书页边线与排版选项联动。再打开漫画，编辑章节并从历史中恢复。 另外检查外部文件选择、最小窗口和退出后的服务状态。浏览器回归不覆盖这些系统交互。
+从最近打开小说，切换黑夜和护眼主题，确认书页边线与排版选项联动。再打开漫画，编辑章节并从历史中恢复。另外检查外部文件选择、最小窗口和退出后的服务状态。浏览器回归不覆盖这些系统交互。
+
+桌面端验收还应检查两个不同官网的标签切换、隔离和浏览器回退，分别试读一部公开小说与漫画。用 [静态规则示例](docs/网络阅读.md#导入示例)核对导入和检测，再用隔离目录检查备份恢复、重开和停用来源后的离线阅读。常规 CI 不使用网站账号，也不依赖外部内容源可用性。
 
 ## 4. 生成发行附件
 

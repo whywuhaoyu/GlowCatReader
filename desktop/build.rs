@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-changed=platforms.json");
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
@@ -10,6 +11,7 @@ fn main() {
             "pick_font_file",
             "list_system_fonts",
             "open_web_link",
+            "platform_tab",
             "open_data",
             "storage_info",
             "open_storage_location",
@@ -19,5 +21,5 @@ fn main() {
             "pick_comics",
         ]),
     ))
-    .expect("无法生成 InkDesk 原生命令权限");
+    .expect("无法生成 光猫阅读 原生命令权限");
 }

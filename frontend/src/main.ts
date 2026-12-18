@@ -10,6 +10,7 @@ import './tooldesk-pages.css'
 import './appearance.css'
 import './shell.css'
 import './ink-reading.css'
+import './online.css'
 createApp(App).mount('#app');
 
 /** 保留各页面自己的拖放处理，阻止浏览器把外部文件打开为新页面。

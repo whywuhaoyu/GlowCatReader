@@ -15,7 +15,7 @@ declare global {interface Window {
   queryLocalFonts?:()=>Promise<ReadonlyArray<{family:string}>>
   __TAURI__?:{
     core:{invoke:<T>(name:string,args?:Record<string,unknown>)=>Promise<T>}
-    event:{listen:(name:string,handler:()=>void)=>Promise<()=>void>}
+    event:{listen:<T=unknown>(name:string,handler:(event:{payload:T})=>void)=>Promise<()=>void>}
     window:{getCurrentWindow:()=>DesktopWindow}
   }
 }}
@@ -33,6 +33,13 @@ export async function api<T=any>(path:string, body?:unknown,signal?:AbortSignal)
   if(!response.ok)throw new ApiError(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail||'操作失败'),response.status,true)
   return data
 }
+/** 从光猫主界面发起桌面操作，官网标签不注入这套调用入口。
+ * @param command 桌面端注册的命令名
+ * @param args 该命令的参数
+ * @return 桌面端返回的执行结果
+ * @author why
+ * @date 2026/12/18
+ */
 export const native=async<T>(command:string,args?:Record<string,unknown>):Promise<T>=>{
   if(!window.__TAURI__)throw new Error('请在光猫阅读的桌面窗口中操作')
   return window.__TAURI__.core.invoke<T>(command,args)

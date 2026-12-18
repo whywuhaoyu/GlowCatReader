@@ -11,8 +11,8 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 if (-not $Output) { $Output = Join-Path $root "build" }
 $Output = [IO.Path]::GetFullPath($Output)
 $Python = (Get-Command $Python -ErrorAction Stop).Source
-$app = "InkDesk"
-$server = "inkdesk-server"
+$app = "GlowCatReader"
+$server = "glowcatreader-server"
 $work = Join-Path $Output ([Guid]::NewGuid().ToString("N"))
 $stage = Join-Path $work $app
 $null = [IO.Directory]::CreateDirectory($stage)
@@ -56,7 +56,7 @@ try {
         & cargo @flags
         Assert-DeskBuildStep '构建桌面程序'
     }
-    $exe = Join-Path $env:CARGO_TARGET_DIR "release/inkdesk.exe"
+    $exe = Join-Path $env:CARGO_TARGET_DIR "release/glowcatreader.exe"
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "找不到桌面程序" }
     $front = Join-Path $root 'frontend/dist'
     if (-not (Test-Path -LiteralPath "$front/index.html" -PathType Leaf)) { throw "尚未构建界面" }
@@ -69,7 +69,7 @@ try {
         '--hidden-import', 'uvicorn.protocols.http.auto', '--hidden-import', 'uvicorn.protocols.websockets.auto',
         '--hidden-import', 'uvicorn.lifespan.on'
     )
-    $flags += @('--collect-all', 'lxml')
+    $flags += @('--collect-all', 'lxml', '--hidden-import', 'cssselect')
     & $Python -m PyInstaller @flags "$root/backend/server.py"
     Assert-DeskBuildStep '打包本机服务'
     Copy-Item -LiteralPath $exe -Destination "$stage/$app.exe"

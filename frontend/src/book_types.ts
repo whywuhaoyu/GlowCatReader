@@ -1,18 +1,29 @@
 /** 统一书籍用途和阅读操作契约，保持旧书默认值与正文定位兼容。
  * @author why
  */
-export interface BookPosition {chapter:number;offset:number;page:number;zoom:number;scroll:number;updated_at:string}
+export interface Passage {before:string;after:string}
+/** 阅读器保存与恢复进度的数据约定。网络目录重排时由服务端将章节标识映射为当前序号。
+ * @param chapter 当前目录中的章节序号，从零开始
+ * @param offset 按 UTF-16 计数的章内位置
+ * @param anchor 用于复核网络正文位置的前后文，旧版和本地图书可省略
+ * @return BookPosition 包含章节位置、页码、缩放、滚动位置与更新时间
+ * @author why
+ * @date 2026/12/18
+ */
+export interface BookPosition {chapter:number;offset:number;page:number;zoom:number;scroll:number;updated_at:string;anchor?:Passage}
 export interface Book {
-  id:string;title:string;author:string;format:'txt'|'epub'|'pdf';category_id:string|null
+  id:string;title:string;author:string;format:'txt'|'epub'|'pdf'|'web';category_id:string|null
   status:'want'|'reading'|'read';sha256:string;created_at:string;updated_at:string
   chapter_count:number;progress:number;state:BookPosition;duration_seconds:number
+  source_id?:string;source_name?:string;downloaded?:number;fresh?:number;source_enabled?:boolean;allow_download?:boolean
+  current_title?:string;description?:string;latest?:string;source_note?:string
   cover_url:string|null;cover_sha256:string|null
   removed:boolean;removed_at:string|null
   group_ids:string[];last_opened_at:string;assistant_mode:'study'|'fiction'|null;assistant_preferences:string
 }
 export interface BookGroup {id:string;name:string;created_at:string;updated_at:string;count:number}
-export interface BookChapter {index:number;title:string}
-export interface BookMark {id:string;chapter:number;offset:number;title:string;created_at:string}
+export interface BookChapter {index:number;title:string;id?:string;downloaded?:boolean;missing?:boolean;fresh?:boolean}
+export interface BookMark {id:string;chapter:number;offset:number;title:string;created_at:string;quote?:string}
 export interface BookAnnotation {id:string;chapter:number;offset:number;quote:string;body:string;created_at:string}
 export interface BookDetail extends Book {chapters:BookChapter[];bookmarks:BookMark[];annotations:BookAnnotation[]}
 export interface ChapterContent {index:number;title:string;html:string;original_html?:string;original_css?:string;text:string}
