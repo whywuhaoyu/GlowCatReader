@@ -16,7 +16,8 @@ concurrency:
 jobs:
   windows:
     name: Windows x64 构建与离线验收
-    runs-on: windows-latest
+    # 固定原生 WebView2 验收环境，避免 windows-latest 滚动换镜像。
+    runs-on: windows-2022
     timeout-minutes: 55
     env:
       PYTHONUTF8: '1'
@@ -59,6 +60,23 @@ jobs:
         run: python scripts/smoke.py "$env:STAGE" "$PWD\build\smoke"
       - name: 原生窗口、官网层级和关闭检查
         run: |
+          $client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          function Get-WebViewRuntimeVersion {
+            @("HKLM:\SOFTWARE\WOW6432Node\$client", "HKCU:\SOFTWARE\$client") |
+              ForEach-Object { Get-ItemPropertyValue -LiteralPath $_ -Name pv -ErrorAction SilentlyContinue } |
+              Where-Object { $_ -and $_ -ne '0.0.0.0' } | Select-Object -First 1
+          }
+          if (-not (Get-WebViewRuntimeVersion)) {
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            $sig = Get-AuthenticodeSignature -FilePath $setup
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+              throw 'WebView2 安装程序签名无效'
+            }
+            $p = Start-Process -FilePath $setup -ArgumentList '/silent','/install' -Wait -PassThru -WindowStyle Hidden
+            if ($p.ExitCode -or -not (Get-WebViewRuntimeVersion)) { throw '运行器未能安装 WebView2 Runtime' }
+          }
+          Write-Output "WebView2 Runtime $(Get-WebViewRuntimeVersion)"
           foreach ($scale in @('1', '1.25', '1.5')) {
             python scripts/native_platform_smoke.py "$env:STAGE" "$PWD\build\native-$scale" --scale $scale
             if ($LASTEXITCODE) { exit $LASTEXITCODE }

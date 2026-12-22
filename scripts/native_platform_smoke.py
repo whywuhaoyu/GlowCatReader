@@ -220,9 +220,10 @@ class NativeWindow:
                     if target and self.pid(target) == self.proc.pid:
                         self.fn('PostMessageW', B, H, I, w.WPARAM, w.LPARAM)(target, 0x0010, 0, 0)
                 rc = D()
-                require(self.wait(self.proc.handle, 25000) == 0 and
-                        self.fn('GetExitCodeProcess', B, H, c.POINTER(D))(self.proc.handle, c.byref(rc))
-                        and not rc.value, '候选主窗口未正常退出，请保留该轮专用目录')
+                require(self.wait(self.proc.handle, 25000) == 0, '候选主窗口未在 25 秒内退出，请保留该轮专用目录')
+                require(self.fn('GetExitCodeProcess', B, H, c.POINTER(D))(self.proc.handle, c.byref(rc)),
+                        '无法读取候选主进程退出码')
+                require(not rc.value, f'候选主进程异常退出，退出码 0x{rc.value:08X}，请保留该轮专用目录')
                 if self.child:
                     require(self.wait(self.child, 10000) == 0, '候选子服务仍在运行，请保留该轮专用目录')
                 print('已核对本次主进程及已绑定子服务的退出状态。')
@@ -407,6 +408,11 @@ def run(stage, work, qa_root=None, scale=None):
                       systemScale=dpi/96, requestedScale=scale)
         window.verify()
         bridge(window, env, config)
+    except Exception as exc:
+        # 关闭检查也可能失败，先保留原始阶段。非自定义异常仅输出类型，避免泄露会话入口。
+        reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+        print('原生检查失败 ' + reason, flush=True)
+        raise
     finally:
         window.close()
 
