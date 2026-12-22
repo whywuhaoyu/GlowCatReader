@@ -133,7 +133,14 @@ def endpoint(data, pid):
     return 'ws://127.0.0.1:' + port + key
 
 
-# 仅操作本轮 CreateDesktopW 返回的桌面，始终按进程句柄和窗口归属核实目标。
+def check_hosted_desktop(stage):
+    require(os.getenv('GITHUB_ACTIONS') == 'true' and os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted'
+            and Path(os.getenv('GITHUB_WORKSPACE', '')).is_absolute()
+            and Path(os.environ['GITHUB_WORKSPACE']).resolve() == ROOT and stage.is_relative_to(ROOT / 'build'),
+            '只有 GitHub 托管的独占虚拟机可使用其默认桌面')
+
+
+# 本机始终新建独立桌面。托管虚拟机复用该作业的桌面，仍只对本次进程的窗口操作。
 H, D, B, S, I = w.HANDLE, w.DWORD, w.BOOL, w.LPWSTR, c.c_int
 
 
@@ -148,7 +155,7 @@ class Process(c.Structure):
 
 
 class NativeWindow:
-    def __init__(self):
+    def __init__(self, hosted=False):
         self.user, self.kernel, self.gdi = (c.WinDLL(name, use_last_error=True)
                                             for name in ('user32', 'kernel32', 'gdi32'))
         self.cb = c.WINFUNCTYPE(B, H, w.LPARAM)
@@ -156,7 +163,13 @@ class NativeWindow:
         self.proc = Process()
         self.hwnd = self.child = None
         self.fn('SetThreadDpiAwarenessContext', H, H)(-4)
-        self.desktop = self.fn('CreateDesktopW', H, S, S, H, D, D, H)(self.name, None, None, 0, 0xc7, None)
+        self.hosted = hosted
+        self.runner = None
+        if hosted:
+            tid = self.fn('GetCurrentThreadId', D)()
+            self.desktop = self.fn('GetThreadDesktop', H, D)(tid)
+        else:
+            self.desktop = self.fn('CreateDesktopW', H, S, S, H, D, D, H)(self.name, None, None, 0, 0xc7, None)
         require(self.desktop, '无法建立隔离桌面，原生验收未执行')
 
     def fn(self, name, result, *args):
@@ -165,6 +178,14 @@ class NativeWindow:
         return call
 
     def launch(self, exe, env):
+        if self.hosted:
+            self.runner = subprocess.Popen([str(exe)], cwd=exe.parent, env=env, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            self.proc.pid = self.runner.pid
+            self.proc.handle = self.fn('OpenProcess', H, D, B, D)(0x101000, False, self.proc.pid)
+            require(self.proc.handle, '无法绑定托管桌面的候选进程')
+            self.check_image(self.proc.handle, exe)
+            return
         info = Startup()
         info.cb, info.desktop = c.sizeof(info), self.name
         block = c.create_unicode_buffer('\0'.join(f'{k}={v}' for k, v in sorted(env.items(), key=lambda kv:kv[0].upper()))+'\0\0')
@@ -231,7 +252,17 @@ class NativeWindow:
             for handle in (self.child, self.proc.handle):
                 if handle:
                     self.fn('CloseHandle', B, H)(handle)
-            self.fn('CloseDesktop', B, H)(self.desktop)
+            if not self.hosted:
+                self.fn('CloseDesktop', B, H)(self.desktop)
+            elif self.runner:
+                if self.runner.poll():
+                    # 不公开原始 stderr、路径、调试地址或进程参数。
+                    try:
+                        _, raw = self.runner.communicate(timeout=2)
+                        report_panic(raw)
+                    except subprocess.TimeoutExpired:
+                        pass
+                self.runner.stderr.close()
 
     def point(self, node, x, y):
         point = w.POINT(x, y)
@@ -313,6 +344,14 @@ class NativeWindow:
         return all(post(child,msg,wp,position) for msg,wp in ((512,0),(513,1),(514,0)))
 
 
+def report_panic(raw):
+    text = raw.decode('utf-8', errors='replace')
+    location = re.search(r'([a-zA-Z0-9_]+\.rs:\d+:\d+)', text)
+    codes = re.findall(r'\b0x[0-9A-Fa-f]{8}\b', text)
+    if location or codes:
+        print('原生错误位置', location[1] if location else '未知', *codes[:3], flush=True)
+
+
 def service_ready(window, stage, store, expected_port):
     deadline = time.monotonic() + 70
     exe = stage / 'backend' / 'glowcatreader-server.exe'
@@ -375,9 +414,11 @@ def bridge(window, env, config):
     require(proc.returncode == 0 and passed, '未完成原生验收，不能据此判为通过')
 
 
-def run(stage, work, qa_root=None, scale=None):
+def run(stage, work, qa_root=None, scale=None, hosted_desktop=False):
     require(os.name == 'nt', '原生窗口验收需要 Windows')
     stage, work = check_paths(stage, work, qa_root)
+    if hosted_desktop:
+        check_hosted_desktop(stage)
     check_idle()
     work.mkdir()
     store, tmp = work / 'store', work / 'tmp'
@@ -397,7 +438,7 @@ def run(stage, work, qa_root=None, scale=None):
         + (f' --force-device-scale-factor={scale}' if scale else ''))
     port = available_port()
     env['INKDESK_PORT'] = str(port)
-    window = NativeWindow()
+    window = NativeWindow(hosted_desktop)
     try:
         check_idle()
         window.launch(stage / 'GlowCatReader.exe', env)
@@ -422,6 +463,7 @@ if __name__ == '__main__':
     parser.add_argument('stage', type=Path, help='候选包目录')
     parser.add_argument('work', type=Path, help='尚不存在的独立验收目录')
     parser.add_argument('--qa-root', type=Path, help='指定包含候选包和验收目录的 qa 或 .qa 子树')
+    parser.add_argument('--hosted-desktop', action='store_true', help='仅限 GitHub 托管虚拟机的交互桌面')
     parser.add_argument('--scale', type=float, choices=(1, 1.25, 1.5), help='仅对候选 WebView2 指定缩放')
     try:
         run(**vars(parser.parse_args()))

@@ -60,6 +60,25 @@ class NativeIsolationTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 native.child_info(10, 12345)
 
+    def test_hosted_desktop_requires_disposable_runner_and_its_build(self):
+        stage = native.ROOT / 'build' / 'sample'
+        with patch.dict(os.environ, {'GITHUB_ACTIONS': 'true', 'GITHUB_WORKSPACE': str(native.ROOT),
+                                     'RUNNER_ENVIRONMENT': 'self-hosted'}):
+            with self.assertRaisesRegex(RuntimeError, '独占虚拟机'):
+                native.check_hosted_desktop(stage)
+            os.environ['RUNNER_ENVIRONMENT'] = 'github-hosted'
+            native.check_hosted_desktop(stage)
+            with self.assertRaises(RuntimeError):
+                native.check_hosted_desktop(native.ROOT / 'production')
+            os.environ['GITHUB_WORKSPACE'] = str(self.root)
+            with self.assertRaises(RuntimeError):
+                native.check_hosted_desktop(stage)
+
+    def test_panic_summary_omits_private_context(self):
+        with patch('builtins.print') as output:
+            native.report_panic(b'private-folder/file.rs:123:45; failed 0x80004005; private-context')
+            output.assert_called_once_with('原生错误位置', 'file.rs:123:45', '0x80004005', flush=True)
+
     def test_invalid_window_rejects_capture_and_click(self):
         window = native.NativeWindow.__new__(native.NativeWindow)
         window.hwnd = 1
