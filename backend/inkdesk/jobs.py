@@ -2,6 +2,7 @@
 import json
 import logging
 import threading
+import time
 from .store import dumps, now, uid
 
 
@@ -14,6 +15,7 @@ class JobContext:
         self.manager, self.id, self.generation, self.cancel = manager, job_id, generation, cancel
         self.cancel_hook = None
         self.kind = None
+        self.preview = None
 
     def check(self):
         if self.cancel.is_set():
@@ -21,6 +23,11 @@ class JobContext:
 
     def update(self, **fields):
         self.check()
+        if self.preview is not None:
+            # 扫描和检索会继续向同一个列表追加结果，轮询只读取已发布的一份。
+            with self.manager.lock:
+                self.preview.update({k: list(v) if isinstance(v, list) else v for k, v in fields.items()})
+            return
         with self.manager.store.transaction(self.generation) as db:
             row = db.execute('SELECT data FROM jobs WHERE id=?', (self.id,)).fetchone()
             data = json.loads(row[0])
@@ -32,6 +39,7 @@ class Jobs:
     def __init__(self, store):
         self.store = store
         self.running = {}
+        self.previews = {}
         self.lock = threading.RLock()
         self.heavy = threading.Lock()
         self.suspended = False
@@ -50,6 +58,36 @@ class Jobs:
         self.resume(job_id, action)
         return job_id
 
+    def _expire_previews(self, generation):
+        cutoff = time.monotonic() - 15 * 60
+        for key, context in list(self.previews.items()):
+            if context.generation != generation or context.preview.get('finished', float('inf')) < cutoff:
+                self.previews.pop(key)
+
+    def create_preview(self, kind, generation, payload, action):
+        # 预览不可续跑。只在本次服务会话暂存，完成后留 15 分钟供页面取回结果。
+        with self.lock:
+            if self.suspended:
+                raise ValueError('正在停止后台任务，请稍后再试')
+            if generation != self.store.generation():
+                raise ValueError('数据已改变，请重新载入')
+            self._expire_previews(generation)
+            context = JobContext(self, uid(), generation, threading.Event())
+            context.kind = kind
+            context.preview = dict(payload, status='queued')
+            self.previews[context.id] = context
+            self._start(context, action)
+            return context.id
+
+    def preview(self, kind, job_id, generation=None):
+        with self.lock:
+            current = self.store.generation()
+            self._expire_previews(current)
+            context = self.previews.get(job_id)
+            if not context or context.kind != kind or (generation is not None and current != generation):
+                raise ValueError('本次预览已过期或不存在，请重新扫描或搜索')
+            return context.preview.copy()
+
     def resume(self, job_id, action, payload_update=None):
         with self.lock:
             if self.suspended:
@@ -58,7 +96,6 @@ class Jobs:
                 raise ValueError('任务已在运行')
             generation = self.store.generation()
             context = JobContext(self, job_id, generation, threading.Event())
-            thread = threading.Thread(target=self._work, args=(context, action), daemon=True, name='InkDesk-' + job_id[:8])
             with self.store.transaction(generation) as db:
                 row = db.execute('SELECT kind,data FROM jobs WHERE id=?', (job_id,)).fetchone()
                 if not row:
@@ -69,8 +106,12 @@ class Jobs:
                     data.update(payload_update)
                     db.execute('UPDATE jobs SET data=? WHERE id=?', (dumps(data), job_id))
                 db.execute("UPDATE jobs SET status='queued' WHERE id=?", (job_id,))
-            self.running[job_id] = (thread, context)
-            thread.start()
+            self._start(context, action)
+
+    def _start(self, context, action):
+        thread = threading.Thread(target=self._work, args=(context, action), daemon=True, name='InkDesk-' + context.id[:8])
+        self.running[context.id] = (thread, context)
+        thread.start()
 
     def _work(self, context, action):
         status, message = 'done', ''
@@ -80,9 +121,14 @@ class Jobs:
                 context.check()
             try:
                 context.check()
-                with self.store.transaction(context.generation) as db:
-                    db.execute("UPDATE jobs SET status='running' WHERE id=?", (context.id,))
-                    data = json.loads(db.execute('SELECT data FROM jobs WHERE id=?', (context.id,)).fetchone()[0])
+                if context.preview is not None:
+                    with self.lock:
+                        context.preview['status'] = 'running'
+                        data = context.preview.copy()
+                else:
+                    with self.store.transaction(context.generation) as db:
+                        db.execute("UPDATE jobs SET status='running' WHERE id=?", (context.id,))
+                        data = json.loads(db.execute('SELECT data FROM jobs WHERE id=?', (context.id,)).fetchone()[0])
                 action(context, data)
                 context.check()
             finally:
@@ -91,19 +137,24 @@ class Jobs:
             status, message = 'paused', str(error)
         except Exception as error:
             status, message = ('paused', '任务已暂停') if context.cancel.is_set() else ('failed', str(error))
-            if not context.cancel.is_set():
+            if not context.cancel.is_set() and context.preview is None:
                 logging.exception('本机任务失败 %s', context.id)
         finally:
-            try:
-                with self.store.transaction(context.generation) as db:
-                    row = db.execute('SELECT data FROM jobs WHERE id=?', (context.id,)).fetchone()
-                    if row:
-                        data = json.loads(row[0])
-                        data['message'] = message or data.get('message', '已完成')
-                        db.execute('UPDATE jobs SET status=?,data=? WHERE id=?', (status, dumps(data), context.id))
-            except ValueError:
-                pass  # 恢复已切换数据代次，禁止回写旧任务。
+            if context.preview is None:
+                try:
+                    with self.store.transaction(context.generation) as db:
+                        row = db.execute('SELECT data FROM jobs WHERE id=?', (context.id,)).fetchone()
+                        if row:
+                            data = json.loads(row[0])
+                            data['message'] = message or data.get('message', '已完成')
+                            db.execute('UPDATE jobs SET status=?,data=? WHERE id=?', (status, dumps(data), context.id))
+                except ValueError:
+                    pass  # 恢复已切换数据代次，禁止回写旧任务。
             with self.lock:
+                if context.preview is not None:
+                    context.preview.pop('paths', None)
+                    context.preview.pop('query', None)
+                    context.preview.update(status=status, message=message, finished=time.monotonic())
                 self.running.pop(context.id, None)
 
     def cancel(self, job_id):
@@ -142,7 +193,7 @@ class Jobs:
 
     def list(self):
         with self.store.transaction() as db:
-            rows = [dict(row, data=json.loads(row['data'])) for row in db.execute("SELECT * FROM jobs WHERE kind NOT IN ('import_batch','import_commit') ORDER BY created_at DESC")]
+            rows = [dict(row, data=json.loads(row['data'])) for row in db.execute("SELECT * FROM jobs WHERE kind NOT IN ('import_batch','import_commit','book_scan','book_search') ORDER BY created_at DESC")]
             for row in rows:
                 if row['kind'] == 'import':
                     row['data'] = {key: value for key, value in row['data'].items() if key not in ('pending', 'mapping', 'path')}

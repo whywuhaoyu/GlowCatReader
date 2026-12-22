@@ -30,6 +30,7 @@ impl Drop for Host {
 }
 
 // 创建回调也持有宿主。快速关闭标签时，等旧控制器关闭后再释放对应窗口。
+#[derive(Clone)]
 struct Tab {
     host: Rc<Host>,
     controller: Option<ICoreWebView2Controller>,
@@ -90,6 +91,24 @@ fn layout(tab: &Tab) -> WinResult<()> {
         }
     }
     Ok(())
+}
+
+// 先收起其他宿主，再布置当前标签。某个控制器失效时，保留它自己的编号并继续。
+fn arrange_tabs(ids: impl IntoIterator<Item = u32>, active: u32,
+                mut apply: impl FnMut(u32, bool) -> bool) -> Vec<u32> {
+    let mut failed = Vec::new();
+    let mut found = false;
+    for key in ids {
+        if key == active {
+            found = true;
+        } else if !apply(key, false) {
+            failed.push(key);
+        }
+    }
+    if found && !apply(active, true) {
+        failed.push(active);
+    }
+    failed
 }
 
 pub fn close_all() {
@@ -255,14 +274,13 @@ fn create(view: tauri::webview::PlatformWebview, window: WebviewWindow, id: u32,
                 report(&window, id, "unavailable", "");
                 return Ok(());
             }
-            let updated = TABS.with(|t| {
+            let current = TABS.with(|t| {
                 let mut tabs = t.borrow_mut();
-                if let Some(tab) = tabs.get_mut(&id).filter(|t|Rc::ptr_eq(&t.host, &host)) {
-                    tab.controller = Some(c.clone());
-                    return layout(tab);
-                }
-                c.Close()
+                let tab = tabs.get_mut(&id).filter(|t|Rc::ptr_eq(&t.host, &host))?;
+                tab.controller = Some(c.clone());
+                Some(tab.clone())
             });
+            let updated = if let Some(tab) = current { layout(&tab) } else { c.Close() };
             if updated.is_err() {
                 remove(id);
                 report(&window, id, "unavailable", "");
@@ -296,14 +314,30 @@ pub async fn platform_tab(window: WebviewWindow, id: u32, action: String, platfo
             }
             return;
         }
+        if action == "show" {
+            let ids = TABS.with(|t| t.borrow().keys().copied().collect::<Vec<_>>());
+            let failed = arrange_tabs(ids, id, |key, active| {
+                // 布局和关闭可能触发 WebView2 回调，调用前释放标签表借用。
+                let current = TABS.with(|t| {
+                    let mut tabs = t.borrow_mut();
+                    let tab = tabs.get_mut(&key)?;
+                    tab.bounds = if active { rect } else { None };
+                    Some(tab.clone())
+                });
+                let Some(tab) = current else { return true };
+                if layout(&tab).is_ok() { return true; }
+                unsafe { let _ = ShowWindow(tab.host.0, SW_HIDE); }
+                false
+            });
+            for key in failed {
+                remove(key);
+                report(&handle, key, "layout_failed", "");
+            }
+            return;
+        }
         let result = TABS.with(|t| -> WinResult<()> {
-            let mut tabs = t.borrow_mut();
-            if action == "show" {
-                for (key, tab) in tabs.iter_mut() {
-                    tab.bounds = if *key == id {rect} else {None};
-                    layout(tab)?;
-                }
-            } else if let Some(c) = tabs.get(&id).and_then(|t| t.controller.as_ref()) {
+            let tabs = t.borrow();
+            if let Some(c) = tabs.get(&id).and_then(|t| t.controller.as_ref()) {
                 unsafe {
                     let page = c.CoreWebView2()?;
                     match action.as_str() {
@@ -331,6 +365,27 @@ pub async fn platform_tab(window: WebviewWindow, id: u32, action: String, platfo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layout_failure_is_scoped_to_the_broken_tab() {
+        for ids in [[1, 2, 3], [2, 3, 1], [3, 1, 2]] {
+            for active in [0, 1, 3] {
+                let mut calls = Vec::new();
+                let failed = arrange_tabs(ids, active, |id, show| {
+                    calls.push((id, show));
+                    id != 1
+                });
+                assert_eq!(failed, vec![1]);
+                assert_eq!(calls.len(), 3);
+                for id in ids {
+                    assert!(calls.contains(&(id, active == id)));
+                }
+                if active != 0 {
+                    assert_eq!(calls.last(), Some(&(active, true)));
+                }
+            }
+        }
+    }
+
     #[test]
     fn platform_origins_do_not_accept_lookalikes_or_local_services() {
         let s = catalog("qidian").unwrap();

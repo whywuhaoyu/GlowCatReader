@@ -3,8 +3,10 @@ import type * as PdfModule from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 export type PdfDocument=Awaited<ReturnType<typeof PdfModule.getDocument>['promise']>
-export interface ReaderPosition {page:number;zoom:number;scroll:number;updated_at?:string}
-export interface ReaderSelection {page:number;quote:string}
+export interface ReaderPosition {page:number;zoom:number;scroll:number;pdf_y?:number;updated_at?:string}
+export interface PdfAnchor {occurrence:number;before:string;after:string}
+export interface PdfLocation {offset:number;pdf_anchor:PdfAnchor}
+export interface ReaderSelection extends PdfLocation {page:number;quote:string}
 
 const maps=import.meta.glob<string>('../node_modules/pdfjs-dist/cmaps/*.bcmap',{query:'?url',import:'default'})
 const fonts=import.meta.glob<string>('../node_modules/pdfjs-dist/standard_fonts/*.{pfb,ttf}',{query:'?url',import:'default'})
@@ -32,35 +34,69 @@ export function loadPdf(){
   }).catch(error=>{loading=null;throw error})
 }
 
-/**
- * 在当前页文字层查找完整原句，忽略排版空白，不把部分相似内容标为引用。
- * @param container 当前页的 PDF.js 文字层容器。
- * @param quote 要核对的完整来源摘录。
- * @return 完整匹配的 DOM 范围；无可靠匹配时返回 null。
- * @author why
- * @date 2026/10/26
- */
-export function quoteRange(container:HTMLElement,quote:string,occurrence?:number):Range|null{
+/** 摘录保留大小写，查找忽略大小写。两者都折叠排版空白及常见印刷连字。 */
+export function pdfText(value:string,foldCase=false){
+  const compact=value.replace(/\s/g,'').replace(/[\ufb00-\ufb06]/g,ch=>ch.normalize('NFKC'))
+  return foldCase?compact.toLowerCase():compact
+}
+
+export function quoteOffsets(text:string,term:string,search=false){
+  const offsets:number[]=[]
+  if(term)for(let from=0;;){
+    const index=text.indexOf(term,from)
+    if(index<0)break
+    offsets.push(index)
+    // 查找沿用非重叠计数，摘录也要能选中相互重叠的同句。
+    from=index+(search?term.length:1)
+  }
+  return offsets
+}
+
+export function quoteLocation(text:string,length:number,offset:number,occurrence:number):PdfLocation{
+  // 避免上下文在代理对中间截断，偏移与 DOM Range 一样按 UTF-16 计。
+  const before=text.slice(Math.max(0,offset-24),offset).replace(/^[\udc00-\udfff]/,'')
+  const after=text.slice(offset+length,offset+length+24).replace(/[\ud800-\udbff]$/,'')
+  return {offset,pdf_anchor:{occurrence,before,after}}
+}
+
+export function selectedLocation(container:HTMLElement,range:Range,quote:string):PdfLocation|undefined{
+  const prefix=document.createRange()
+  prefix.selectNodeContents(container)
+  prefix.setEnd(range.startContainer,range.startOffset)
+  const text=pdfText(container.textContent||''),term=pdfText(quote),offset=pdfText(prefix.toString()).length
+  if(!term||!text.startsWith(term,offset))return
+  const occurrence=quoteOffsets(text,term).indexOf(offset)
+  if(occurrence>=0)return quoteLocation(text,term.length,offset,occurrence)
+}
+
+export function matchQuote(text:string,term:string,offsets:number[],saved?:{offset:number;pdf_anchor?:PdfAnchor}){
+  if(offsets.length===1)return 0
+  const anchor=saved?.pdf_anchor
+  if(anchor&&saved&&(anchor.before||anchor.after)&&offsets[anchor.occurrence]===saved.offset){
+    const current=quoteLocation(text,term.length,saved.offset,anchor.occurrence).pdf_anchor
+    if(current.before===anchor.before&&current.after===anchor.after)return anchor.occurrence
+  }
+  return -1
+}
+
+/** 只对已确认的命中建立 DOM 范围。一个印刷连字展开成多个字符时仍包含原字形。 */
+export function quoteRange(container:HTMLElement,index:number,length:number,foldCase:boolean):Range|null{
   const walker=document.createTreeWalker(container,NodeFilter.SHOW_TEXT)
-  const positions:{node:Text;offset:number}[]=[]
-  let text='',node:Node|null
+  const range=document.createRange()
+  let at=0,node:Node|null
   while((node=walker.nextNode())){
     const value=node.textContent||''
-    for(let i=0;i<value.length;i++)if(!/\s/.test(value[i])){
-      const part=occurrence===undefined?value[i]:value[i].toLowerCase()
-      text+=part
-      for(let j=0;j<part.length;j++)positions.push({node:node as Text,offset:i})
+    let offset=0
+    for(const ch of value){
+      const next=at+pdfText(ch,foldCase).length
+      if(at<=index&&index<next)range.setStart(node,offset)
+      offset+=ch.length
+      if(next>=index+length){
+        range.setEnd(node,offset)
+        return range
+      }
+      at=next
     }
   }
-  const needle=quote.replace(/\s/g,'');if(!needle)return null
-  const term=occurrence===undefined?needle:needle.toLowerCase()
-  let index=-term.length
-  for(let i=0;i<=(occurrence??0);i++){
-    index=text.indexOf(term,index+term.length)
-    if(index<0)return null
-  }
-  const start=positions[index],end=positions[index+term.length-1]
-  if(!start||!end)return null
-  const range=document.createRange();range.setStart(start.node,start.offset);range.setEnd(end.node,end.offset+1)
-  return range
+  return null
 }

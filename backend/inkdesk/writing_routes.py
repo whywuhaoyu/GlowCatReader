@@ -4,9 +4,9 @@ from .workbench_models import Question
 
 
 def register_routes(app, workbench):
-    @app.get('/api/workbench/writing/projects', response_model=list[w.Project])
-    def projects():
-        return workbench.writing_projects()
+    @app.get('/api/workbench/writing/projects', response_model=list[w.ProjectSummary], response_model_exclude_none=True)
+    def projects(catalog: bool = False):
+        return workbench.writing_projects(catalog)
 
     @app.post('/api/workbench/writing/projects', response_model=w.Project)
     def create(request: w.ProjectCreate):
@@ -32,7 +32,7 @@ def register_routes(app, workbench):
     def create_chapter(project_id: str, request: w.ChapterCreate):
         return workbench.writing_chapter_create(project_id, request)
 
-    @app.post('/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}', response_model=w.Project)
+    @app.post('/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}', response_model=w.ChapterSaved)
     def update_chapter(project_id: str, chapter_id: str, request: w.ChapterUpdate):
         return workbench.writing_chapter_update(project_id, chapter_id, request)
 
@@ -44,9 +44,20 @@ def register_routes(app, workbench):
     def chapter_questions(project_id: str, chapter_id: str):
         return workbench.writing_questions(project_id, chapter_id)
 
-    @app.get('/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}/revisions', response_model=list[w.ChapterRevision])
+    @app.get('/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}/revisions', response_model=list[w.ChapterRevision],
+             response_model_exclude_none=True)
     def chapter_revisions(project_id: str, chapter_id: str):
         return workbench.writing_revisions(project_id, chapter_id)
+
+    @app.get('/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}/revisions/page',
+             response_model=w.RevisionPage, response_model_exclude_none=True)
+    def chapter_revision_page(project_id: str, chapter_id: str, before_revision: int | None = None):
+        return workbench.writing_revision_page(project_id, chapter_id, before_revision)
+
+    @app.get('/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}/revisions/{revision}',
+             response_model=w.ChapterRevision, response_model_exclude_none=True)
+    def chapter_revision(project_id: str, chapter_id: str, revision: int):
+        return workbench.writing_revision(project_id, chapter_id, revision)
 
     @app.post('/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}/apply-draft', response_model=w.Project)
     def apply_draft(project_id: str, chapter_id: str, request: w.ApplyDraft):
@@ -67,6 +78,10 @@ def register_routes(app, workbench):
     @app.post('/api/workbench/writing/projects/{project_id}/preparation/apply', response_model=w.Project)
     def preparation_apply(project_id: str, request: w.PreparationApply):
         return workbench.writing_preparation_apply(project_id, request)
+
+    @app.post('/api/workbench/writing/projects/{project_id}/preparation/undo', response_model=w.Project)
+    def preparation_undo(project_id: str, request: w.PreparationUndo):
+        return workbench.writing_preparation_undo(project_id, request)
 
     @app.get('/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}/context', response_model=w.ChapterContext)
     def chapter_context(project_id: str, chapter_id: str):

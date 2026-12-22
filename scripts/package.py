@@ -9,6 +9,11 @@ import re
 import subprocess
 import tomllib
 
+if __package__:
+    from .build_record import verify
+else:
+    from build_record import verify
+
 ROOT = Path(__file__).resolve().parents[1]
 APP = 'GlowCatReader'
 SERVER = APP.lower() + '-server.exe'
@@ -75,6 +80,25 @@ def files_for_release(stage):
     return result
 
 
+def build_install_helper(directory, files):
+    """安装事务只使用由已复读的 ZIP 生成的固定清单，不在客户机解析外部脚本。"""
+    host = f'{APP}.exe'
+    if host not in files or f'backend/{SERVER}' not in files:
+        raise ValueError('安装目录缺少程序入口')
+    digest = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+    names = [host, *sorted(set(files) - {host})]
+    if any('\n' in name or '\r' in name for name in names):
+        raise ValueError('安装程序不接受换行文件名')
+    listing = directory / 'program-files.txt'
+    with listing.open('x', encoding='utf-8', newline='\n') as handle:
+        handle.write('\n'.join([digest, *names]) + '\n')
+    helper = directory / 'install-files.exe'
+    subprocess.run(['rustc', '--edition=2021', '-C', 'opt-level=s', '-C', 'strip=symbols',
+                    '--remap-path-prefix', f'{ROOT}=PROJECT', str(ROOT / 'scripts/install_files.rs'),
+                    '-o', str(helper)], check=True, env={**os.environ, 'GLOWCAT_INSTALL_LIST': str(listing)})
+    return helper
+
+
 def package(stage, output, makensis=None):
     if git('status', '--porcelain'):
         raise ValueError('请从干净检出目录构建')
@@ -89,6 +113,7 @@ def package(stage, output, makensis=None):
     tag = 'v' + version
     template = f'{APP}-{tag}'
     stage = stage.resolve(strict=True)
+    commit = verify(stage, git('rev-parse', 'HEAD'))
     files = files_for_release(stage)
     output = output.resolve()
     if output.is_relative_to(stage):
@@ -105,7 +130,7 @@ def package(stage, output, makensis=None):
                 if file_digest(handle, 'sha256').hexdigest() != expected['sha256']:
                     raise ValueError('压缩后文件校验不一致 ' + name)
     meta = dict(product=APP, version=version, tag=tag, platform='windows-x64',
-                commit=git('rev-parse', 'HEAD'), archive=bundle.name,
+                commit=commit, archive=bundle.name,
                 bytes=bundle.stat().st_size, sha256=sha(bundle), files=files)
     artifacts = [bundle]
     if makensis:
@@ -114,9 +139,12 @@ def package(stage, output, makensis=None):
         payload.mkdir()
         with ZipFile(bundle) as z:
             z.extractall(payload)
+        if files_for_release(payload / APP) != files:
+            raise ValueError('安装器输入与已验收清单不一致')
+        helper = build_install_helper(payload, files)
         setup = output / f'{template}-windows-x64-setup.exe'
         subprocess.run([str(makensis.resolve(strict=True)), '/V2', '/INPUTCHARSET', 'UTF8',
-                        f'/DVERSION={version}', f'/DPAYLOAD={payload / APP}', f'/DOUTPUT={setup}',
+                        f'/DVERSION={version}', f'/DPAYLOAD={payload / APP}', f'/DINSTALL_HELPER={helper}', f'/DOUTPUT={setup}',
                         str(ROOT / 'scripts' / 'installer.nsi')], check=True)
         meta['installer'] = {'name': setup.name, 'bytes': setup.stat().st_size, 'sha256': sha(setup)}
         artifacts.append(setup)

@@ -1,4 +1,5 @@
 /** 统一阅读工作区的同源接口契约。运行凭据由本机后台管理。 */
+import {onScopeDispose,ref} from 'vue'
 import {api,native} from './api'
 import type {MaterialItem} from './material_types'
 import type {ReaderPosition} from './pdf_reader'
@@ -22,7 +23,7 @@ export interface ReadingQuestion {
   partial_summaries?:string[];coverage?:{page:number;offset:number|null;end_offset:number|null}[];model_instance?:string
   provider?:'local'|'external'|'legacy';reviewed_text?:string;reviewed_at?:string
   quiz_bank_id?:string;quiz_type?:'short_answer'|'single_choice'|'multiple_choice'|'true_false';quiz_count?:5|10
-  writing_project_id?:string;writing_chapter_id?:string;writing_chapter_revision?:number;writing_project_revision?:number
+  writing_operation?:''|'draft'|'rewrite';writing_project_id?:string;writing_chapter_id?:string;writing_chapter_revision?:number;writing_project_revision?:number
   fact_candidates?:FactCandidate[]
   writing_context?:string;writing_body?:string;writing_dependencies?:Record<string,string>;writing_stale?:boolean;writing_stale_reason?:string
   preparation_candidate?:PreparationCandidate|null;review_findings?:ReviewFinding[]
@@ -55,6 +56,92 @@ export const encodeId=(id:string)=>encodeURIComponent(id)
 export const workbenchError=(error:unknown)=>error instanceof Error?error.message:String(error)
 export const requestId=()=>crypto.randomUUID()
 export const questionPending=(item:ReadingQuestion)=>item.status==='preparing'||item.status==='running'
+// 只重查任务列表。写入、授权和生成请求不进入轮询。
+export function useQuestionPolling(paths:()=>string[],published?:()=>void){
+  const items=ref<ReadingQuestion[]>([]),warning=ref(''),reading=ref(false)
+  let timer:ReturnType<typeof setTimeout>|undefined,active:AbortController|undefined
+  let session='',lastSuccess='',failures=0,disposed=false,paused=false,again=false
+  function stop(){
+    clearTimeout(timer)
+    active?.abort()
+    active=undefined
+    reading.value=false
+    again=false
+  }
+  function reset(){
+    stop()
+    session=''
+    items.value=[]
+    warning.value=''
+    failures=0
+    lastSuccess=''
+  }
+  function schedule(delay:number){
+    clearTimeout(timer)
+    if(!disposed&&!paused)timer=setTimeout(refresh,delay)
+  }
+  async function refresh(){
+    const urls=paths(),target=JSON.stringify(urls)
+    if(disposed)return
+    if(target!==session){reset();session=target}
+    if(!urls.length)return
+    if(active){again=true;return}
+    clearTimeout(timer)
+    const current=new AbortController()
+    active=current
+    reading.value=true
+    const timeout=setTimeout(()=>current.abort(),15000)
+    try{
+      // 等本轮两个写作查询均结束再安排下一次，避免慢查询和重试叠加。
+      const result=await Promise.allSettled(urls.map(url=>workbenchApi<ReadingQuestion[]>(url,undefined,current.signal)))
+      if(active!==current||target!==JSON.stringify(paths()))return
+      if(current.signal.aborted||result.some(item=>item.status==='rejected')){
+        failures++
+        warning.value='任务列表暂时无法读取。'+(lastSuccess?'当前显示 '+lastSuccess+' 的记录。':'')+
+          (items.value.some(questionPending)&&failures<=4?'正在重试。':'请重新查询。')
+      }else{
+        published?.()
+        items.value=result.flatMap(item=>item.status==='fulfilled'?item.value:[])
+        warning.value=''
+        failures=0
+        lastSuccess=new Date().toLocaleTimeString('zh-CN')
+      }
+    }finally{
+      clearTimeout(timeout)
+      if(active===current){
+        active=undefined
+        reading.value=false
+        if(again){again=false;schedule(0)}
+        else if(items.value.some(questionPending)&&failures<=4)schedule(1200*Math.max(1,2**(failures-1)))
+      }
+    }
+  }
+  function suspend(){paused=true;stop()}
+  function resume(){
+    if(!paused||document.hidden)return
+    paused=false
+    if(session&&(!lastSuccess||items.value.some(questionPending)||warning.value))void refresh()
+  }
+  function visibility(){if(document.hidden)suspend();else resume()}
+  window.addEventListener('blur',suspend)
+  window.addEventListener('focus',resume)
+  document.addEventListener('visibilitychange',visibility)
+  onScopeDispose(()=>{
+    disposed=true;stop()
+    window.removeEventListener('blur',suspend)
+    window.removeEventListener('focus',resume)
+    document.removeEventListener('visibilitychange',visibility)
+  })
+  function submitted(item:ReadingQuestion){
+    const target=JSON.stringify(paths())
+    if(session!==target){reset();session=target}
+    else stop()
+    items.value.push(item)
+    failures=0
+    schedule(1000)
+  }
+  return {items,warning,reading,reset,refresh,submitted}
+}
 export const questionStatusLabel:Record<QuestionStatus,string>={preparing:'正在准备资料',running:'正在回答',completed:'回答完成',cancelled:'已停止',failed:'回答未完成',interrupted:'连接已中断'}
 export const historyKinds:{value:HistoryKind;label:string}[]=[{value:'knowledge',label:'知识库'},{value:'reading',label:'阅读材料'},{value:'notebook',label:'笔记'},{value:'chat',label:'对话'},{value:'learning',label:'学习记录'}]
 export function workbenchTime(value:string){

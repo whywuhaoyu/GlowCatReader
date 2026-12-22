@@ -1,6 +1,6 @@
 [package]
 name = "glowcatreader"
-version = "0.2.1"
+version = "0.2.2"
 description = "光猫阅读"
 edition = "2021"
 build = "build.rs"
@@ -13,6 +13,7 @@ tauri = { version = "=2.11.5", features = ["custom-protocol"] }
 tauri-plugin-single-instance = "2"
 rfd = "0.15"
 serde_json = "1"
+tempfile = "3.27"
 getrandom = "=0.3.4"
 windows = { version = "0.61.3", features = ["Win32_Graphics_DirectWrite", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 webview2-com = "0.38.2"

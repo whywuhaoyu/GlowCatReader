@@ -12,7 +12,7 @@ const props=defineProps<{generation:string;groups:BookGroup[];categories:{value:
 const emit=defineEmits<{changed:[];locate:[id:string];imported:[ids:string[]];error:[message:string]}>()
 interface Row {
   path:string;title:string;author:string;format:string;sha256:string;duplicate_path?:string;chapter_count:number
-  status:'ready'|'duplicate'|'error'|'encoding'|'batch_duplicate'|'imported'
+  status:'ready'|'missing_source'|'duplicate'|'error'|'encoding'|'batch_duplicate'|'imported'
   duplicate_id:string|null;in_trash:boolean;encoding:string;preview:string;error:string;book?:Book
 }
 const depths=[{value:1,label:'仅当前文件夹'},{value:2,label:'向下一层'},{value:3,label:'向下两层'},{value:0,label:'全部子文件夹'}]
@@ -27,7 +27,7 @@ type Subset='all'|'issues'|'duplicates'|'ready'|'imported'
 const subset=ref<Subset>('all')
 function kind(row:Row):Exclude<Subset,'all'>{
   if(row.status==='duplicate'||row.status==='batch_duplicate')return 'duplicates'
-  if(row.status==='encoding'||row.status==='error')return 'issues'
+  if(row.status==='encoding'||row.status==='error'||row.status==='missing_source')return 'issues'
   return row.status
 }
 const tabs=computed(()=>{
@@ -58,6 +58,7 @@ function show(key:Subset){
   list.value?.scrollTo(0,0)
 }
 function summary(r:Row){
+  if(r.status==='missing_source')return '托管副本缺失，可补回原件'
   if(r.status==='duplicate')return r.in_trash?'已在回收站':'已在书架中'
   if(r.status==='batch_duplicate')return r.duplicate_path?'与「'+filename(r.duplicate_path)+'」内容相同':'与本批其他文件内容相同'
   if(r.status==='error'||r.status==='encoding')return r.error
@@ -155,6 +156,22 @@ async function preview(row:Row,encoding:string){
     list.value?.querySelector('.is-expanded')?.scrollIntoView({block:'nearest'})
   }finally{encodingPath.value=''}
 }
+async function repair(row:Row){
+  if(working.value||row.status!=='missing_source'||!row.duplicate_id)return
+  error.value='';notice.value='';pending.value=true;progress.value='正在核对并补回托管副本…'
+  try{
+    const result=await api<{items:{status:string;book?:Book;error:string;in_trash:boolean}[]}>('/books/import',{
+      generation:props.generation,items:[{path:row.path,sha256:row.sha256,repair_id:row.duplicate_id}]
+    })
+    const item=result.items[0]
+    if(!item?.book||!['repaired','duplicate'].includes(item.status))throw Error(item?.error||'未能补回原件，请重新扫描。')
+    Object.assign(row,item,{status:'duplicate'})
+    if(subset.value==='issues')show('duplicates')
+    notice.value=(item.status==='repaired'?'已补回托管副本，原进度和标记已保留。':'原件已存在，无需补回。')+(item.in_trash?'书籍仍在回收站。':'')
+    emit('changed')
+  }catch(e){error.value=fail(e)}
+  finally{pending.value=false;progress.value=''}
+}
 async function save(){
   const items=rows.value.filter(r=>r.status==='ready'&&checked.value.has(r.path))
     .map(r=>({path:r.path,sha256:r.sha256,category_id:category.value||null,encoding:r.encoding}))
@@ -189,7 +206,7 @@ defineExpose({start,dialog,working,close,depths})
     @cancel.prevent="close" @keydown.tab="cycleDialogFocus">
     <header>
       <h2>{{scope?'选择扫描范围':'导入书籍'}}</h2>
-      <span>{{scope?'将一起扫描文件夹和拖入的文件':'只导入副本，原文件保持不变'}}</span>
+      <span>{{scope?'将一起扫描文件夹和拖入的文件':'只导入副本，原文件保持不变。扫描预览仅本次会话可用，不进入备份。'}}</span>
       <button class="quiet" aria-label="关闭导入" :disabled="working" @click="close"><X/></button>
     </header>
     <p v-if="error||notice" :class="error?'import-error':'books-muted'" role="status">{{error||notice}}</p>
@@ -228,10 +245,11 @@ defineExpose({start,dialog,working,close,depths})
               <input v-model="checked" type="checkbox" :value="r.path" :disabled="r.status!=='ready'||working" :aria-label="'选择书籍 '+r.title">
               <span>
                 <strong :title="r.title">{{r.title||filename(r.path)}}</strong>
-                <small :class="{'import-error':kind(r)==='issues'}" :title="summary(r)">{{expanded===r.path&&kind(r)==='issues'?(r.status==='encoding'?'待确认编码':'文件读取失败'):summary(r)}}</small>
+                <small :class="{'import-error':kind(r)==='issues'}" :title="summary(r)">{{expanded===r.path&&kind(r)==='issues'&&r.status!=='missing_source'?(r.status==='encoding'?'待确认编码':'文件读取失败'):summary(r)}}</small>
               </span>
             </label>
             <span class="file-format">{{r.format?.toUpperCase()}}</span>
+            <button v-if="r.status==='missing_source'" class="quiet action" :disabled="working" @click="expanded=r.path">补回原件</button>
             <button v-if="r.status==='duplicate'&&(r.duplicate_id||r.book)" class="quiet action" :disabled="working"
               @click="emit('locate',r.duplicate_id||r.book!.id);close()">{{r.in_trash?'去回收站恢复':'定位已有书籍'}}</button>
             <button class="quiet" :class="{action:r.status==='encoding'}" :aria-expanded="expanded===r.path"
@@ -245,7 +263,12 @@ defineExpose({start,dialog,working,close,depths})
                 <span v-if="encodingPath===r.path">正在读取…</span>
                 <span v-else-if="r.preview">{{r.preview}}</span>
               </div>
-              <span v-if="r.error&&kind(r)==='issues'" class="import-error">{{r.error}}</span>
+              <div v-if="r.status==='missing_source'">
+                <span>仅补回这本书缺少的托管副本，保留阅读记录和原文件。{{r.in_trash?'书籍仍在回收站。':''}}</span>
+                <button type="button" class="primary" :disabled="working" @click="repair(r)">确认补回</button>
+                <button type="button" :disabled="working" @click="expanded=''">取消</button>
+              </div>
+              <span v-else-if="r.error&&kind(r)==='issues'" class="import-error">{{r.error}}</span>
               <span v-if="r.duplicate_path">与此文件重复　{{r.duplicate_path}}</span>
               <span>{{r.path}}</span>
             </section>

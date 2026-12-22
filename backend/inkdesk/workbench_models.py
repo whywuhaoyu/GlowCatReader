@@ -125,6 +125,7 @@ class Question(Contract):
     termination_reason: Literal['', 'normal', 'length', 'network', 'cancelled', 'interrupted', 'parse', 'error', 'filtered', 'tool_call', 'incomplete'] = ''
     writing_project_id: str = ''
     writing_chapter_id: str = ''
+    writing_operation: Literal['', 'draft', 'rewrite'] = ''
     writing_chapter_revision: int | None = None
     writing_project_revision: int | None = None
     writing_context: str = ''

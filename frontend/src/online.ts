@@ -31,17 +31,19 @@ export interface Source {
 export interface RuleRow {
   index:number;name:string;kind?:string;host?:string;error:string;duplicate?:boolean
   rule?:Record<string,unknown>;checked:boolean;action:'skip'|'copy'|'update';test?:SourceTest
+  targets?:{id:string;name:string;enabled:boolean;allow_download:boolean}[]
+  target_revision?:string;targetId?:string
 }
 export interface NovelResult {
   url:string;title:string;author?:string;description?:string;cover_url?:string;source:string;source_name:string
-  book_id?:string;latest?:string;updated?:string
+  book_id?:string;removed?:boolean;latest?:string;updated?:string
 }
 export interface NovelTask {
-  book_id:string;chapter_id:string;title:string;source_name:string;chapter:string;ordinal:number
+  book_id:string;chapter_id:string;title:string;source_name:string;chapter:string;ordinal:number;missing:boolean;damaged:boolean;can_retry:boolean
   status:'running'|'waiting'|'done'|'paused'|'failed';error:string;chars:number
 }
 export interface NetworkBook extends Book {
-  source_id:string;source_name:string;source_enabled:boolean;allow_download:boolean;downloaded:number;fresh:number
+  source_id:string;source_name:string;source_enabled:boolean;source_builtin:boolean;allow_download:boolean;downloaded:number;damaged:number;fresh:number
   current_title:string;latest:string;checked:string;follow:boolean;error:string;description:string;source_note:string
 }
 export type NetworkDetail=NetworkBook & BookDetail & {downloading?:boolean}

@@ -1,3 +1,4 @@
+import type {PdfAnchor} from './pdf_reader'
 /** 统一书籍用途和阅读操作契约，保持旧书默认值与正文定位兼容。
  * @author why
  */
@@ -10,25 +11,26 @@ export interface Passage {before:string;after:string}
  * @author why
  * @date 2026/12/18
  */
-export interface BookPosition {chapter:number;offset:number;page:number;zoom:number;scroll:number;updated_at:string;anchor?:Passage}
+export interface BookPosition {revision?:number;chapter:number;offset:number;page:number;zoom:number;scroll:number;pdf_y?:number;updated_at:string;anchor?:Passage}
 export interface Book {
   id:string;title:string;author:string;format:'txt'|'epub'|'pdf'|'web';category_id:string|null
   status:'want'|'reading'|'read';sha256:string;created_at:string;updated_at:string
   chapter_count:number;progress:number;state:BookPosition;duration_seconds:number
   source_id?:string;source_name?:string;downloaded?:number;fresh?:number;source_enabled?:boolean;allow_download?:boolean
-  current_title?:string;description?:string;latest?:string;source_note?:string
+  current_title?:string;current_missing?:boolean;description?:string;latest?:string;source_note?:string
   cover_url:string|null;cover_sha256:string|null
   removed:boolean;removed_at:string|null
   group_ids:string[];last_opened_at:string;assistant_mode:'study'|'fiction'|null;assistant_preferences:string
 }
 export interface BookGroup {id:string;name:string;created_at:string;updated_at:string;count:number}
-export interface BookChapter {index:number;title:string;id?:string;downloaded?:boolean;missing?:boolean;fresh?:boolean}
-export interface BookMark {id:string;chapter:number;offset:number;title:string;created_at:string;quote?:string}
-export interface BookAnnotation {id:string;chapter:number;offset:number;quote:string;body:string;created_at:string}
-export interface BookDetail extends Book {chapters:BookChapter[];bookmarks:BookMark[];annotations:BookAnnotation[]}
+export interface BookChapter {index:number;title:string;fragment?:string;depth?:number;error?:string;id?:string;downloaded?:boolean;missing?:boolean;damaged?:boolean;fresh?:boolean}
+export interface ImageAnchor {index:number;y:number;scroll:number}
+export interface BookMark {image_anchor?:ImageAnchor;id:string;chapter:number;offset:number;title:string;created_at:string;quote?:string}
+export interface BookAnnotation {pdf_anchor?:PdfAnchor;id:string;chapter:number;offset:number;quote:string;body:string;created_at:string}
+export interface BookDetail extends Book {catalog_id?:string;navigation?:BookChapter[];chapters:BookChapter[];bookmarks:BookMark[];annotations:BookAnnotation[]}
 export interface ChapterContent {index:number;title:string;html:string;original_html?:string;original_css?:string;text:string}
 export interface BookFont {id:string;name:string;format:string;url:string}
-export interface BookSelection {quote:string;offset:number;chapter:number}
+export interface BookSelection {pdf_anchor?:PdfAnchor;quote:string;offset:number;chapter:number}
 export interface ReaderSettings {
   mode:'scroll'|'page';font:string;fontSize:number;lineHeight:number;width:number;theme:import('./reader_themes').ReaderTheme
   paperColor:string;inkColor:string;brightness:number;paperShadow:boolean

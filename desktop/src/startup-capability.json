@@ -1,0 +1,12 @@
+{
+  "identifier": "startup-local",
+  "description": "仅限主窗口本地启动页，允许打开指定位置和正常关闭。",
+  "webviews": [
+    "main"
+  ],
+  "local": true,
+  "permissions": [
+    "allow-open-storage-location",
+    "core:window:allow-close"
+  ]
+}

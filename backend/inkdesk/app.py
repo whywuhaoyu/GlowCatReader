@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from . import models as m, responses as r
 from .paths import default_data_dir
-from .store import Store, dumps, now, uid
+from .store import LibraryChoiceRequired, Store, dumps, now, uid
 from .jobs import Jobs
 from .ai import LocalAi
 from .backup import Backups
@@ -25,44 +25,10 @@ from .books import Books
 from .books_routes import register_routes as register_book_routes
 
 
-def create_app(root=None, frontend=None):
-    store = Store(root or default_data_dir())
-    jobs = Jobs(store)
-    ai = LocalAi(store, jobs)
-    backups = Backups(store, jobs)
-    materials = Materials(store, None)
-    books = Books(store, materials, jobs)
-    from .comics import register_comics
-    workbench = Workbench(store, materials, ai=ai, books=books)
-    shutdown = threading.Event()
-
-    @asynccontextmanager
-    async def lifespan(app):
-        comic_network.start()
-        online.start()
-        yield
-        online.shutdown()
-        comic_network.shutdown()
-        ai.stop()
-        jobs.cancel_all()
-        workbench.shutdown()
-
-    app = FastAPI(title='光猫阅读本机接口', version='0.2.1', lifespan=lifespan)
-    app.state.backups = backups
-    app.state.store, app.state.shutdown = store, shutdown
-    app.state.jobs, app.state.ai = jobs, ai
-    app.state.materials = materials
-    app.state.books = books
-    app.state.workbench = workbench
+def _local_app(lifespan=None):
+    app = FastAPI(title='光猫阅读本机接口', version='0.2.2', lifespan=lifespan)
+    app.state.shutdown = threading.Event()
     app.state.recovering = False
-    register_workbench_routes(app, workbench)
-    register_book_routes(app, books)
-    register_migration(app, store)
-    comic_network = register_comics(app, store, backups)
-    app.state.comic_network = comic_network
-    from .online_routes import register as register_online
-    online = register_online(app,store,comic_network)
-    app.state.online_books = online
 
     @app.middleware('http')
     async def local_only(request: Request, call_next):
@@ -109,26 +75,87 @@ def create_app(root=None, frontend=None):
 
     @app.get('/api/health', response_model=r.Health)
     def health():
-        return {'app': 'InkDesk', 'version': '0.2.1', 'pid': os.getpid()}
+        return {'app': 'InkDesk', 'version': '0.2.2', 'pid': os.getpid()}
+
+    return app
+
+
+def _serve_frontend(app, frontend):
+    front = Path(frontend) if frontend else Path(__file__).parent / 'web'
+    if front.is_dir():
+        # WebView2 按模块加载 PDF.js，不能沿用系统对 .mjs 的下载类型。
+        mimetypes.add_type('text/javascript', '.mjs')
+        app.mount('/', StaticFiles(directory=front, html=True), name='web')
+    return app
+
+
+def create_app(root=None, frontend=None):
+    location = Path(root or default_data_dir()).resolve()
+    try:
+        store = Store(location)
+    except LibraryChoiceRequired:
+        from .store_recovery import register_recovery
+        app = _local_app()
+        register_recovery(app, location)
+        return _serve_frontend(app, frontend)
+    jobs = Jobs(store)
+    ai = LocalAi(store, jobs)
+    backups = Backups(store, jobs)
+    materials = Materials(store, None)
+    books = Books(store, materials, jobs)
+    from .comics import register_comics
+    workbench = Workbench(store, materials, ai=ai, books=books)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        comic_network.start()
+        online.start()
+        yield
+        online.shutdown()
+        comic_network.shutdown()
+        ai.stop()
+        jobs.cancel_all()
+        workbench.shutdown()
+
+    app = _local_app(lifespan)
+    app.state.backups = backups
+    app.state.store = store
+    app.state.jobs, app.state.ai = jobs, ai
+    app.state.materials = materials
+    app.state.books = books
+    app.state.workbench = workbench
+    register_workbench_routes(app, workbench)
+    register_book_routes(app, books)
+    register_migration(app, store)
+    comic_network = register_comics(app, store, backups)
+    app.state.comic_network = comic_network
+    from .online_routes import register as register_online
+    online = register_online(app,store,comic_network)
+    app.state.online_books = online
 
     @app.get('/api/bootstrap')
     def bootstrap():
+        if app.state.recovering:
+            raise ValueError('书库操作尚未结束，请稍后重新加载。')
         return {'generation':store.generation(),'data_root':str(store.root)}
 
     @app.get('/api/preferences')
     def preferences_get():
         with store.read() as db:
-            rows = db.execute('SELECT key,value,updated_at FROM user_preferences').fetchall()
-            return {'items': {row['key']: json.loads(row['value']) for row in rows}}
+            items, invalid = {}, []
+            for key, raw in db.execute('SELECT key,value FROM user_preferences'):
+                try:
+                    items[key] = json.loads(raw)
+                except (ValueError, TypeError, RecursionError):
+                    invalid.append(key)  # 原记录留在库内，不回显损坏的内容。
+            return {'generation': store.meta(db, 'generation'), 'restored': bool(store.meta(db, 'preferences_restored')),
+                    'items': items, 'invalid': invalid}
 
     @app.post('/api/preferences')
-    def preferences_set(payload: dict):
-        items = payload.get('items') if isinstance(payload, dict) else None
-        if not isinstance(items, dict):
-            raise ValueError('偏好设置格式无效')
+    def preferences_set(payload: m.PreferenceWrite):
         stamp = now()
-        with store.transaction() as db:
-            for key, value in items.items():
+        with store.transaction(payload.generation) as db:
+            for key, value in payload.items.items():
                 if not isinstance(key, str) or not key or len(key) > 120:
                     raise ValueError('偏好键名无效')
                 if value is None:
@@ -200,12 +227,7 @@ def create_app(root=None, frontend=None):
             with jobs.lock:
                 jobs.suspended = False
             raise
-        shutdown.set()
+        app.state.shutdown.set()
         return {'ok': True}
 
-    front = Path(frontend) if frontend else Path(__file__).parent / 'web'
-    if front.is_dir():
-        # WebView2 按模块加载 PDF.js，不能沿用系统对 .mjs 的下载类型。
-        mimetypes.add_type('text/javascript', '.mjs')
-        app.mount('/', StaticFiles(directory=front, html=True), name='web')
-    return app
+    return _serve_frontend(app, frontend)

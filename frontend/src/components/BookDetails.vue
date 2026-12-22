@@ -2,7 +2,7 @@
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {BookOpen, ChevronRight, Pencil, Search, X} from 'lucide-vue-next'
 import {api} from '../api'
-import type {Book, BookDetail, BookGroup} from '../book_types'
+import type {Book, BookAnnotation, BookDetail, BookGroup, BookMark} from '../book_types'
 import {categoryOptions, type Category, type MaterialItem} from '../material_types'
 import {bookSummaries, formatBytes, groupNames, timeRead, type BookSummary} from '../book_extras'
 import {date} from '../types'
@@ -12,7 +12,7 @@ import Cover from './Cover.vue'
 type Tab='info'|'sessions'|'bookmarks'|'notes'
 type Session={id:string;started_at:string;updated_at:string;duration_seconds:number}
 const props=defineProps<{book:Book;generation:string;groups:BookGroup[];categories:Category[];initialTab?:Tab}>()
-const emit=defineEmits<{close:[];open:[id:string,page?:number,offset?:number,quote?:string];edit:[book:Book];'open-material':[id:string]}>()
+const emit=defineEmits<{close:[];open:[id:string,page?:number,offset?:number,mark?:BookAnnotation|BookMark];edit:[book:Book];'open-material':[id:string]}>()
 const dialog=ref<HTMLDialogElement>(),tab=ref<Tab>(props.initialTab||'info')
 const tabs={info:'书籍信息',sessions:'阅读记录',bookmarks:'书签',notes:'摘录与笔记'} as const
 const detail=ref<BookDetail & {sessions:Session[]}>(),summary=ref<BookSummary>(),notes=ref<MaterialItem[]>([])
@@ -162,7 +162,7 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
           <button @click="clearQuery">清空查找</button>
         </p>
         <template v-else-if="tab==='bookmarks'">
-          <button v-for="item in bookmarks" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset)">
+          <button v-for="item in bookmarks" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
             <span>
               <strong :title="item.title">{{item.title||chapterLabel(item.chapter)}}</strong>
               <small>{{chapterLabel(item.chapter)}}<template v-if="book.format!=='pdf'&&item.offset"> · 章内位置 {{item.offset+1}}</template> · {{date(item.created_at,'compact')}}</small>
@@ -178,7 +178,7 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
             </button>
           </template>
           <h4 v-if="annotations.length">书中摘录</h4>
-          <button v-for="item in annotations" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset,item.quote)">
+          <button v-for="item in annotations" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
             <span>
               <strong v-if="item.body">{{item.body}}</strong>
               <span class="quote">{{item.quote}}</span>

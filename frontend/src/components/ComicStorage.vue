@@ -36,7 +36,7 @@ function relink(){
 function backup(){
   void run(async()=>{
     const result=await api('/comics/export',{linked:linked.value})
-    message.value='完整备份已校验并保存到 '+result.path
+    message.value=(result.label||'原件范围待核对')+'。备份已校验并保存到 '+result.path
   })
 }
 function clearCache(){
@@ -123,10 +123,10 @@ onBeforeUnmount(()=>observer?.disconnect())
             </div>
           </details>
         </div>
-        <strong>完整备份</strong>
-        <p>自动备份会保存漫画资料、阅读记录和复制入库的文件。完整备份还包含已下载的漫画。</p>
-        <label><input type="checkbox" v-model="linked"/>同时打包原位置引用的漫画原件（{{summary.linked_bytes===null?'部分原件待确认，大小未知':size(summary.linked_bytes)}}）</label>
-        <button class="cs-export" :disabled="busy" @click="backup"><Archive/>创建含离线漫画的完整备份</button>
+        <strong>本地备份</strong>
+        <p>保存书库、阅读记录、复制入库的文件和已下载的漫画。{{summary.linked&&!linked?'引用原位置的漫画只保存位置，原件请另存。':''}}</p>
+        <label v-if="summary.linked"><input type="checkbox" v-model="linked" :disabled="busy"/>同时打包原位置引用的漫画原件（{{summary.linked_bytes===null?'部分原件待确认，大小未知':size(summary.linked_bytes)}}）</label>
+        <button class="cs-export" :disabled="busy" @click="backup"><Archive/>创建备份</button>
       </template>
     </template>
     <div v-if="busy" role="status">正在处理，请稍候…</div>

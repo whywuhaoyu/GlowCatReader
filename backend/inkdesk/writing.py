@@ -20,6 +20,48 @@ def _character_identities(cards):
     return sorted(({name: card[name] for name in ('id', 'name', 'aliases')} for card in cards), key=lambda card: card['id'])
 
 
+def _preparation(value):
+    return {field: value.get(field, '' if field in ('goal', 'setting') else [])
+            for field in w.PreparationData.model_fields}
+
+
+def _selected_characters(plan, cards):
+    if plan and plan.get('exclude_characters'):
+        return []
+    if plan and plan['character_ids']:
+        return plan['character_ids']
+    return [card['id'] for card in cards]
+
+
+def _merge_preparation(before, candidate):
+    merged = dict(before)
+    for field in ('goal', 'setting'):
+        if candidate[field].strip():
+            merged[field] = candidate[field]
+    for field, identity in [('character_cards', 'id'), ('chapter_plans', 'chapter_id')]:
+        # 按原顺序保留未提及的条目。空字段不能隐式清除已经填写的资料。
+        entries = {item[identity]: item for item in before[field]}
+        for proposal in candidate[field]:
+            key = proposal[identity]
+            if key not in entries:
+                entries[key] = proposal
+                continue
+            item = dict(entries[key])
+            for name, value in proposal.items():
+                if name == 'character_ids':
+                    item[name] = list(dict.fromkeys([*item.get(name, []), *value]))
+                    if item[name]:
+                        item.pop('exclude_characters', None)
+                elif name == 'exclude_characters':
+                    # 清除既有引用范围需在预览中明确选择替换。
+                    continue
+                elif value.strip():
+                    item[name] = value
+            entries[key] = item
+        merged[field] = list(entries.values())
+    return merged
+
+
 class WritingWorkspace:
     def _writing_project(self, db, key):
         value = self.store.meta(db, 'writing_project:' + key)
@@ -27,13 +69,23 @@ class WritingWorkspace:
             raise HTTPException(404, '作品不存在。')
         return value
 
-    def _writing_state(self, db, key):
+    @staticmethod
+    def _writing_rows(db, value, body_for=None):
+        # 目录顺序由作品记录决定。核对状态只需要版本，正文保存只读回改动的一章。
+        notes = [entry['note_id'] for entry in value['chapters']]
+        rows = db.execute("SELECT m.id,m.title,m.updated_at,n.revision,"
+                          "CASE WHEN ? IS NULL OR m.id=? THEN n.body ELSE '' END AS body "
+                          "FROM materials m JOIN material_notes n ON n.material_id=m.id "
+                          "WHERE m.removed=0 AND m.id IN (SELECT value FROM json_each(?))",
+                          (body_for, body_for, dumps(notes)))
+        return {row['id']: row for row in rows}
+
+    def _writing_state(self, db, key, *, body_for=None):
         value = self._writing_project(db, key)
+        rows = self._writing_rows(db, value, body_for)
         chapters = []
         for entry in value['chapters']:
-            row = db.execute('SELECT m.title,m.updated_at,n.body,n.revision FROM materials m '
-                             'JOIN material_notes n ON n.material_id=m.id WHERE m.id=? AND m.removed=0',
-                             (entry['note_id'],)).fetchone()
+            row = rows.get(entry['note_id'])
             if row:
                 chapters.append(dict(entry, title=row['title'], body=row['body'], revision=row['revision'], updated_at=row['updated_at']))
         project = w.Project.model_validate({k: v for k, v in dict(value, chapters=chapters).items() if k != 'context_note_id'}).model_dump()
@@ -48,7 +100,8 @@ class WritingWorkspace:
             versions['plan:' + chapter['id']] = _hash(None)
         for card in project['character_cards']:
             versions['character:' + card['id']] = _hash(card)
-        for plan in project['chapter_plans']:
+        plans = {plan['chapter_id']: plan for plan in project['chapter_plans']}
+        for plan in plans.values():
             versions['plan:' + plan['chapter_id']] = _hash(plan)
         for reference in project['references']:
             versions['reference:' + reference['id']] = _hash(reference)
@@ -57,9 +110,15 @@ class WritingWorkspace:
         versions['plans:all'] = _hash([p['chapter_id'] for p in project['chapter_plans']])
         versions['references:enabled'] = _hash([r['id'] for r in project['references'] if r['enabled']])
         for chapter in chapters:
-            plan = next((p for p in project['chapter_plans'] if p['chapter_id'] == chapter['id']), None)
-            selected = plan['character_ids'] if plan and plan['character_ids'] else [c['id'] for c in project['character_cards']]
+            selected = _selected_characters(plans.get(chapter['id']), project['character_cards'])
             versions['characters:' + chapter['id']] = _hash(selected)
+            if not plans.get(chapter['id']):
+                versions['identities:' + chapter['id']] = versions['characters:identities']
+            else:
+                ids = set(selected)
+                versions['identities:' + chapter['id']] = _hash(_character_identities(
+                    [card for card in project['character_cards'] if card['id'] in ids]))
+        character_ids = {card['id'] for card in project['character_cards']}
         # 依序解析依赖，前章失效沿已使用的记忆传到后章，绝不修改正文。
         for chapter in project['chapters']:
             for fact in project['facts']:
@@ -67,7 +126,9 @@ class WritingWorkspace:
                     continue
                 superseded = bool(fact['confirmation_id'] and
                     (not chapter['confirmation'] or chapter['confirmation']['id'] != fact['confirmation_id']))
-                fact['stale'] = superseded or fact['chapter_revision'] != chapter['revision'] or _changed(fact['dependencies'], versions)
+                missing_person = bool(fact['character_id'] and fact['character_id'] not in character_ids)
+                fact['stale'] = (superseded or missing_person or fact['chapter_revision'] != chapter['revision']
+                                 or _changed(fact['dependencies'], versions))
                 if not fact['stale']:
                     versions['memory:' + fact['id']] = _hash({k: v for k, v in fact.items() if k != 'stale'})
             for field in ('review', 'confirmation'):
@@ -83,7 +144,9 @@ class WritingWorkspace:
         if db is None:
             with self.store.transaction() as connection:
                 return self.writing_detail(key, connection)
-        return self._writing_state(db, key)[0]
+        project = self._writing_state(db, key)[0]
+        project['can_undo_preparation'] = self._preparation_undo_snapshot(db, project) is not None
+        return project
 
     def writing_task_stale(self, question, db=None, state=None):
         if db is None:
@@ -92,9 +155,11 @@ class WritingWorkspace:
         if not question.get('writing_project_id'):
             return False, ''
         try:
-            project, versions = state if state is not None else self._writing_state(db, question['writing_project_id'])
+            project, versions = state if state is not None else self._writing_state(db, question['writing_project_id'], body_for='')
         except HTTPException:
             return True, '作品已不存在。'
+        if question.get('task_kind') == 'writing_preparation' and project['revision'] != question.get('writing_project_revision'):
+            return True, '作品版本已变化，请重新生成准备建议。'
         dependencies = question.get('writing_dependencies') or {}
         if dependencies:
             stale = _changed(dependencies, versions)
@@ -108,7 +173,7 @@ class WritingWorkspace:
             value = self._writing_project(db, key)
             if chapter_id:
                 self._writing_chapter(value, chapter_id)
-            state = self._writing_state(db, key)
+            state = self._writing_state(db, key, body_for='')
             rows = db.execute('SELECT data FROM workbench_questions WHERE json_extract(data,\'$.writing_project_id\')=? '
                               'AND json_extract(data,\'$.writing_chapter_id\')=? ORDER BY created_at DESC,id DESC LIMIT 50', (key, chapter_id))
             result = []
@@ -126,7 +191,7 @@ class WritingWorkspace:
                 note_ids.append(value['context_note_id'])
             for note_id in note_ids:
                 db.execute('UPDATE materials SET removed=1,updated_at=? WHERE id=?', (now(), note_id))
-            db.execute('DELETE FROM meta WHERE key=?', ('writing_project:' + key,))
+            db.execute('DELETE FROM meta WHERE key IN (?,?)', ('writing_project:' + key, 'writing_preparation_undo:' + key))
             db.execute('DELETE FROM meta WHERE key LIKE ?', ('writing_draft:' + key + ':%',))
             return {'deleted': True, 'project_id': key}
 
@@ -143,11 +208,26 @@ class WritingWorkspace:
             self._writing_save(db, value)
             return self.writing_detail(key, db)
 
-    def writing_projects(self):
-        with self.store.transaction() as db:
-            keys = [row[0][len('writing_project:'):] for row in db.execute(
-                "SELECT key FROM meta WHERE key LIKE 'writing_project:%' ORDER BY json_extract(value,'$.updated_at') DESC")]
-            return [self.writing_detail(key, db) for key in keys]
+    def writing_projects(self, catalog=False):
+        with self.store.read() as db:
+            result = []
+            for row in db.execute("SELECT value FROM meta WHERE key LIKE 'writing_project:%' "
+                                  "ORDER BY json_extract(value,'$.updated_at') DESC"):
+                value = json.loads(row[0])
+                summary = {name: value[name] for name in ('id', 'title', 'goal', 'setting', 'updated_at', 'revision')}
+                summary['chapter_count'] = len(value['chapters'])
+                if catalog:
+                    notes = self._writing_rows(db, value)
+                    chapters = []
+                    for entry in value['chapters']:
+                        note = notes.get(entry['note_id'])
+                        if note:
+                            # 与编辑器去除空白后的 UTF-16 字数一致。
+                            words = len(re.sub(r'\s+', '', note['body']).encode('utf-16-le')) // 2
+                            chapters.append(dict(id=entry['id'], title=note['title'], updated_at=note['updated_at'], words=words))
+                    summary.update(chapters=chapters, chapter_count=len(chapters))
+                result.append(summary)
+            return result
 
     def _writing_repeat(self, db, request_id, payload):
         fingerprint = self._fingerprint(payload)
@@ -166,17 +246,20 @@ class WritingWorkspace:
         self.store.set_meta(db, 'writing_project:' + value['id'], value)
 
     @staticmethod
-    def _writing_check_structure(value, *, allow_new_chapters=False):
+    def _writing_check_structure(value, *, allow_new_chapters=False, existing_characters=()):
         cards, plans = value.get('character_cards', []), value.get('chapter_plans', [])
         ids = {c['id'] for c in cards}
         if len(ids) != len(cards) or len({p['chapter_id'] for p in plans}) != len(plans):
             raise ValueError('人物或章纲标识重复，请保留每项独立标识。')
+        ids.update(existing_characters)
         chapters = {c['id'] for c in value.get('chapters', [])}
         for plan in plans:
             if plan['chapter_id'] == 'profile' or any(char in plan['chapter_id'] for char in '/\\'):
                 raise ValueError('章纲标识不能使用保留名称或路径分隔符。')
             if not allow_new_chapters and plan['chapter_id'] not in chapters:
                 raise ValueError('章纲必须关联本部作品中已建立的章节。')
+            if plan.get('exclude_characters') and plan['character_ids']:
+                raise ValueError('已选择不引用人物，请先清空出场人物。')
             if not set(plan['character_ids']) <= ids or len(set(plan['character_ids'])) != len(plan['character_ids']):
                 raise ValueError('章纲中的出场人物不存在或重复。')
 
@@ -244,7 +327,7 @@ class WritingWorkspace:
     def _writing_replace(self, db, chapter, expected, title, body):
         if not title.strip():
             raise ValueError('请输入章节名称。')
-        row = db.execute('SELECT n.* FROM material_notes n JOIN materials m ON m.id=n.material_id '
+        row = db.execute('SELECT n.*,m.title FROM material_notes n JOIN materials m ON m.id=n.material_id '
                          'WHERE material_id=? AND m.removed=0', (chapter['note_id'],)).fetchone()
         if not row or row['revision'] != expected:
             raise HTTPException(409, '章节已变化，请保留当前文字并重新核对。')
@@ -252,24 +335,99 @@ class WritingWorkspace:
         db.execute('UPDATE material_notes SET body=?,revision=revision+1 WHERE material_id=?', (body, chapter['note_id']))
         db.execute('UPDATE materials SET title=?,updated_at=? WHERE id=?', (title.strip(), now(), chapter['note_id']))
 
+        return row['title']
+
+    def _writing_revision_content(self, db, row):
+        item = {'revision': row['revision'], 'body': ''}
+        try:
+            document, path = self.materials.managed_document(db, row['document_id'])
+            raw = path.read_bytes()
+            if not document['sha256']:
+                item['error'] = '原件缺少校验记录，内容未验证。'
+            elif hashlib.sha256(raw).hexdigest() != document['sha256']:
+                item['error'] = '原件与保存时的内容不一致，请核对备份。'
+            else:
+                item['body'] = raw.decode('utf-8')
+        except UnicodeDecodeError:
+            item['error'] = '历史正文不是有效的 UTF-8 文本。'
+        except (FileNotFoundError, ValueError):
+            item['error'] = '历史原件不存在或路径无效，请核对备份。'
+        except OSError:
+            item['error'] = '历史原件无法读取，请核对访问权限和备份。'
+        return item
+
     def writing_revisions(self, key, chapter_id):
-        with self.store.transaction() as db:
+        # 旧客户端只读最近 50 份完整正文，保留其数据结构与逐条校验。
+        with self.store.read() as db:
             chapter = self._writing_chapter(self._writing_project(db, key), chapter_id)
             rows = db.execute('SELECT revision,document_id FROM note_snapshots WHERE material_id=? ORDER BY revision DESC LIMIT 50',
-                              (chapter['note_id'],)).fetchall()
-            revisions = []
-            for row in rows:
-                _, path = self.materials.managed_document(db, row['document_id'])
-                revisions.append({'revision': row['revision'], 'body': path.read_text(encoding='utf-8')})
-            return revisions
+                              (chapter['note_id'],))
+            return [self._writing_revision_content(db, row) for row in rows]
+
+    def writing_revision_page(self, key, chapter_id, before_revision=None):
+        with self.store.read() as db:
+            note_id = self._writing_chapter(self._writing_project(db, key), chapter_id)['note_id']
+            total = db.execute('SELECT count(*) FROM note_snapshots WHERE material_id=?', (note_id,)).fetchone()[0]
+            rows = db.execute('SELECT revision,document_id FROM note_snapshots WHERE material_id=? '
+                              'AND (? IS NULL OR revision<?) ORDER BY revision DESC LIMIT 51',
+                              (note_id, before_revision, before_revision)).fetchall()
+            items = []
+            for row in rows[:50]:
+                item = self._writing_revision_content(db, row)
+                item['preview'] = item.pop('body')[:65]
+                items.append(item)
+            return dict(items=items, total=total, has_more=len(rows) > 50)
+
+    def writing_revision(self, key, chapter_id, revision):
+        with self.store.read() as db:
+            note_id = self._writing_chapter(self._writing_project(db, key), chapter_id)['note_id']
+            row = db.execute('SELECT revision,document_id FROM note_snapshots WHERE material_id=? AND revision=?',
+                             (note_id, revision)).fetchone()
+            if not row:
+                raise HTTPException(404, '该章节没有此修订，请重新打开历史。')
+            return self._writing_revision_content(db, row)
+
+    def _rename_matching_plan(self, db, value, chapter_id, previous, current):
+        if previous == current:
+            return
+        # 手工指定的计划名保留。撤回准备建议时同样不能还原已改名的正式章节。
+        def matching_plan(data):
+            return next((p for p in data.get('chapter_plans', [])
+                         if p['chapter_id'] == chapter_id and p.get('title') == previous), None)
+
+        plan = matching_plan(value)
+        before = self._preparation_undo_snapshot(db, value)
+        if plan:
+            plan['title'] = current
+        if before is not None:
+            prior = matching_plan(before)
+            if prior:
+                prior['title'] = current
+            self.store.set_meta(db, 'writing_preparation_undo:' + value['id'], {'before': before, 'after': _hash(_preparation(value))})
 
     def writing_chapter_update(self, key, chapter_id, request):
         with self.store.transaction(request.generation) as db:
             value = self._writing_project(db, key)
             chapter = self._writing_chapter(value, chapter_id)
-            self._writing_replace(db, chapter, request.expected_revision, request.title, request.body)
-            self._writing_save(db, value)
-            return self.writing_detail(key, db)
+            old = None
+            if request.request_id:
+                fingerprint, old = self._writing_repeat(db, request.request_id, ['save-chapter', key, chapter_id, request.model_dump()])
+            if not old:
+                previous = self._writing_replace(db, chapter, request.expected_revision, request.title, request.body)
+                self._rename_matching_plan(db, value, chapter_id, previous, request.title.strip())
+                self._writing_save(db, value)
+                if request.request_id:
+                    self._writing_remember(db, request.request_id, fingerprint, {'id': key, 'saved_revision': request.expected_revision + 1})
+            project, _ = self._writing_state(db, key, body_for=chapter['note_id'])
+            saved = self._writing_chapter(project, chapter_id)
+            plan = next((p for p in project['chapter_plans'] if p['chapter_id'] == chapter_id), None)
+            return dict(project_id=key, revision=project['revision'], updated_at=project['updated_at'],
+                        saved_revision=old['saved_revision'] if old else saved['revision'], chapter=saved,
+                        plan_title=plan['title'] if plan else None,
+                        can_undo_preparation=self._preparation_undo_snapshot(db, project) is not None,
+                        stale_reviews=[c['id'] for c in project['chapters'] if c['review'] and c['review']['stale']],
+                        stale_confirmations=[c['id'] for c in project['chapters'] if c['confirmation'] and c['confirmation']['stale']],
+                        stale_facts=[f['id'] for f in project['facts'] if f['stale']])
 
     def _writing_context(self, db, key, chapter_id='', *, facts_only=False):
         project, versions = self._writing_state(db, key)
@@ -280,20 +438,24 @@ class WritingWorkspace:
                 dependencies[name] = versions[name]
         if chapter:
             use('chapter:' + chapter_id)
+        plan = next((p for p in project['chapter_plans'] if p['chapter_id'] == chapter_id), None)
+        selected = set(_selected_characters(plan, project['character_cards']))
+        cards = [c for c in project['character_cards'] if c['id'] in selected]
         if facts_only:
-            use('characters:identities')
-            identities = {'character_identities': _character_identities(project['character_cards'])}
+            use('identities:' + chapter_id)
+            identities = {'character_identities': _character_identities(cards)}
             return {'dependencies': dependencies, 'context': dumps(identities), 'body': chapter['body'],
                     'chapter_revision': chapter['revision'], 'warnings': []}
         for name in ('title', 'goal', 'setting'):
             use('profile:' + name)
         parts.extend(['作品：' + project['title'], '用户保存的故事方向：\n' + project['goal'], '用户保存的世界与设定：\n' + project['setting']])
-        plan = next((p for p in project['chapter_plans'] if p['chapter_id'] == chapter_id), None)
         if chapter:
             parts.append('本章：' + chapter['title'])
             use('plan:' + chapter_id)
             use('characters:' + chapter_id)
             if plan:
+                if plan['title'] and plan['title'] != chapter['title']:
+                    parts.append('计划标题：' + plan['title'] + '（正式章名以本章为准）')
                 parts.append('本章计划（尚未发生，不是已确认事实）：\n' + dumps(plan))
         else:
             use('chapters')
@@ -303,7 +465,6 @@ class WritingWorkspace:
                 use('plan:' + item['chapter_id'])
             parts.append('现有章节与稳定标识：\n' + dumps([{'chapter_id': c['id'], 'title': c['title']} for c in project['chapters']]))
             parts.append('原章纲（未来计划）：\n' + dumps(project['chapter_plans']))
-        cards = [c for c in project['character_cards'] if not chapter or not plan or not plan['character_ids'] or c['id'] in plan['character_ids']]
         for card in cards:
             use('character:' + card['id'])
         parts.append('相关人物卡（秘密不等于每个人已知，严格遵守知情范围）：\n' + dumps(cards))
@@ -389,6 +550,7 @@ class WritingWorkspace:
             continue_reviewed_revision=getattr(request, 'continue_reviewed_revision', None))
         result = self.ask(context_id, task, _writing_context={'writing_project_id': key, 'writing_chapter_id': chapter_id,
             'writing_chapter_revision': context['chapter_revision'] if chapter_id else None, 'writing_project_revision': value['revision'],
+            'writing_operation': kind if kind in ('draft', 'rewrite') else '',
             'writing_context': context['context'], 'writing_body': context['body'], 'writing_dependencies': context['dependencies']})
         with self.store.transaction(request.generation) as db:
             self._writing_remember(db, request.request_id, fingerprint, {'id': key, 'question_id': result['id']})
@@ -423,7 +585,7 @@ class WritingWorkspace:
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError('资料候选格式不完整或没有准确原文依据，已有输出保留。') from error
 
-    def writing_parse_result(self, question, output):
+    def writing_parse_result(self, question, output, *, source=None):
         try:
             if question['task_kind'] == 'writing_facts':
                 return {'fact_candidates': self.writing_fact_candidates(question, output)}
@@ -435,8 +597,12 @@ class WritingWorkspace:
                 for plan in data.get('chapter_plans', []):
                     if isinstance(plan, dict) and not plan.get('chapter_id'):
                         plan['chapter_id'] = uid()
-                candidate = w.PreparationCandidate.model_validate(data)
-                self._writing_check_structure(candidate.model_dump(), allow_new_chapters=True)
+                candidate = w.PreparationResult.model_validate(data)
+                # 只认生成时实际提供的人物。局部章纲可以沿用未再次列出的人物卡。
+                characters = {key.removeprefix('character:') for key in question.get('writing_dependencies', {})
+                              if key.startswith('character:')}
+                self._writing_check_structure(candidate.model_dump(), allow_new_chapters=True,
+                                              existing_characters=characters)
                 return {'preparation_candidate': candidate.model_dump()}
             if question['task_kind'] == 'writing_review':
                 findings = data.get('review_findings', data.get('findings'))
@@ -445,10 +611,17 @@ class WritingWorkspace:
                 result = []
                 for item in findings:
                     finding = w.ReviewFinding.model_validate(dict(item, id=uid(), resolution='pending'))
-                    index = question['writing_body'].find(finding.quote)
+                    text = source['quote'] if source else question['writing_body']
+                    index = text.find(finding.quote)
                     if index < 0 or not finding.quote.strip() or not finding.evidence.strip():
                         raise ValueError()
-                    finding.offset = index
+                    # 只信本机核对过的范围，模型给出的数字和旧版字符索引都不能当 DOM 偏移。
+                    finding.chapter_revision = question.get('writing_chapter_revision')
+                    finding.end_offset = None
+                    finding.offset = 0
+                    if text.find(finding.quote, index + 1) == -1:
+                        finding.offset = (source['offset'] if source else 0) + len(text[:index].encode('utf-16-le')) // 2
+                        finding.end_offset = finding.offset + len(finding.quote.encode('utf-16-le')) // 2
                     result.append(finding.model_dump())
                 return {'review_findings': result}
             raise ValueError()
@@ -467,7 +640,8 @@ class WritingWorkspace:
 
     def writing_preparation_apply(self, key, request):
         with self.store.transaction(request.generation) as db:
-            fingerprint, old = self._writing_repeat(db, request.request_id, ['preparation-apply', key, request.model_dump()])
+            payload = request.model_dump(exclude=set() if request.replace_missing else {'replace_missing'})
+            fingerprint, old = self._writing_repeat(db, request.request_id, ['preparation-apply', key, payload])
             if old:
                 return self.writing_detail(key, db)
             value = self._writing_project(db, key)
@@ -475,7 +649,14 @@ class WritingWorkspace:
             if value['revision'] != request.expected_revision or question['status'] != 'completed' or not question.get('preparation_candidate'):
                 raise HTTPException(409, '准备候选或资料已变化，请重新预览。')
             candidate = request.candidate.model_dump()
-            self._writing_check_structure(candidate, allow_new_chapters=True)
+            # 旧作品允许省略可选字段，字典顺序也可能不同。按正式资料模型规范化后再合并和记录撤回依据。
+            before = w.PreparationData.model_validate(_preparation(value)).model_dump()
+            available = () if request.replace_missing else (c['id'] for c in before['character_cards'])
+            self._writing_check_structure(candidate, allow_new_chapters=True, existing_characters=available)
+            if not request.replace_missing:
+                candidate = _merge_preparation(before, candidate)
+            if len(candidate['character_cards']) > 100 or len(candidate['chapter_plans']) > 1000:
+                raise ValueError('合并后超过作品的 100 张人物卡或 1000 条章纲上限，请先精简候选。')
             existing = {c['id'] for c in value['chapters']}
             # 只有用户采用后才建立候选提出的新章节，准备任务本身不制造假章节。
             for plan in candidate['chapter_plans']:
@@ -488,7 +669,37 @@ class WritingWorkspace:
                     existing.add(plan['chapter_id'])
             value.update(candidate)
             self._writing_check_structure(value)
+            if before != candidate:
+                self.store.set_meta(db, 'writing_preparation_undo:' + key, {'before': before, 'after': _hash(candidate)})
+                self._writing_save(db, value)
+            self._writing_remember(db, request.request_id, fingerprint, {'id': key})
+            return self.writing_detail(key, db)
+
+    def _preparation_undo_snapshot(self, db, project):
+        record = self.store.meta(db, 'writing_preparation_undo:' + project['id'])
+        if not isinstance(record, dict) or record.get('after') != _hash(_preparation(project)):
+            return None
+        try:
+            before = w.PreparationData.model_validate(record['before']).model_dump()
+            self._writing_check_structure(dict(before, chapters=project['chapters']))
+        except (KeyError, ValueError):
+            # 例如作者后来已删除原章纲所属章节，此时不能恢复悬空引用。
+            return None
+        return before
+
+    def writing_preparation_undo(self, key, request):
+        with self.store.transaction(request.generation) as db:
+            fingerprint, old = self._writing_repeat(db, request.request_id, ['preparation-undo', key, request.model_dump()])
+            if old:
+                return self.writing_detail(key, db)
+            value = self._writing_project(db, key)
+            before = self._preparation_undo_snapshot(db, value)
+            if before is None or value['revision'] != request.expected_revision:
+                raise HTTPException(409, '作品资料已变化或没有可撤回的准备建议，请重新核对。')
+            # 撤回仅限四项准备资料，保留新增章节及其后续正文。
+            value.update(before)
             self._writing_save(db, value)
+            db.execute('DELETE FROM meta WHERE key=?', ('writing_preparation_undo:' + key,))
             self._writing_remember(db, request.request_id, fingerprint, {'id': key})
             return self.writing_detail(key, db)
 
@@ -597,20 +808,27 @@ class WritingWorkspace:
                 candidates = self._writing_selected_facts(question, request, chapter, project)
             elif request.selected_ids or request.edited_facts:
                 raise ValueError('选择资料变化时必须提供对应的本章候选。')
-            if not candidates and chapter['confirmation'] and not chapter['confirmation']['stale']:
-                # 当前正文与依据已经确认；再次只确认正文不撤销原有记忆或后章依据。
+            prior = chapter['confirmation']
+            if review['dependencies'] != context['dependencies']:
+                raise HTTPException(409, '审阅后前情或依据发生变化，请重新人工审阅再确认。')
+            if (not candidates and prior and not prior['stale']
+                    and prior['reviewed_at'] == review['reviewed_at']
+                    and prior['dependencies'] == context['dependencies']):
+                # 同一份审阅、正文与依据可复用确认。新审阅不能跳过新增的已确认前情。
                 self._writing_remember(db, request.request_id, fingerprint, {'id': key})
                 return project
             value = self._writing_project(db, key)
             entry = self._writing_chapter(value, chapter_id)
-            confirmation_id, stamp = uid(), now()
+            # 仅刷新正文确认时，既有事实保留原始来源和依赖，按其自身版本判断是否有效。
+            preserve = not candidates and prior and prior['chapter_revision'] == chapter['revision']
+            confirmation_id, stamp = prior['id'] if preserve else uid(), now()
             known = {f['id']: f for f in value['facts']}
             for fact in candidates:
                 known[fact['id']] = dict(fact, chapter_id=chapter_id, chapter_revision=chapter['revision'],
                     dependencies=context['dependencies'], confirmation_id=confirmation_id)
             value['facts'] = list(known.values())
             entry['confirmation'] = {'id': confirmation_id, 'chapter_revision': chapter['revision'],
-                'dependencies': context['dependencies'], 'memory_ids': [f['id'] for f in candidates],
+                'dependencies': context['dependencies'], 'memory_ids': prior['memory_ids'] if preserve else [f['id'] for f in candidates],
                 'reviewed_at': review['reviewed_at'], 'confirmed_at': stamp}
             self._writing_save(db, value)
             self._writing_remember(db, request.request_id, fingerprint, {'id': key})
@@ -642,8 +860,13 @@ class WritingWorkspace:
                 source_text = pages[0][1] if pages else ''
             else:
                 source_text = self.books.chapter(book['id'], request.reference.page - 1)['text']
-            if re.sub(r'\s+', '', request.reference.quote) not in re.sub(r'\s+', '', source_text):
+            quote = request.reference.quote
+            if re.sub(r'\s+', '', quote) not in re.sub(r'\s+', '', source_text):
                 raise ValueError('摘录与所选来源章节不一致，请重新选择原文。')
+            start, end = request.reference.offset, request.reference.end_offset
+            if start is not None or end is not None:
+                if start is None or end is None or end <= start:
+                    raise ValueError('摘录范围不完整，请重新选择原文。')
         with self.store.transaction(request.generation) as db:
             fingerprint, old = self._writing_repeat(db, request.request_id, ['reference', key, request.model_dump()])
             if old:
@@ -672,6 +895,16 @@ class WritingWorkspace:
             if not reference['text'].strip() and not reference['quote'].strip():
                 raise ValueError('参考内容不能为空。')
             references = value.setdefault('references', [])
+            if reference['kind'] == 'excerpt' and 'offset' in reference:
+                fields = ('kind', 'book_id', 'version', 'page', 'offset', 'end_offset', 'quote')
+                duplicate = next((r for r in references if r['id'] != reference['id'] and
+                                  all(r.get(field) == reference[field] for field in fields)), None)
+                if duplicate:
+                    if reference['enabled'] and not duplicate['enabled']:
+                        duplicate['enabled'] = True
+                        self._writing_save(db, value)
+                    self._writing_remember(db, request.request_id, fingerprint, {'id': key})
+                    return self.writing_detail(key, db)
             existing = next((r for r in references if r['id'] == reference['id']), None)
             reference['created_at'] = existing['created_at'] if existing else now()
             if existing:
@@ -685,7 +918,7 @@ class WritingWorkspace:
     def writing_draft(self, key, object_id, request=None):
         generation = request.generation if request else None
         with self.store.transaction(generation) as db:
-            project = self.writing_detail(key, db)
+            project = self._writing_state(db, key, body_for='')[0]
             revision = project['revision'] if object_id == 'profile' else self._writing_chapter(project, object_id)['revision']
             meta_key = 'writing_draft:' + key + ':' + object_id
             saved = self.store.meta(db, meta_key)

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, watch} from 'vue'
 import {ArrowLeft, Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, Image as ImageIcon, List, Maximize, Minimize, Minus, Pin, Plus, RotateCw, Settings2, Trash2, X} from 'lucide-vue-next'
-import {api} from '../api'
+import {api,ApiError} from '../api'
 import {adjacent, clamp, defaults, measure, nearby, pageKey, pictureSize, spread, type Chapter, type Fit, type Layout, type Page, type Picture, type Preferences} from '../comic_pages'
 
 type Mark={id:string;chapter_id:string;page:number;offset:number;note:string}
-const props=defineProps<{comic:any;startChapter?:string;startPage?:number;startOffset?:number}>()
+const props=defineProps<{comic:any;generation:string;startChapter?:string;startPage?:number;startOffset?:number}>()
+const generation=props.generation
 const emit=defineEmits<{close:[]}>()
 const chapters=reactive<Chapter[]>(props.comic.chapters.filter((c:Chapter)=>c.page_count>0).map((c:Chapter)=>({...c})))
 const initial=props.comic.progress||{}
@@ -63,6 +64,7 @@ const note=computed({
   }
 })
 const exitDialog=ref<HTMLDialogElement>()
+const removeDialog=ref<HTMLDialogElement>(),removing=ref<Mark>()
 let answerExit:((discard:boolean)=>void)|undefined
 function resolveExit(discard:boolean){
   exitDialog.value?.close()
@@ -236,35 +238,68 @@ watch(()=>here.value.chapter,()=>{if(left.value==='目录'&&!filter.value)scroll
 watch(filter,()=>{if(!filter.value)scrollDirectory()})
 
 let elapsed=0,tick=0,dirty=false,saveTimer:number
-let pending=Promise.resolve()
 function payload(){
-  return {id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:offset.value,settings:{...prefs}}
+  return {generation,id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:offset.value,settings:{...prefs}}
 }
+type ProgressBatch=ReturnType<typeof payload>&{request_id:string;seconds:number;finished:boolean}
+const batches:ProgressBatch[]=[],syncing=reactive(new Set<string>()),stale=ref(false)
+let pending:Promise<void>|undefined
 function changed(){
-  if(!chapter.value)return
+  if(!chapter.value||stale.value)return
   dirty=true
   clearTimeout(saveTimer)
   saveTimer=window.setTimeout(()=>{void savePosition().catch(()=>{})},650)
 }
-function persist(finished=false){
-  if(!chapter.value||(!dirty&&!elapsed&&!finished)||!pictures.has(pageKey(here.value))||broken.has(pageKey(here.value))||prepareErrors.has(here.value.chapter))return pending
-  clearTimeout(saveTimer)
-  const seconds=elapsed
-  const body={...payload(),seconds,finished}
-  dirty=false;elapsed=0
-  pending=pending.catch(()=>{}).then(async()=>{
-    try{await api('/comics/progress',body);savingError.value=''}
-    catch(e){dirty=true;elapsed+=seconds;savingError.value='进度保存失败，点击重试';throw e}
-  })
+async function drain(){
+  while(batches.length){
+    const body=batches[0]
+    try{await api('/comics/progress',body)}
+    catch(e){
+      if(e instanceof ApiError&&e.status===400&&/书库代次|数据已恢复或重新载入/.test(e.message)){
+        stale.value=true
+        savingError.value='书库已切换，旧进度已停止写入。点击重新加载书库'
+        return
+      }
+      savingError.value=e instanceof ApiError&&e.status===400?e.message+'，点击重试':'进度保存失败，点击重试'
+      throw Error(savingError.value)
+    }
+    batches.shift()
+    if(body.finished){
+      const saved=chapters.find(c=>c.id===body.chapter_id)
+      if(saved)saved.is_read=true
+      syncing.delete(body.chapter_id)
+    }
+  }
+  savingError.value=''
+}
+function persist(finished=false,retry=false):Promise<void>{
+  if(stale.value)return Promise.resolve()
+  if(chapter.value&&(dirty||elapsed||finished)&&pictures.has(pageKey(here.value))&&!broken.has(pageKey(here.value))
+    &&!preparing.has(here.value.chapter)&&!prepareErrors.has(here.value.chapter)){
+    clearTimeout(saveTimer)
+    const body={...payload(),request_id:crypto.randomUUID(),seconds:elapsed,finished}
+    // 队首可能已提交，重试必须原样发送。只合并尚未发送的同话位置，不丢弃跨话完成记录。
+    const tail=batches.at(-1)
+    if(batches.length>1&&tail&&!tail.finished&&tail.chapter_id===body.chapter_id){
+      body.seconds+=tail.seconds
+      batches.pop()
+    }
+    batches.push(body)
+    if(finished)syncing.add(body.chapter_id)
+    dirty=false;elapsed=0
+  }
+  if(pending)return pending
+  if(!batches.length||savingError.value&&!retry)return Promise.resolve()
+  pending=drain().finally(()=>{pending=undefined})
   return pending
 }
-function savePosition(){
+function savePosition(retry=false){
   if(scrollFrame){cancelAnimationFrame(scrollFrame);scrollFrame=0;synchronize()}
-  return persist()
+  return persist(false,retry)
 }
 async function flush(){
-  if(working.value)throw Error('正在保存操作，请稍后再离开')
-  await savePosition()
+  if(working.value||removeDialog.value?.open)throw Error('请先完成当前书签操作')
+  await savePosition(true)
   if(!drafts.size)return
   if(answerExit||!exitDialog.value)throw Error('请先处理未保存的书签备注')
   exitDialog.value.showModal()
@@ -272,6 +307,11 @@ async function flush(){
   if(!discard){editDraft();throw Error('已保留未保存的书签备注')}
 }
 defineExpose({flush})
+async function retryProgress(){
+  if(!stale.value)return savePosition(true)
+  await flush()
+  window.location.reload()
+}
 watch(prefs,changed)
 let leaving=false
 async function close(){
@@ -287,19 +327,28 @@ async function action(task:()=>Promise<void>,success:string){
   catch(e){notify(e instanceof Error?e.message:'操作失败，请重试')}
   finally{working.value=false}
 }
-function bookmark(remove?:string){
+function askRemove(mark:Mark){
+  if(working.value||removeDialog.value?.open)return
+  if(!mark.note)return void bookmark(mark)
+  removing.value={...mark}
+  removeDialog.value?.showModal()
+}
+function bookmark(remove?:Mark){
+  if(working.value)return
+  removeDialog.value?.close()
   const key=pageKey(here.value),draft=drafts.get(key)
-  const body={...payload(),offset:draft?.offset??offset.value,note:note.value,remove_id:remove}
+  const body=remove?{generation,id:props.comic.id,remove_id:remove.id,note:remove.note}:
+    {generation,id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:draft?.offset??offset.value,note:note.value}
   return action(async()=>{
-    const result=await api('/comics/bookmarks',{id:body.id,chapter_id:body.chapter_id,page:body.page,offset:body.offset,note:body.note,remove_id:body.remove_id})
+    const result=await api('/comics/bookmarks',body)
     marks.value=result.bookmarks
     if(!remove&&draft===drafts.get(key))drafts.delete(key)
   },remove?'已移除书签':'书签已保存')
 }
 function setCover(){
-  return action(()=>api('/comics/edit',{ids:[props.comic.id],cover_chapter:chapter.value.id,cover_page:here.value.page}),'已设为漫画封面')
+  return action(()=>api('/comics/edit',{generation,ids:[props.comic.id],cover_chapter:chapter.value.id,cover_page:here.value.page}),'已设为漫画封面')
 }
-function asDefault(){return action(()=>api('/comics/settings',{reader:{...prefs}}),'已设为默认阅读设置')}
+function asDefault(){return action(()=>api('/comics/settings',{generation,reader:{...prefs}}),'已设为默认阅读设置')}
 
 const desktop=window.__TAURI__?.window.getCurrentWindow(),full=ref(false)
 let ownsFullscreen=false
@@ -344,18 +393,32 @@ function align(){
 }
 watch(slots,align,{flush:'post'})
 watch([mode,()=>prefs.zoom,()=>prefs.rotation],()=>{centerCrossAxis=true})
+function unreadTail(){
+  const el=viewport.value,shownPages=mode.value==='spread'?pages.value:[here.value]
+  if(!chapter.value||!el||shownPages.at(-1)?.page!==chapter.value.page_count-1)return '本话还有未读页面'
+  if(preparing.has(here.value.chapter)||prepareErrors.has(here.value.chapter))return '请等待当前章节加载，或重试'
+  const box=el.getBoundingClientRect()
+  for(const p of shownPages){
+    const key=pageKey(p),node=el.querySelector<HTMLElement>('[data-key="'+key+'"]')
+    const img=node?.querySelector('img')
+    if(!node||!img?.complete||!img.naturalWidth||broken.has(key)||!pictures.has(key))return '请等待当前图片加载，或重试'
+    const bounds=node.getBoundingClientRect()
+    if(bounds.bottom>box.bottom+2)return '已是最后一张，还可向下阅读'
+    if(prefs.rtl?bounds.left<box.left-2:bounds.right>box.right+2)return '已是最后一张，还可横向阅读'
+  }
+  return ''
+}
 function markRead(){
-  if(!chapter.value||lastFinished===chapter.value.id||broken.has(pageKey(here.value))||!pictures.has(pageKey(here.value)))return
+  if(stale.value||!chapter.value||lastFinished===chapter.value.id||syncing.has(chapter.value.id)||unreadTail())return
   lastFinished=chapter.value.id
-  chapter.value.is_read=true
-  void persist(true).catch(()=>{lastFinished=''})
+  void persist(true).catch(()=>{})
 }
 function setPosition(p:Page,fraction:number){
   if(pageKey(p)!==pageKey(here.value))crossing.value=undefined
   if(here.value.chapter!==p.chapter){
-    if(here.value.chapter+1===p.chapter&&here.value.page===chapter.value.page_count-1)markRead()
+    if(here.value.chapter+1===p.chapter)markRead()
     // 快速跨话又返回时也要写入离开的章节，防抖仅合并同一话内的滚动。
-    if(dirty&&!broken.has(pageKey(here.value))&&!prepareErrors.has(here.value.chapter))void persist().catch(()=>{})
+    if(dirty||elapsed)void persist().catch(()=>{})
     lastFinished=''
   }
   if(pageKey(here.value)!==pageKey(p))here.value=p
@@ -381,7 +444,7 @@ function synchronize(){
   }
   const fraction=(start-viewportStart(items[i]))/Math.max(1,pageExtent(items[i]))
   setPosition(position,fraction)
-  if(atEnd&&position.page===chapter.value.page_count-1)markRead()
+  if(position.page===chapter.value.page_count-1||mode.value==='spread')markRead()
 }
 function onScroll(){
   if(!scrollFrame&&!aligning)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;synchronize()})
@@ -405,11 +468,13 @@ function crossTo(p:Page){
 function byChapter(direction:number){
   const i=here.value.chapter+direction
   if(chapters[i])crossTo({chapter:i,page:0})
-  else if(direction>0&&pages.value.at(-1)?.page===chapter.value.page_count-1&&here.value.page===chapter.value.page_count-1)finish()
+  else if(direction>0&&(mode.value==='spread'?pages.value.at(-1)?.page:here.value.page)===chapter.value.page_count-1)finish()
   else if(direction>0)notify('已经是最后一话')
   else notify('已经是第一话')
 }
 function finish(){
+  const reason=unreadTail()
+  if(reason){notify(reason);return}
   markRead()
   const finished=props.comic.completed===1 || (props.comic.completed==null && props.comic.source!=='network')
   notify(finished?'全书完':'已读至最新话')
@@ -424,7 +489,11 @@ function turn(direction:number){
     else notify('已经是第一页')
     return
   }
-  if(direction>0&&destination.chapter>here.value.chapter)markRead()
+  if(direction>0&&destination.chapter>here.value.chapter){
+    const reason=unreadTail()
+    if(reason){notify(reason);return}
+    markRead()
+  }
   crossTo(destination)
 }
 let lastWheel=0
@@ -498,7 +567,7 @@ function narrowWindow(){
   if(window.innerWidth<900&&right.value)left.value=''
 }
 function keyboard(event:KeyboardEvent){
-  if(event.defaultPrevented||!chapter.value||exitDialog.value?.open)return
+  if(event.defaultPrevented||!chapter.value||exitDialog.value?.open||removeDialog.value?.open)return
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){
     event.preventDefault()
     if(left.value!=='目录')panel('目录')
@@ -544,7 +613,7 @@ onMounted(async()=>{
   centerCrossAxis=true
   changed()
   tick=window.setInterval(()=>{
-    if(document.visibilityState==='visible'&&document.hasFocus()){
+    if(!stale.value&&document.visibilityState==='visible'&&document.hasFocus()){
       elapsed++
       if(elapsed>=15)void persist().catch(()=>{})
     }
@@ -639,7 +708,7 @@ onBeforeUnmount(()=>{
             <div ref="directory" class="cr-list">
               <template v-for="(c,i) in chapters" :key="c.id">
                 <button v-if="c.title.toLowerCase().includes(filter.trim().toLowerCase())" :aria-current="i===here.chapter" @click="openChapter(i)">
-                  <span>{{c.title}}</span><small>{{c.page_count}} 页</small><Check v-if="c.is_read"/>
+                  <span>{{c.title}}</span><small>{{c.page_count}} 页</small><small v-if="syncing.has(c.id)">待同步</small><Check v-else-if="c.is_read"/>
                 </button>
               </template>
             </div>
@@ -661,7 +730,7 @@ onBeforeUnmount(()=>{
                 <ImageIcon v-else aria-label="暂无预览"/>
                 <span>{{chapters.find(c=>c.id===m.chapter_id)?.title}} · 第 {{m.page+1}} 页<small v-if="m.note">{{m.note}}</small></span>
               </button>
-              <button :disabled="working" aria-label="移除书签" @click="bookmark(m.id)"><Trash2/></button>
+              <button :disabled="working" aria-label="移除书签" @click="askRemove(m)"><Trash2/></button>
             </div>
           </div>
         </template>
@@ -731,7 +800,12 @@ onBeforeUnmount(()=>{
         <p>离开将放弃这些草稿。已保存的书签不会受到影响。</p>
         <div><button autofocus @click="resolveExit(false)">返回编辑</button><button @click="resolveExit(true)">放弃草稿并离开</button></div>
       </dialog>
-      <button v-if="savingError" class="cr-status" @click="savePosition().catch(()=>{})">{{savingError}}</button>
+      <dialog ref="removeDialog" class="cr-confirm" aria-labelledby="cr-remove-heading" @close="removing=undefined">
+        <strong id="cr-remove-heading">移除书签和备注？</strong>
+        <p v-if="removing" style="overflow-wrap:anywhere">{{chapters.find(c=>c.id===removing?.chapter_id)?.title}} · 第 {{removing.page+1}} 页<br/>{{removing.note.slice(0,80)}}{{removing.note.length>80?'…':''}}</p>
+        <div><button autofocus @click="removeDialog?.close()">取消</button><button :disabled="working||!removing" @click="removing&&bookmark(removing)">确认移除</button></div>
+      </dialog>
+      <button v-if="savingError" class="cr-status" @click="retryProgress().catch(()=>{})">{{savingError}}</button>
       <div v-else-if="crossing" class="cr-status" role="status">
         {{crossError||'正在加载 '+chapters[crossing.chapter].title+'…'}}
         <button v-if="crossError" @click="retryCross">重试</button>

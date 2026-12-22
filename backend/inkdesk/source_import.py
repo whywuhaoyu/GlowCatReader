@@ -1,4 +1,5 @@
 """小说、漫画的批量预检、导入与诊断。预检不会请求任何书源或执行规则。"""
+import hashlib
 import json
 from typing import Literal
 from urllib.parse import urlsplit
@@ -16,6 +17,8 @@ class Preview(BaseModel):
 class Selection(BaseModel):
     rule: dict
     action: Literal['skip', 'update', 'copy'] = 'skip'
+    target_id: str = Field(default='', max_length=128)
+    target_revision: str = Field(default='', max_length=64)
 
 
 class Apply(BaseModel):
@@ -70,7 +73,8 @@ def public_rule(src):
     return {k:clean[k] for k in safe}
 
 
-def _preview(data, comic, known):
+def _preview(data, comic, candidates):
+    known = set(candidates)
     raw = data.content
     if data.url:
         if raw:
@@ -92,8 +96,10 @@ def _preview(data, comic, known):
         label = label[:90] if isinstance(label, str) and '://' not in label else ''
         try:
             src = rules.normalize(item, comic)
+            targets, revision = candidates.get(identity(src), ([], ''))
             result.append(dict(index=i, name=src['name'], kind=src['kind'], host=urlsplit(src['url']).hostname,
-                               duplicate=identity(src) in known, rule=public_rule(src), error=''))
+                               duplicate=identity(src) in known, rule=public_rule(src), error='',
+                               targets=targets, target_revision=revision))
             known.add(identity(src))
         except (ValueError, TypeError, AttributeError, RecursionError, KeyError) as e:
             result.append(dict(index=i, name=label or f'规则 {i}', error=str(e)[:160] if type(e) is ValueError else '规则结构不完整'))
@@ -137,37 +143,64 @@ def register(app, store, *, comic_network=None):
     else:
         app.get(base + '/rules', name='comic_rule_list')(rows)
 
+    def update_candidates(current):
+        groups = {}
+        for key, src in current.items():
+            group = groups.setdefault(identity(src), {})
+            if key in builtin or src.get('lan') or '{token}' in src['url']:
+                continue
+            if comic and net.credential_path(store.root, src).is_file():
+                continue
+            group[key] = src
+        result = {}
+        for site, group in groups.items():
+            # 排序只改变 priority。绑定已预览的副本集合及配置，不能在中途自动改选其他目标。
+            snapshot = json.dumps(group, ensure_ascii=False, sort_keys=True).encode('utf-8')
+            targets = [dict(id=key, name=src['name'], enabled=src['enabled'],
+                            allow_download=bool(src.get('allow_download'))) for key, src in group.items()]
+            result[site] = targets, hashlib.sha256(snapshot).hexdigest()
+        return result
+
     @app.post(base + '/rules/preview', name=family+'_rule_preview')
     def preview(data: Preview):
         with store.read() as db:
-            known = {identity(src) for src in sources(db).values()}
-        return _preview(data, comic, known)
+            candidates = update_candidates(sources(db))
+        return _preview(data, comic, candidates)
 
     @app.post(base + '/rules/import', name=family+'_rule_import')
     def apply(data: Apply):
         # 提交时重新校验对象与重复关系，不信任客户端的预览结果。
         with store.transaction(data.generation) as db:
             current = sources(db)
-            known = {identity(src):key for key,src in reversed(list(current.items())) if key not in builtin}
-            reserved = {identity(src) for k,src in current.items() if k in builtin}
+            candidates = update_candidates(current)
+            known, updated = set(candidates), set()
+            builtin_only = {identity(s) for k, s in current.items() if k in builtin}
+            builtin_only.difference_update(identity(s) for k, s in current.items() if k not in builtin)
             priority = db.execute(f'SELECT COALESCE(MAX(priority),0) FROM {table}').fetchone()[0]
             saved, skipped = [], 0
             for item in data.items:
                 src = rules.normalize(item.rule, comic)
-                key = known.get(identity(src))
-                # 同站自定义规则可以独立更新和另存。任何导入都不能覆盖内置记录。
-                if not key and identity(src) in reserved and item.action != 'copy':
+                site = identity(src)
+                if item.action == 'skip' and site in known:
                     skipped += 1
                     continue
-                if key and item.action == 'skip':
-                    skipped += 1
-                    continue
-                if item.action == 'copy':
-                    key = None
+                key = None
+                if item.action == 'update':
+                    targets, revision = candidates.get(site, ([], ''))
+                    if not item.target_id:
+                        # 旧客户端对仅有内置项的站点请求更新时，仍按跳过处理。
+                        if not item.target_revision and site in builtin_only:
+                            skipped += 1
+                            continue
+                        raise ValueError('请选择要更新的目标来源，或改为另存')
+                    if item.target_revision != revision or not any(t['id'] == item.target_id for t in targets):
+                        raise ValueError('更新目标或同址来源已变化，请重新读取规则并选择目标')
+                    key = item.target_id
+                    if key in updated:
+                        raise ValueError('同一批规则不能重复更新同一个目标，请分别选择或另存')
+                    updated.add(key)
                 src.update(id=key or uid(), enabled=False, allow_download=False)
                 if key:
-                    if current.get(key,{}).get('lan'):
-                        raise ValueError('局域网来源只能手动编辑')
                     if comic and net.credential_path(store.root,src).is_file():
                         raise ValueError('此站配置过本机凭据，请手动编辑或另存来源')
                     pause(db, key, comic)
@@ -185,7 +218,8 @@ def register(app, store, *, comic_network=None):
                 else:
                     priority += 1
                     db.execute(f'INSERT INTO {table}(id,data,priority) VALUES(?,?,?)', (src['id'], dumps(src),priority))
-                known.setdefault(identity(src),src['id'])
+                known.add(site)
+                builtin_only.discard(site)
                 saved.append(src['id'])
             return dict(saved=saved,skipped=skipped)
 

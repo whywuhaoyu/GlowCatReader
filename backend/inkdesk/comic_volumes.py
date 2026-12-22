@@ -1,6 +1,8 @@
 """先显示公开文件大小，用户选择后下载，校验和预览通过再入架。"""
 import json
+import logging
 import shutil
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -76,6 +78,7 @@ class Volumes:
         self.net = network
         self.store = network.store
         self.guard = threading.RLock()
+        self.queue_error = ''
 
     def available(self, db, comic_id):
         rows = db.execute('SELECT downloaded,locator FROM comic_chapters WHERE comic_id=?',(comic_id,)).fetchall()
@@ -118,30 +121,61 @@ class Volumes:
         return dict(task=ident,added=0)
 
     def list(self):
+        if self.queue_error:
+            raise ValueError(self.queue_error)
         with self.store.read() as db:
-            return [dict(id=r['id'],source_id=r['source_id'],title=json.loads(r['item'])['title'],status=r['status'],
-                         received=r['received'],total=r['total'],error=r['error'],extension=r['extension'],
-                         chapters=json.loads(r['preview']),comic_id=r['comic_id'])
-                    for r in db.execute('SELECT * FROM comic_volumes ORDER BY updated DESC')]
+            rows = db.execute("""SELECT v.*,c.trashed,MIN(h.downloaded) AS complete,
+                json_extract(s.data,'$.enabled') AS enabled,COALESCE(json_extract(s.data,'$.allow_download'),1) AS allowed
+                FROM comic_volumes v LEFT JOIN comics c ON c.id=v.comic_id AND c.source='network'
+                LEFT JOIN comic_chapters h ON h.comic_id=c.id
+                LEFT JOIN comic_subscriptions sub ON sub.comic_id=c.id
+                LEFT JOIN comic_sources s ON s.id=sub.source_id
+                GROUP BY v.id ORDER BY v.updated DESC""")
+            items = []
+            for row in rows:
+                offline = ''
+                if row['status'] == 'done':
+                    if row['trashed'] is None or row['complete'] is None:
+                        offline = 'detached'
+                    elif row['trashed']:
+                        offline = 'trashed'
+                    else:
+                        offline = 'available' if row['complete'] else 'missing'
+                items.append(dict(id=row['id'], source_id=row['source_id'], title=json.loads(row['item'])['title'],
+                                  status=row['status'], received=row['received'], total=row['total'], error=row['error'],
+                                  extension=row['extension'], chapters=json.loads(row['preview']), comic_id=row['comic_id'],
+                                  offline=offline, can_reacquire=bool(row['enabled'] and row['allowed'])))
+            return items
 
     def worker(self):
-        while not self.net.stop.wait(.65):
+        delay = .65
+        while not self.net.stop.wait(delay):
             try:
                 self.run_one()
+                self.queue_error = ''
+                delay = .65
             except ValueError:
-                continue
+                delay = .65
+            except sqlite3.OperationalError:
+                self.queue_error = '整卷下载队列暂时无法读取书库，请检查存储空间和访问权限，系统将自动重试。'
+                delay = min(delay * 2, 15)
+            except Exception as exc:
+                logging.error('整卷下载队列异常 (%s)', type(exc).__name__)
+                self.queue_error = '整卷下载队列出现异常，请稍后刷新，如未恢复请重启应用。'
+                delay = 15
 
     def run_one(self):
         with self.store.read() as db:
-            if not db.execute("SELECT 1 FROM comic_volumes WHERE status='waiting' LIMIT 1").fetchone():
+            if self.store.meta(db, 'comic_queue_paused') or not db.execute(
+                    "SELECT 1 FROM comic_volumes WHERE status='waiting' LIMIT 1").fetchone():
                 return
-        with self.store.transaction() as db:
-            if self.store.meta(db,'comic_queue_paused'):
+            gen = self.store.meta(db, 'generation')
+        with self.store.transaction(gen) as db:
+            if self.net.stop.is_set() or self.store.meta(db,'comic_queue_paused'):
                 return
             row = db.execute("SELECT * FROM comic_volumes WHERE status='waiting' ORDER BY updated LIMIT 1").fetchone()
             if not row:
                 return
-            gen = self.store.meta(db,'generation')
             ident, folder = row['id'], uid()
             db.execute("UPDATE comic_volumes SET folder=?,status='running',received=0,error='',updated=? WHERE id=?",
                        (folder,now(),ident))

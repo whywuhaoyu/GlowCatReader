@@ -2,19 +2,18 @@
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {ArrowRight,Bookmark,PenLine,Plus,Search,X} from 'lucide-vue-next'
 import {normalize} from '../book_shelf'
-import {resumeChapter,writingLocations,type WritingProject} from '../writing'
+import {resumeChapter,writingLocations,type ProjectSummary} from '../writing'
 
-const props=defineProps<{projects:WritingProject[];generation:string}>()
+const props=defineProps<{projects:ProjectSummary[];generation:string}>()
 const emit=defineEmits<{create:[];open:[id:string,chapter?:string]}>()
 const query=defineModel<string>('query',{required:true})
 const projectId=defineModel<string>('projectId',{required:true})
 const search=ref<HTMLInputElement>(),list=ref<HTMLElement>(),contents=ref<HTMLElement>()
 const chapterQuery=ref('')
 const locations=writingLocations(props.generation)
-const count=(body:string)=>body.replace(/\s/g,'').length
 const totals=computed(()=>props.projects.map(work=>{
   const chapter=resumeChapter(work,locations)
-  const words=work.chapters.reduce((n,c)=>n+count(c.body),0)
+  const words=work.chapters?.reduce((n,c)=>n+c.words,0)||0
   const date=new Date(work.updated_at)
   const updated=Number.isFinite(date.getTime())?date.toLocaleDateString('zh-CN',{
     year:date.getFullYear()===new Date().getFullYear()?undefined:'numeric',month:'long',day:'numeric'
@@ -31,7 +30,7 @@ const selected=computed(()=>{
 })
 const chapters=computed(()=>{
   const term=normalize(chapterQuery.value)
-  return selected.value?.work.chapters.filter(c=>!term||normalize(c.title).includes(term))||[]
+  return selected.value?.work.chapters?.filter(c=>!term||normalize(c.title).includes(term))||[]
 })
 function reveal(){
   void nextTick(()=>{
@@ -83,7 +82,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
           :class="{chosen:selected.work.id===work.id}" @click="projectId=work.id">
           <div class="work-info">
             <h3><button class="plain" :aria-pressed="selected.work.id===work.id" :title="work.title" @click="projectId=work.id">{{work.title}}</button></h3>
-            <small>{{work.chapters.length}} 章 · {{words.toLocaleString()}} 字<span v-if="updated"> · {{updated}}修改</span></small>
+            <small>{{work.chapter_count}} 章 · {{words.toLocaleString()}} 字<span v-if="updated"> · {{updated}}修改</span></small>
             <p :title="chapter?.title||work.goal">{{chapter?.title||work.goal||'尚未建立章节'}}</p>
           </div>
           <button :class="selected.work.id===work.id?'primary':'link'" :title="chapter?.title||work.title" @click.stop="emit('open',work.id)">
@@ -92,16 +91,16 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
         </article>
       </section>
       <aside aria-label="作品目录">
-        <h3><Bookmark/>章节目录<small>{{selected.work.chapters.length}} 章</small></h3>
-        <div v-if="selected.work.chapters.length>6" class="works-search">
+        <h3><Bookmark/>章节目录<small>{{selected.work.chapter_count}} 章</small></h3>
+        <div v-if="selected.work.chapter_count>6" class="works-search">
           <Search/><input v-model="chapterQuery" type="search" aria-label="查找章节" placeholder="查找章节">
           <button v-if="chapterQuery" class="compact" aria-label="清空章节搜索" @click="chapterQuery=''"><X/></button>
         </div>
-        <section v-if="selected.work.chapters.length" ref="contents" class="works-index" aria-label="正文章节">
+        <section v-if="selected.work.chapter_count" ref="contents" class="works-index" aria-label="正文章节">
           <button v-for="c in chapters" :key="c.id" class="list-row" :title="c.title"
             :aria-current="selected.chapter?.id===c.id" @click="emit('open',selected.work.id,c.id)">
             <span class="clip grow">{{c.title}}</span><PenLine v-if="selected.chapter?.id===c.id" aria-label="续写位置"/>
-            <small>{{count(c.body).toLocaleString()}} 字</small>
+            <small>{{c.words.toLocaleString()}} 字</small>
           </button>
           <p v-if="!chapters.length">没有匹配的章节</p>
         </section>

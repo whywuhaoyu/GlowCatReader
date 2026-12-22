@@ -55,6 +55,8 @@ def validate_books(db, directory, require):
         group_ids.add(group['id'])
         group_names.add(name.casefold())
     book_ids = set()
+    pdf_ids = set()
+    epub_ids = set()
     for key, document, title, author, category, fmt, digest, status, encoding, raw in db.execute(
             'SELECT id,document_id,title,author,category_id,format,sha256,status,encoding,data FROM books'):
         require(isinstance(key, str) and key and isinstance(title, str) and title.strip(), '书籍身份或标题无效')
@@ -108,11 +110,19 @@ def validate_books(db, directory, require):
             with target.open('rb') as file:
                 checksum = hashlib.file_digest(file, 'sha256').hexdigest()
             require(checksum == cover_digest, '书籍封面内容与摘要不一致')
+        if fmt == 'pdf':
+            pdf_ids.add(key)
+        if fmt == 'epub':
+            epub_ids.add(key)
         state = data.get('state')
         if state is not None:
             require(isinstance(state, dict) and type(state.get('chapter')) is int and state['chapter'] >= 0
                     and type(state.get('offset')) is int and state['offset'] >= 0 and type(state.get('page')) is int
-                    and state['page'] >= 1, '书籍阅读位置无效')
+                    and state['page'] >= 1 and type(state.get('revision', 0)) is int
+                    and state.get('revision', 0) >= 0, '书籍阅读位置无效')
+            if 'pdf_y' in state:
+                require(fmt == 'pdf' and type(state['pdf_y']) in (int, float)
+                        and 0 <= state['pdf_y'] <= 1, 'PDF 页内坐标无效')
         require(type(data.get('duration_seconds', 0)) is int and data.get('duration_seconds', 0) >= 0, '阅读时长无效')
         book_ids.add(key)
     for key, book_id, kind, raw in db.execute('SELECT id,book_id,kind,data FROM book_marks'):
@@ -120,6 +130,20 @@ def validate_books(db, directory, require):
         require(book_id in book_ids and kind in ('bookmark', 'annotation') and isinstance(value, dict)
                 and type(value.get('chapter')) is int and value['chapter'] >= 0
                 and type(value.get('offset')) is int and value['offset'] >= 0, '书籍标记无效')
+        if 'image_anchor' in value:
+            from .books_models import ImageAnchor
+            require(book_id in epub_ids and kind == 'bookmark' and value['offset'] == 0, '图片位置不适用于该标记')
+            try:
+                ImageAnchor.model_validate(value['image_anchor'])
+            except ValueError as error:
+                raise ValueError('EPUB 书签图片位置无效') from error
+        if 'pdf_anchor' in value:
+            from .books_models import PdfAnchor
+            require(book_id in pdf_ids and kind == 'annotation', 'PDF 摘录位置不适用于该标记')
+            try:
+                PdfAnchor.model_validate(value['pdf_anchor'])
+            except ValueError as error:
+                raise ValueError('PDF 摘录位置无效') from error
     for key, book_id, started, updated, duration in db.execute('SELECT id,book_id,started_at,updated_at,duration_seconds FROM book_sessions'):
         require(book_id in book_ids and isinstance(key, str) and key and isinstance(started, str) and isinstance(updated, str)
                 and type(duration) is int and duration >= 0, '阅读记录无效')
@@ -130,7 +154,8 @@ def validate_books(db, directory, require):
                 and all(char in '0123456789abcdef' for char in digest)
                 and isinstance(state, dict) and type(state.get('chapter')) is int and state['chapter'] >= 0
                 and type(state.get('offset')) is int and state['offset'] >= 0
-                and type(state.get('page')) is int and state['page'] >= 1, '阅读记录去重数据无效')
+                and type(state.get('page')) is int and state['page'] >= 1
+                and type(state.get('revision', 0)) is int and state.get('revision', 0) >= 0, '阅读记录去重数据无效')
     for key, name, fmt, path, digest in db.execute('SELECT id,name,format,path,sha256 FROM book_fonts'):
         require(isinstance(path, str) and path.startswith('assets/fonts/') and '\\' not in path
                 and ':' not in path and all(p and p not in ('.', '..') for p in path.split('/')), '字体路径无效')

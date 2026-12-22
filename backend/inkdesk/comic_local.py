@@ -457,6 +457,54 @@ def _copy_key(locator):
     return locator['path'], locator['sha256']
 
 
+def _image_origin(path):
+    return _hash(os.path.normcase(os.path.normpath(path)))
+
+
+def _image_chapters(db, targets):
+    """只在同一作品内找原目录。复制入库后保留目录摘要，不把路径作为副本的读取入口。"""
+    result = {}
+    for cid in targets:
+        if not cid:
+            continue
+        for row in db.execute("""SELECT id,title,locator,fingerprint,page_count FROM comic_chapters
+                WHERE comic_id=? AND json_extract(locator,'$.format') IN ('images','zip')""", (cid,)):
+            loc = json.loads(row['locator'])
+            if loc.get('kind') == 'local' and loc['format'] == 'images':
+                origin = _image_origin(loc['path'])
+            elif loc.get('kind') == 'copy':
+                origin = loc.get('image_origin')
+            else:
+                continue
+            # 旧复制版没有目录摘要，仅在原作品、同名话和原页指纹均匹配时允许补页。
+            result.setdefault((cid, origin or ('legacy', row['title'])), []).append(row)
+    return result
+
+
+def _image_matches(index, target, chapter):
+    loc = chapter['locator']
+    if not target or loc['format'] != 'images':
+        return []
+    return (index.get((target, _image_origin(loc['path']))) or
+            index.get((target, ('legacy', chapter['title'])), []))
+
+
+def _image_increment(matches, chapter):
+    if len(matches) != 1:
+        return None
+    old = matches[0]
+    loc, prior = chapter['locator'], json.loads(old['locator'])
+    count = old['page_count']
+    names = loc['entries'][:count]
+    if (prior.get('requires_relink') or len(names) != count or names != prior.get('entries')
+            or chapter['pages'] <= count):
+        return None
+    prefix = _images_digest(_safe(loc['path'], directory=True), names)
+    if _hash([prefix, '']) != old['fingerprint']:
+        return None
+    return (old['id'], old['fingerprint'], old['locator'])
+
+
 def copy_locator(directory, locator, copies):
     """复制到独立快照，保留分话的页名与顺序。"""
     _require_link(locator)
@@ -489,6 +537,9 @@ class LocalImport:
         return {'ok': True}
 
     def preview(self, request: Paths):
+        return self._preview(request)
+
+    def _preview(self, request, target=''):
         generation = self.store.generation()
         items, warnings = _scan(request.paths)
         with self.store.transaction(generation) as db:
@@ -497,18 +548,31 @@ class LocalImport:
             roots = {key: cid for key, cid in db.execute(
                 "SELECT source_key,MIN(id) FROM comics WHERE trashed=0 AND source IN ('local','copy') "
                 "GROUP BY source_key HAVING COUNT(*)=1")}
+            images = _image_chapters(db, {target or roots.get(item['root']) for item in items})
         chapters, output = {}, []
         for item in items:
             public = []
+            target_id = target or roots.get(item['root'], '')
             for chapter in item['chapters']:
-                chapters[chapter['key']] = chapter, item['root']
                 duplicate_id = existing.get(chapter['fingerprint'])
-                public.append({'key': chapter['key'], 'title': chapter['title'], 'pages': chapter['pages'],
+                matches = _image_matches(images, target_id, chapter) if not duplicate_id else []
+                change = {}
+                if matches:
+                    update = _image_increment(matches, chapter)
+                    chapter['update'] = update
+                    chapter['target'] = target_id
+                    change = {'increment_target': target_id, 'conflict': not update}
+                    if update:
+                        count = matches[0]['page_count']
+                        change.update(old_pages=count, added_pages=chapter['pages'] - count,
+                                      title=matches[0]['title'])
+                chapters[chapter['key']] = chapter, item['root']
+                public.append({'key': chapter['key'], 'title': chapter['title'], 'pages': chapter['pages'], **change,
                                'duplicate': duplicate_id is not None,
                                'trash_id': duplicate_id if duplicate_id in trash else '',
                                'trash_title': trash.get(duplicate_id, '')})
                 existing.setdefault(chapter['fingerprint'], item['key'])
-            output.append({**item, 'chapters': public, 'target_id': roots.get(item['root'], ''),
+            output.append({**item, 'chapters': public, 'target_id': target_id,
                            'duplicate_count': sum(ch['duplicate'] for ch in public)})
         stamp, token = time.monotonic(), uid()
         with self.lock:
@@ -544,6 +608,8 @@ class LocalImport:
                 if chapter['fingerprint'] in fingerprints:
                     skipped += 1
                     continue
+                if item.target_id and chapter.get('target') == item.target_id and not chapter.get('update'):
+                    raise ValueError('原目录的旧页已替换、重排或存在多条记录，不能直接补页。请核对后重新扫描。')
                 fingerprints.add(chapter['fingerprint'])
                 locator = chapter['locator']
                 key = _copy_key(locator)
@@ -564,6 +630,8 @@ class LocalImport:
                 copies[key] = _prepare_copy(directory, validated[key])
         with self.store.transaction(generation) as db:
             current, ids, stamp = _existing(db), [], now()
+            images = _image_chapters(db, {item.target_id for item, _, _ in selected})
+            storage = {}
             for item, pending, copy_item in selected:
                 fresh = [row for row in pending if row[0]['fingerprint'] not in current]
                 skipped += len(pending) - len(fresh)
@@ -580,12 +648,26 @@ class LocalImport:
                                'copy' if copy_item else 'local', fresh[0][1], item.category, item.group, stamp, stamp))
                 position = db.execute('SELECT COALESCE(MAX(position),-1)+1 FROM comic_chapters WHERE comic_id=?',
                                       (cid,)).fetchone()[0]
+                storage[cid] = 'copy' if copy_item else 'local'
                 for chapter, _, title in fresh:
                     locator = chapter['locator']
+                    update = chapter.get('update') if item.target_id == chapter.get('target') else None
+                    matches = _image_matches(images, item.target_id, chapter)
+                    if update or matches:
+                        if (not update or len(matches) != 1 or update !=
+                                tuple(matches[0][key] for key in ('id', 'fingerprint', 'locator'))):
+                            raise ValueError('原话或补充目标已变化，请重新扫描并核对补页范围')
                     if copy_item:
                         copied = copies[_copy_key(locator)]
+                        if locator['format'] == 'images':
+                            locator = dict(locator, image_origin=_image_origin(locator['path']))
                         locator = dict(locator, kind='copy', path=copied['path'], format=copied['format'],
                                        sha256=copied['sha256'])
+                    if update:
+                        db.execute("""UPDATE comic_chapters SET title=?,page_count=?,locator=?,fingerprint=?,is_new=1
+                            WHERE id=? AND comic_id=?""",
+                            (title, chapter['pages'], dumps(locator), chapter['fingerprint'], update[0], cid))
+                        continue
                     chapter_id = uid()
                     if item.cover_key == chapter['key'] and not item.target_id:
                         db.execute('UPDATE comics SET cover_chapter=? WHERE id=?', (chapter_id, cid))
@@ -600,9 +682,9 @@ class LocalImport:
                 try:
                     atomic_json(self.directory_file(), list(dict.fromkeys([directory_root, *self.directories()])))
                 except (OSError, ValueError):
-                    return {'ids': ids, 'skipped': skipped, 'warning': '漫画已保存，但未能记住收藏目录'}
+                    return {'ids': ids, 'skipped': skipped, 'storage': storage, 'warning': '漫画已保存，但未能记住收藏目录'}
             self.previews.pop(request.token, None)
-        return {'ids': ids, 'skipped': skipped}
+        return {'ids': ids, 'skipped': skipped, 'storage': storage}
 
     def rescan(self, request: Rescan):
         with self.store.transaction() as db:
@@ -612,10 +694,7 @@ class LocalImport:
                 raise ValueError('请选择本地漫画')
             if not row[0]:
                 raise ValueError('该目录尚未在本机确认，请重新选择原文件或目录')
-        result = self.preview(Paths(paths=[row[0]]))
-        for item in result['items']:
-            item['target_id'] = request.id
-        return result
+        return self._preview(Paths(paths=[row[0]]), request.id)
 
     def relink(self, request: Relink):
         generation = self.store.generation()

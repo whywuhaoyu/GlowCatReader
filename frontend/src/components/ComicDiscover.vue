@@ -26,6 +26,13 @@ const archives=[
 ]
 const pane=ref<HTMLElement>(),mode=ref<typeof modes[number]>('全部')
 const ui=ref(''),region=ref(''),language=ref(''),selected=ref(''),term=ref(''),message=ref('')
+const officialRegion=ref(''),officialLanguage=ref('')
+function showAddedPlatform(id:string){
+  const site=platforms.value.find(p=>p.id===id)
+  if(!site||mode.value!=='官方阅读')return
+  if(!site.group.includes(officialRegion.value))officialRegion.value=''
+  if(site.language!==officialLanguage.value)officialLanguage.value=''
+}
 const sources=ref<Source[]>([]),rows=ref<Result[]>([]),busy=ref(false)
 const pending=ref<string[]>([]),errors=ref<Record<string,string>>({}),generation=ref('')
 const active=computed(()=>sources.value.filter(s=>s.enabled))
@@ -103,7 +110,6 @@ function browse(id:string,whole=false){
 }
 function submit(){
   volumeList.value=mode.value==='整卷下载'&&selected.value==='commons'
-  if(mode.value==='已启用来源'&&selected.value)mode.value='全部'
   if(mode.value==='已启用来源'){term.value=ui.value.trim();return}
   void find(false)
 }
@@ -153,7 +159,8 @@ const preview=ref<{chapters:number;first:string;pages:number;cover:string}>()
 const details=ref<{format:string;size:number}>()
 const size=(bytes?:number)=>bytes?(bytes/1048576).toFixed(1)+' MB':'原站未标明大小'
 const state=(item:Result)=>item.comic_id?((props.library?.find(c=>c.id===item.comic_id)?.trashed??item.trashed)?'去回收站':'查看章节'):
-  item.mode==='folder'?'浏览目录':item.mode==='file'?'查看下载':'收藏并阅读'
+  item.mode==='folder'?'浏览目录':item.mode==='file'?'查看下载':'收藏并查看章节'
+const previewOnly=(item:Result)=>!item.comic_id&&!['folder','file'].includes(item.mode)
 async function look(item:Result){
   entry.value=item
   preview.value=await api(base+'/preview',{source:item.source,item})
@@ -203,12 +210,16 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
     <button @click="emit('edit')"><Link2/>添加文件直链</button>
     <button @click="emit('manage')"><SlidersHorizontal/>管理来源</button>
   </header>
-  <form v-if="mode!=='官方阅读'" class="discover-search" @submit.prevent="submit">
+  <form v-if="mode==='已启用来源'" class="discover-search source-filter" @submit.prevent="submit">
+    <input v-model="ui" type="search" aria-label="筛选已启用来源" placeholder="输入来源名称、域名或说明" maxlength="160"/>
+    <button class="primary"><Search/>筛选已启用来源</button>
+  </form>
+  <form v-else-if="mode!=='官方阅读'" class="discover-search" @submit.prevent="submit">
     <AppSelect v-model="selected" label="搜索来源" :options="[{value:'',label:'全部来源'},...active.map(s=>({value:s.id,label:s.name}))]" @change="submit"/>
     <input v-model="ui" type="search" aria-label="搜索网络漫画" placeholder="搜索漫画、作者或文件名" maxlength="160"/>
     <button class="primary"><Search/>搜索</button>
   </form>
-  <div class="online-actions discovery-history" v-if="mode!=='官方阅读'&&!folder&&(history.terms.length||historySites.length)">
+  <div class="online-actions discovery-history" v-if="mode!=='官方阅读'&&mode!=='已启用来源'&&!folder&&(history.terms.length||historySites.length)">
     <small>最近使用</small><button v-for="s in historySites" :key="s!.id" @click="browse(s!.id)">{{s!.name}}</button>
     <button v-for="q in history.terms" :key="q" :title="q" @click="ui=q;submit()">{{q}}</button>
     <button class="online-link" @click="history={terms:[],sources:[]};remember()">清除记录</button>
@@ -216,8 +227,14 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
   <nav class="online-filter" aria-label="发现方式">
     <button v-for="m in modes" :key="m" :aria-pressed="m===mode" @click="tab(m)">{{m}}</button>
     <span class="fill"></span>
-    <AppSelect v-model="region" label="地区" :options="options(regionOptions,'全部地区')"/>
-    <AppSelect v-model="language" label="语言" :options="options(languageOptions,'全部语言')"/>
+    <template v-if="mode==='官方阅读'">
+      <AppSelect v-model="officialRegion" label="地区" :options="options(regionOptions,'全部地区')"/>
+      <AppSelect v-model="officialLanguage" label="语言" :options="options(languageOptions,'全部语言')"/>
+    </template>
+    <template v-else>
+      <AppSelect v-model="region" label="地区" :options="options(regionOptions,'全部地区')"/>
+      <AppSelect v-model="language" label="语言" :options="options(languageOptions,'全部语言')"/>
+    </template>
   </nav>
   <div v-if="message||busy" role="status" class="online-message">{{busy?'正在读取，请稍候…':message}}</div>
   <div v-if="mode==='整卷下载'&&archiveFor(selected)" class="online-actions">
@@ -225,13 +242,14 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
     <button class="online-link" @click="run(async()=>{await openExternal(archiveFor(selected)!.url)})">原站获取<ArrowUpRight/></button>
     <button @click="emit('import')"><Import/>导入刚下载的漫画</button>
   </div>
-  <PlatformDirectory v-if="mode==='官方阅读'" comic :region="region" :language="language"/>
+  <PlatformDirectory v-if="mode==='官方阅读'" comic :region="officialRegion" :language="officialLanguage" @added="showAddedPlatform"/>
   <template v-else-if="mode==='已启用来源'">
     <div class="discover-heading"><h2>已启用来源</h2><button @click="emit('manage')">管理来源</button></div>
     <button v-for="s in enabled" :key="s.id" class="source-row" @click="browse(s.id)">
-      <strong>{{s.name}}</strong><small>{{s.note||s.host}}</small><span class="fill"></span><ChevronRight/>
+      <strong>{{s.name}}</strong><small>{{s.note||s.host}}</small><span class="fill"></span><span>在此来源搜索漫画</span><ChevronRight/>
     </button>
-    <p v-if="!enabled.length" class="blank">没有符合条件的已启用来源。可前往管理来源启用或导入漫画规则。</p>
+    <p v-if="!active.length" class="blank">尚未启用来源。请前往管理来源启用或导入漫画规则。</p>
+    <p v-else-if="!enabled.length" class="blank">没有符合条件的已启用来源。<button @click="ui=term=region=language=''">清空筛选条件</button></p>
   </template>
   <template v-else>
     <div v-if="pending.length||Object.keys(errors).length" class="load-status" role="status">
@@ -251,7 +269,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
       </div>
       <div class="discover-grid">
         <article v-for="r in highlights.preview" :key="r.source+' '+r.url">
-          <button class="mini-cover" :aria-label="'查看 '+r.title" @click="run(()=>open(r))" :disabled="busy">
+          <button class="mini-cover" :aria-label="previewOnly(r)?'预览《'+r.title+'》':'查看 '+r.title" @click="run(()=>previewOnly(r)?look(r):open(r))" :disabled="busy">
             <img v-if="r.cover" :src="r.cover" loading="lazy" alt=""/>
             <FolderOpen v-else-if="r.mode==='folder'"/><BookOpen v-else/>
           </button>

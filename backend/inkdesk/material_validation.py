@@ -1,12 +1,16 @@
 """恢复切换前校验分类、独立资料与固定笔记来源。外部视频只校验引用。"""
+import hashlib
 import json
 import math
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
-def validate_materials(db, directory):
-    directory = Path(directory)
+def validate_materials(db, directory=None, *, files=None, open_preview=None):
+    """归档预检只读已校验的清单与引用到的预览，最终切换前在解压目录复验。"""
+    if directory is not None:
+        directory = Path(directory)
+    max_preview = 128 * 1024 * 1024
 
     def require(condition, message):
         if not condition:
@@ -25,6 +29,9 @@ def validate_materials(db, directory):
     def attachment(value):
         require(isinstance(value, str) and value.startswith('assets/'), '资料原件必须位于 assets 目录')
         require('\\' not in value and ':' not in value and all(p and p not in ('.', '..') for p in value.split('/')), '资料附件路径无效')
+        if files is not None:
+            require(value in files, '缺少资料附件')
+            return PurePosixPath(value)
         target = directory.joinpath(*PurePosixPath(value).parts).resolve()
         require(target.is_relative_to((directory / 'assets').resolve()) and target.is_file(), '缺少资料附件 ' + value)
         return target
@@ -54,12 +61,13 @@ def validate_materials(db, directory):
 
     documents = dict(db.execute('SELECT id,path FROM documents'))
     materials = {}
+    titles = {}
     for key, kind, title, category, document, external, format_name, removed, created, updated in db.execute(
             'SELECT id,kind,title,category_id,document_id,external_path,format,removed,created_at,updated_at FROM materials'):
         require(text(key) and text(title), '资料名称或标识无效')
         require(kind in ('document', 'note', 'video'), '资料类型无效')
         require(category is None or category_domains.get(category) == 'learning', '资料分类不存在或不属于学习分类')
-        require(document is None or document in documents, '资料原件不存在')
+        require(document is None or document in documents, f'「{title[:80]}」资料原件不存在')
         require(type(removed) is int and removed in (0, 1), '资料移除状态无效')
         timestamp(created)
         timestamp(updated)
@@ -76,6 +84,7 @@ def validate_materials(db, directory):
                 require(format_name in ('markdown', 'text'), '笔记格式无效')
                 if document is not None:
                     require(Path(documents[document]).suffix.lower() in ('.txt', '.md', '.markdown'), '笔记导入原件格式无效')
+        titles[key] = title[:80]
         materials[key] = (kind, format_name, document)
 
     previews = set()
@@ -85,9 +94,22 @@ def validate_materials(db, directory):
             return
         file = attachment(documents[document_id])
         preview_file = file.parent / 'preview.json'
-        require(preview_file.is_file(), '缺少笔记原文预览')
+        if files is None:
+            require(preview_file.is_file() and preview_file.resolve() == preview_file, '缺少笔记原文预览')
+            size = preview_file.stat().st_size
+        else:
+            name = preview_file.as_posix()
+            require(name in files, '缺少笔记原文预览')
+            size = files[name]['size']
+        require(0 < size <= max_preview, '笔记原文预览为空或过大')
         from .documents import validate_preview
-        preview = validate_preview(json.loads(preview_file.read_text(encoding='utf-8')))
+        with (preview_file.open('rb') if files is None else open_preview(name)) as stream:
+            raw = stream.read(size + 1)
+        require(len(raw) == size, '笔记原文预览大小发生变化')
+        try:
+            preview = validate_preview(json.loads(raw.decode('utf-8')))
+        except (ValueError, RecursionError) as error:
+            raise ValueError('笔记原文预览格式无效') from error
         require(preview['kind'] == 'text', '笔记来源预览类型无效')
         for block in preview['blocks']:
             for image in block['images']:
@@ -104,14 +126,32 @@ def validate_materials(db, directory):
         if kind == 'note':
             require(key in notes, '笔记缺少正文记录')
             if document is not None:
-                text_preview(document)
+                try:
+                    text_preview(document)
+                except ValueError as error:
+                    raise ValueError(f'资料「{titles[key]}」：{error}') from error
     snapshot_documents = set()
-    for key, revision, document in db.execute('SELECT material_id,revision,document_id FROM note_snapshots'):
-        require(key in notes and type(revision) is int and 0 <= revision <= notes[key], '笔记来源快照修订无效')
-        require(document in documents and document not in snapshot_documents, '笔记来源快照原件不存在或被其他修订复用')
-        require(Path(documents[document]).suffix.lower() in ('.txt', '.md', '.markdown'), '笔记快照原件格式无效')
-        snapshot_documents.add(document)
-        text_preview(document)
+    for key, revision, document, digest in db.execute(
+            'SELECT s.material_id,s.revision,s.document_id,d.sha256 FROM note_snapshots s '
+            'LEFT JOIN documents d ON d.id=s.document_id ORDER BY s.material_id,s.revision'):
+        try:
+            require(key in notes and type(revision) is int and 0 <= revision <= notes[key], '笔记来源快照修订无效')
+            require(document in documents and document not in snapshot_documents, '笔记来源快照原件不存在或被其他修订复用')
+            require(Path(documents[document]).suffix.lower() in ('.txt', '.md', '.markdown'), '笔记快照原件格式无效')
+            snapshot_documents.add(document)
+            text_preview(document)
+            # 旧库无摘要时仍可原样迁移，历史详情继续标为未验证，不能用当前文件补写摘要。
+            if digest:
+                name = documents[document]
+                if files is not None:
+                    actual = files[name]['sha256']  # 归档清单已逐件核验。
+                else:
+                    with attachment(name).open('rb') as stream:
+                        actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+                require(actual == digest, '历史原件与保存时的内容不一致')
+        except ValueError as error:
+            title = titles.get(key, '原资料缺失')
+            raise ValueError(f'资料「{title}」历史修订 {revision}：{error}') from error
     for key, position, duration, updated in db.execute('SELECT material_id,position,duration,updated_at FROM video_progress'):
         require(key in materials and materials[key][0] == 'video', '播放进度所属资料不存在或类型不符')
         require(all(type(value) in (int, float) and math.isfinite(value) and value >= 0 for value in (position, duration)), '视频播放位置或时长无效')

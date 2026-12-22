@@ -1,6 +1,6 @@
 /** 书籍空间的目录、排序和筛选，保持原书记录只读。 */
 import {computed,ref,watch,type Ref} from 'vue'
-import {syncPreference} from './preferences_sync'
+import {saveLibraryPreference} from './preferences_sync'
 import type {Category} from './material_types'
 import type {Book,BookGroup} from './book_types'
 import {duplicateSets} from './book_extras'
@@ -59,9 +59,8 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
     const current=flags.value[book.id]||[]
     const next={...flags.value,[book.id]:marked(book,key)?current.filter(f=>f!==key):[...current,key]}
     if(!next[book.id].length)delete next[book.id]
-    try{localStorage.setItem('inkdesk.shelf.markers',JSON.stringify(next))}
+    try{saveLibraryPreference('inkdesk.shelf.markers',next)}
     catch{return false}
-    syncPreference('inkdesk.shelf.markers',next)
     flags.value=next;return true
   }
   const paths=computed(()=>{

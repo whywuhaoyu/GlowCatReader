@@ -3,6 +3,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import tempfile
 from pathlib import Path
 from fastapi import HTTPException
 from . import documents
@@ -157,26 +158,30 @@ class Materials:
             raise ValueError('受管原件不存在或路径无效')
         return row, file
 
-    def copy_document(self, db, file):
+    def copy_document(self, db, file, *, expected_sha256=None):
         key = uid()
         folder = self.store.directory / 'assets' / key
-        folder.mkdir()
         target = folder / ('source' + file.suffix.lower())
-        pending = target.with_name(target.name + '.pending')
         digest = hashlib.sha256()
-        with file.open('rb') as source, pending.open('wb') as output:
-            while block := source.read(1024 * 1024):
-                output.write(block)
-                digest.update(block)
-            output.flush()
-            os.fsync(output.fileno())
-        pending.replace(target)
-        pages = 0
-        if file.suffix.lower() == '.pdf':
-            from .imports import PDF_LOCK, pdfium
-            with PDF_LOCK, pdfium.PdfDocument(target) as pdf:
-                pages = len(pdf)
-        db.execute('INSERT INTO documents(id,name,path,pages,sha256) VALUES(?,?,?,?,?)', (key, file.name, target.relative_to(self.store.directory).as_posix(), pages, digest.hexdigest()))
+        with tempfile.TemporaryDirectory(prefix='document-', dir=self.store.root / 'runtime') as temporary:
+            pending = Path(temporary) / target.name
+            with file.open('rb') as source, pending.open('xb') as output:
+                while block := source.read(1024 * 1024):
+                    output.write(block)
+                    digest.update(block)
+                output.flush()
+                os.fsync(output.fileno())
+            if expected_sha256 is not None and digest.hexdigest() != expected_sha256:
+                raise ValueError('文件在导入时发生变化，请重新扫描')
+            pages = 0
+            if file.suffix.lower() == '.pdf':
+                from .imports import PDF_LOCK, pdfium
+                with PDF_LOCK, pdfium.PdfDocument(pending) as pdf:
+                    pages = len(pdf)
+            db.execute('INSERT INTO documents(id,name,path,pages,sha256) VALUES(?,?,?,?,?)',
+                       (key, file.name, target.relative_to(self.store.directory).as_posix(), pages, digest.hexdigest()))
+            folder.mkdir()
+            pending.rename(target)
         return key, target
 
     def note(self, material_id, request=None):

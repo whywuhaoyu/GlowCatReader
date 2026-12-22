@@ -20,13 +20,13 @@ def validate_database(db, directory):
         target = directory.joinpath(*PurePosixPath(path).parts).resolve()
         require(target.is_relative_to((directory / 'assets').resolve()) and target.is_file(), '缺少附件 ' + path)
 
+    from .material_validation import validate_materials
+    validate_materials(db, directory)
     for key, path, pages in db.execute('SELECT id,path,pages FROM documents'):
         attachment(path)
         require(type(pages) is int and pages >= 0 and (pages > 0 if path.lower().endswith('.pdf') else pages == 0), '文档页数无效')
         documents[key] = (pages, directory / path)
 
-    from .material_validation import validate_materials
-    validate_materials(db, directory)
     from .workbench_validation import validate_workbench
     validate_workbench(db)
     from .books_validation import validate_books

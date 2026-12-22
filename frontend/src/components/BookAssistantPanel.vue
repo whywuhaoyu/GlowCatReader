@@ -4,11 +4,12 @@ import {MessageCircle,RefreshCw,Send,Square,X,BookOpen,List,Users,ShieldCheck,Pe
 import AppSelect from './AppSelect.vue'
 import type {BookDetail,BookSelection} from '../book_types'
 import type {WritingReference} from '../writing'
+import {pdfText} from '../pdf_reader'
 import {renderMaterialMarkdown} from '../materials'
 import {api,ApiError} from '../api'
 import BookNoteEditor from './BookNoteEditor.vue'
 import {verifyBookSource,verifyMaterialSource} from '../source_integrity'
-import {workbenchApi,workbenchError,requestId,questionPending,questionStatusLabel,type ReadingQuestion,type AssistantStatus,type AssistantMode,type AssistantTask,type KnowledgeBase} from '../workbench'
+import {workbenchApi,workbenchError,requestId,questionPending,useQuestionPolling,questionStatusLabel,type ReadingQuestion,type AssistantStatus,type AssistantMode,type AssistantTask,type KnowledgeBase} from '../workbench'
 
 const props=defineProps<{generation:string;bankId:string;book:BookDetail;chapter:number;page:number;positionOffset?:number;selection:BookSelection|null;jump:(page:number,offset?:number)=>Promise<void>;close:()=>void;initialIntent?:'question'|'outline'|'draft'}>()
 const emit=defineEmits<{noteSaved:[];importBatch:[id:string];writing:[references:WritingReference[]];profileChanged:[profile:BookDetail];modelSettings:[];'open-material-source':[id:string,page:number|null,quote:string,offset:number|null];'open-book':[id:string,page:number|null,offset:number|null]}>()
@@ -23,7 +24,10 @@ const savedPreferences=ref(preferences.value)
 const scope=ref<Scope>(mode.value==='fiction'&&props.book.format!=='pdf'?'progress':'chapter')
 const knowledgeBases=ref<KnowledgeBase[]>([]),knowledgeBaseId=ref(''),knowledgeError=ref(''),knowledgeLoading=ref(false)
 const knowledgeOptions=computed(()=>knowledgeBases.value.map(item=>({value:item.id,label:item.title,description:item.status==='ready'?item.document_count+' 份资料':item.reason,disabled:item.status!=='ready'})))
-const input=ref(''),status=ref<AssistantStatus>(),questions=ref<ReadingQuestion[]>([]),parent=ref<ReadingQuestion|null>(null)
+const input=ref(''),status=ref<AssistantStatus>(),parent=ref<ReadingQuestion|null>(null)
+const questionLength=computed(()=>Array.from(input.value.trim()).length)
+const questionOver=computed(()=>Math.max(0,questionLength.value-400))
+const composing=ref(false)
 const conversation=ref<HTMLElement>()
 function nearConversationEnd(){const host=conversation.value;return !host||host.scrollHeight-host.scrollTop-host.clientHeight<72}
 async function showLatest(follow:boolean){await nextTick();if(follow&&!disposed&&conversation.value)conversation.value.scrollTop=conversation.value.scrollHeight}
@@ -49,7 +53,9 @@ const modelTransitioning=computed(()=>status.value?.phase==='starting'||status.v
 const selectedPage=computed(()=>props.book.format==='pdf'?props.page:props.chapter+1)
 function openWriting(item?:ReadingQuestion){
   const references:WritingReference[]=[]
-  if(props.selection?.quote)references.push({id:requestId(),kind:'excerpt',title:props.book.title,book_id:props.book.id,version:props.book.sha256,page:props.book.format==='pdf'?props.page:props.selection.chapter+1,quote:props.selection.quote,question_id:'',text:'',enabled:true,created_at:''})
+  if(props.selection?.quote)references.push({id:requestId(),kind:'excerpt',title:props.book.title,book_id:props.book.id,version:props.book.sha256,page:props.selection.chapter+1,
+    offset:props.selection.offset,end_offset:props.selection.offset+(props.book.format==='pdf'?pdfText(props.selection.quote):props.selection.quote).length,
+    quote:props.selection.quote,question_id:'',text:'',enabled:true,created_at:''})
   if(item&&item.status==='completed'&&(item.reviewed_text||item.text))references.push({id:requestId(),kind:'analysis',title:(props.book.title+' · '+item.question).slice(0,200),book_id:props.book.id,version:item.version,page:item.page,quote:'',question_id:item.id,text:item.reviewed_text||item.text,enabled:true,created_at:''})
   emit('writing',references)
 }
@@ -71,7 +77,7 @@ const tasks=computed(()=>[
   {kind:'preferences' as Task,label:'个人偏好排雷',icon:ShieldCheck,prompt:''},
   {kind:'rewrite' as Task,label:'改写草稿',icon:PenLine,prompt:''},
 ])
-let disposed=false,timer:ReturnType<typeof setTimeout>|undefined,statusTimer:ReturnType<typeof setTimeout>|undefined,sequence=0
+let disposed=false,statusTimer:ReturnType<typeof setTimeout>|undefined,sequence=0
 let knowledgeSequence=0
 async function loadKnowledgeBases(){
   const current=++knowledgeSequence;knowledgeLoading.value=true;knowledgeError.value=''
@@ -80,6 +86,8 @@ async function loadKnowledgeBases(){
 }
 const pendingKey=()=> 'inkdesk.book-assistant.pending.'+props.generation+'.'+props.book.id
 const path=()=>'/books/'+encodeURIComponent(props.book.id)+'/questions'
+const {items:questions,refresh,warning:questionWarning,reading:readingTasks,reset:resetTasks,submitted}=useQuestionPolling(
+  ()=>[path()],()=>{void showLatest(!questions.value.length||nearConversationEnd())})
 async function signatureOf(value:unknown){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))
   return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('')
@@ -93,11 +101,6 @@ async function refreshStatus(){
   try{const [state,setting]=await Promise.all([workbenchApi<AssistantStatus>('/assistant/status'),workbenchApi<typeof config.value>('/assistant/config')]);if(!disposed){status.value=state;config.value=setting}}
   catch(e){if(!disposed)error.value=workbenchError(e)}
   if(!disposed&&['starting','stopping'].includes(status.value?.phase||''))statusTimer=setTimeout(refreshStatus,1500)
-}
-async function refresh(){
-  clearTimeout(timer);const current=++sequence,follow=questions.value.length===0||nearConversationEnd()
-  try{const data=await workbenchApi<ReadingQuestion[]>(path());if(!disposed&&current===sequence){questions.value=data;void showLatest(follow);if(data.some(questionPending))timer=setTimeout(refresh,1500)}}
-  catch(e){if(!disposed&&current===sequence)error.value=workbenchError(e)}
 }
 async function connect(){if(busy.value||modelTransitioning.value)return;busy.value=true;error.value='';try{status.value=await workbenchApi<AssistantStatus>('/assistant/connect',{generation:props.generation});await refreshStatus()}catch(e){error.value=workbenchError(e)}finally{busy.value=false}}
 async function saveProfile(nextMode=mode.value){
@@ -138,7 +141,8 @@ async function taskAction(task:Task,prompt=''){
   await submit(task)
 }
 async function submit(task:Task='question',resume:ReadingQuestion|null=null){
-  if(busy.value||pending.value)return
+  if(busy.value||pending.value||composing.value)return
+  if(!resume&&(task==='question'||task==='rewrite')&&questionOver.value)return
   if(!hasPurpose.value){error.value='请重新打开这本书。';return}
   if(!resume&&scope.value==='selection'&&!props.selection){error.value='请先在正文中选中文字。';return}
   if(!resume&&shortSelection.value){error.value='选文过短，请选择一段完整内容，或改用当前章节后再生成。';return}
@@ -170,7 +174,9 @@ async function submit(task:Task='question',resume:ReadingQuestion|null=null){
     if(pendingRequest.value&&pendingRequest.value.signature!==signature){error.value='上次发送结果尚未确认，请先核对历史后再决定是否放弃该请求。';return}
     if(!pendingRequest.value){pendingRequest.value={signature,id:requestId()};try{localStorage.setItem(pendingKey(),JSON.stringify(pendingRequest.value))}catch{pendingRequest.value=null;throw new Error('无法保存请求标识，请检查本机存储后再试。')}}
     const result=await workbenchApi<ReadingQuestion>(endpoint,{...body,request_id:pendingRequest.value.id})
-    questions.value.push(result);void showLatest(true);forgetPending();input.value='';parent.value=null;quizOpen.value=false;queuedResume.value=null;clearTimeout(timer);timer=setTimeout(refresh,1000)
+    submitted(result);void showLatest(true);forgetPending()
+    if(!resume&&(task==='question'||task==='rewrite'))input.value=''
+    parent.value=null;quizOpen.value=false;queuedResume.value=null
   }catch(e){if(!(e instanceof ApiError)||e.responseComplete)forgetPending();error.value=workbenchError(e)+(pendingRequest.value?' 上次请求结果未确认，请使用原内容重试。':'')}finally{busy.value=false}
 }
 async function cancel(item:ReadingQuestion){try{await workbenchApi('/questions/'+encodeURIComponent(item.id)+'/cancel',{generation:props.generation});await refresh()}catch(e){error.value=workbenchError(e)}}
@@ -242,7 +248,7 @@ watch(activeModal,async(value,previous)=>{
     else modalElement()?.focus({preventScroll:true})
   }else{if(modalReturnFocus?.isConnected)modalReturnFocus.focus({preventScroll:true});modalReturnFocus=null;nestedReturnFocus=null}
 })
-watch(()=>props.book.id,()=>{clearTimeout(timer);questions.value=[];parent.value=null;chosenMode.value='fiction';mode.value=chosenMode.value||'study';preferences.value=profile().assistant_preferences||'';savedPreferences.value=preferences.value;scope.value=mode.value==='fiction'&&props.book.format!=='pdf'?'progress':'chapter';recoverPending();void refresh()})
+watch(()=>[props.book.id,props.generation],()=>{++sequence;resetTasks();parent.value=null;chosenMode.value='fiction';mode.value=chosenMode.value||'study';preferences.value=profile().assistant_preferences||'';savedPreferences.value=preferences.value;scope.value=mode.value==='fiction'&&props.book.format!=='pdf'?'progress':'chapter';recoverPending();void refresh()})
 watch(()=>props.book.assistant_mode,value=>{chosenMode.value='fiction';mode.value='fiction'})
 watch(()=>props.selection,value=>{if(value){scope.value='selection';if(parent.value&&(parent.value.scope!=='selection'||parent.value.selection!==value.quote))parent.value=null}})
 watch(scope,value=>{if(value==='knowledge')void loadKnowledgeBases()})
@@ -250,22 +256,23 @@ watch(knowledgeBaseId,()=>{parent.value=null})
 watch(()=>[props.chapter,props.page],()=>{if(parent.value?.scope==='chapter'&&parent.value.page!==selectedPage.value)parent.value=null})
 watch(()=>props.positionOffset,()=>{if(parent.value?.scope==='progress'&&parent.value.offset!==(props.positionOffset??0))parent.value=null})
 onMounted(()=>{recoverPending();if(pendingRequest.value)error.value='上次发送结果尚未确认，请核对问答记录，或使用原内容重试。';if(props.selection)scope.value='selection';void refreshStatus();void refresh()})
-onUnmounted(()=>{disposed=true;++sequence;clearTimeout(timer);clearTimeout(statusTimer)})
+onUnmounted(()=>{disposed=true;++sequence;clearTimeout(statusTimer)})
 defineExpose({flush,refreshStatus})
 </script>
 <template>
 <section class="book-ai" :aria-label="title">
   <header class="assistant-heading"><div class="assistant-heading-top"><strong>{{title}}</strong><button class="icon" :aria-label="'关闭'+title" @click="closePanel"><X/></button></div><p class="source-info"><span>当前书籍</span><strong :title="book.title">《{{book.title}}》</strong></p></header>
-  <div class="status"><div class="status-copy"><span><i :class="{ready:status?.phase==='ready'}"/>{{modelSource}} · {{modelPhaseLabel}}</span><small :title="modelName">{{modelName}}</small></div><div class="status-actions"><button class="model-settings" @click="emit('modelSettings')"><Settings2/>配置模型</button><button class="icon" aria-label="刷新模型状态" @click="refreshStatus"><RefreshCw/></button><button v-if="status?.phase!=='ready'" :disabled="busy||modelTransitioning" class="primary" @click="connect">{{status?.phase==='starting'?'启用中…':status?.phase==='stopping'?'停用中…':'启用'}}</button></div></div>
+  <div class="status"><div class="status-copy"><span><i :class="{ready:status?.phase==='ready'}"/>{{modelSource}} · {{modelPhaseLabel}}</span><small :title="modelName">{{modelName}}</small></div><div class="status-actions"><button class="model-settings" @click="emit('modelSettings')"><Settings2/>配置模型</button><button class="icon" aria-label="刷新模型状态" @click="refreshStatus();refresh()"><RefreshCw/></button><button v-if="status?.phase!=='ready'" :disabled="busy||modelTransitioning" class="primary" @click="connect">{{status?.phase==='starting'?'启用中…':status?.phase==='stopping'?'停用中…':'启用'}}</button></div></div>
   <div v-if="hasPurpose" class="range-area"><div class="section-label"><span>分析与问答范围</span><small v-if="scope==='document'&&mode==='fiction'">将包含后续未读情节</small></div><div class="scopes" role="group" aria-label="资料范围"><button v-for="item in scopeOptions" :key="item.value" :class="{active:scope===item.value}" :aria-pressed="scope===item.value" :disabled="item.disabled||pending||!hasPurpose" @click="scope=item.value;parent=null">{{item.label}}</button></div><small>{{scope==='knowledge'?'跨资料问答，范围为下方选择的书籍资料':scope==='progress'?'许可：至 '+currentChapterName+' · 当前正文位置':scope==='chapter'?currentChapterName:scope==='selection'?'仅使用明确选中的原文':'从全书中分析或检索；实际覆盖另行显示'}}</small></div>
   <p v-if="hasPurpose&&shortSelection" class="feedback short-selection" role="status">当前只选中 {{selectionLength}} 个有效字符，缺少完整上下文。请重选一段内容，或<button @click="scope='chapter';parent=null">改用当前章节</button>；切换范围不会自动发送。</p><p v-if="error" class="feedback error" role="alert">{{error}} <button v-if="pendingRequest" @click="abandonPending">核对历史并放弃</button></p><p v-if="notice" class="feedback" role="status">{{notice}}</p>
+  <p v-if="questionWarning" class="feedback error" role="alert">{{questionWarning}} <button :disabled="readingTasks" @click="refresh">重查任务</button></p>
   <div ref="conversation" class="assistant-body">
-    <div v-if="hasPurpose&&scope!=='knowledge'" class="task-tools"><button v-for="task in tasks" :key="task.label" :disabled="busy||pending||shortSelection" @click="taskAction(task.kind,task.prompt)"><component :is="task.icon"/>{{task.label}}</button><button @click="openWriting()"><PenLine/>个人创作</button></div>
+    <div v-if="hasPurpose&&scope!=='knowledge'" class="task-tools"><button v-for="task in tasks" :key="task.label" :disabled="busy||pending||shortSelection||(task.kind==='rewrite'&&questionOver>0)" @click="taskAction(task.kind,task.prompt)"><component :is="task.icon"/>{{task.label}}</button><button @click="openWriting()"><PenLine/>个人创作</button></div>
   <div v-if="hasPurpose&&mode==='fiction'" class="preference-line"><button class="text-action" :aria-expanded="preferencesOpen" @click="preferencesOpen=!preferencesOpen"><ShieldCheck/>{{preferences.trim()?'查看我的阅读偏好':'设置我的阅读偏好'}}</button><small>按个人规则判断，结论可校对</small></div>
     <div v-if="preferencesOpen" class="preferences-editor"><label>我在意的情节与接受程度<textarea v-model="preferences" rows="4" maxlength="4000" placeholder="例如：感情承诺需前后一致；不接受为推动剧情而强行降智。也可写明可接受的条件。"/></label><small>这是你的阅读规则，不代表所有读者的标准。</small><div class="actions"><button @click="preferences=savedPreferences;preferencesOpen=false">取消</button><button class="primary" :disabled="busy||pending" @click="saveProfile()">保存偏好</button></div></div>
 
     <div class="conversation" aria-live="polite" aria-relevant="additions">
-      <div v-if="!visibleQuestions.length" class="empty"><MessageCircle/><p>{{'从剧情、人物与自己的阅读偏好开始。'}}</p><small>选择范围后主动生成。回答请结合原文核对。</small></div>
+      <div v-if="!visibleQuestions.length&&!questionWarning&&!readingTasks" class="empty"><MessageCircle/><p>{{'从剧情、人物与自己的阅读偏好开始。'}}</p><small>选择范围后主动生成。回答请结合原文核对。</small></div>
 
       <article v-for="item in visibleQuestions" :key="item.id" class="turn">
         <div class="question">{{item.question}}</div>
@@ -282,7 +289,9 @@ defineExpose({flush,refreshStatus})
       </article>
     </div>
   </div>
-  <form class="compose" @submit.prevent="submit('question')"><div v-if="parent" class="parent-hint"><span>继续追问，沿用当前范围</span><button type="button" class="text-action" @click="parent=null">新话题</button></div><div class="compose-box"><textarea v-model="input" :disabled="!hasPurpose" rows="2" :aria-label="'剧情与人物问题'" placeholder="针对所选范围提问，也可写明改写要求。" maxlength="8000"/><div class="compose-footer"><span><Lock/>{{status?.phase==='ready'?status.model.location==='external'?'使用已确认在线服务':'使用所选本机模型':'启用后使用所选模型'}}</span><button class="primary" :disabled="busy||pending||!hasPurpose||shortSelection||!input.trim()"><Send/>发送</button></div></div><small>本次只使用选定内容及必要对话</small></form>
+  <form class="compose" @submit.prevent="submit('question')"><div v-if="parent" class="parent-hint"><span>继续追问，沿用当前范围</span><button type="button" class="text-action" @click="parent=null">新话题</button></div><div class="compose-box"><textarea v-model="input" :disabled="!hasPurpose" rows="2" :aria-label="'剧情与人物问题'" placeholder="针对所选范围提问，也可写明改写要求。" :aria-invalid="questionOver>0" aria-describedby="question-count" @compositionstart="composing=true" @compositionend="composing=false"/>
+    <small id="question-count" :class="{error:questionOver}" aria-live="polite">{{questionOver?'超出 '+questionOver+' 字，请精简问题或把原文放进选文范围。':questionLength+' / 400 字'}}</small>
+    <div class="compose-footer"><span><Lock/>{{status?.phase==='ready'?status.model.location==='external'?'使用已确认在线服务':'使用所选本机模型':'启用后使用所选模型'}}</span><button class="primary" :disabled="busy||pending||!hasPurpose||shortSelection||composing||questionOver>0||!questionLength"><Send/>发送</button></div></div><small>本次只使用选定内容及必要对话</small></form>
   <div v-if="reportDraft" class="book-ai-overlay"><section ref="reportDialog" role="dialog" aria-modal="true" aria-label="校对分析报告" tabindex="-1" @keydown="modalKeyboard"><header class="book-ai-modal-header"><h2>校对分析报告</h2><button class="icon" :disabled="busy" aria-label="关闭报告校对" @click="closeModal"><X/></button></header><p>修正人物别名、关系与误报；原始回答仍保留。这里只更新本次报告。</p><label>校对内容<textarea v-model="reportDraft.body" :disabled="busy" rows="14"/></label><p v-if="error" class="feedback error" role="alert">{{error}}</p><div class="actions"><button :disabled="busy" @click="closeModal">取消修改</button><button class="primary" :disabled="busy||!reportDraft.body.trim()" @click="saveReport">保存校对</button></div></section></div>
   <div v-if="confirmation" class="book-ai-overlay"><section ref="onlineDialog" role="dialog" aria-modal="true" aria-label="确认在线发送" tabindex="-1" @keydown="modalKeyboard"><header class="book-ai-modal-header"><h2>确认在线发送</h2><button class="icon" :disabled="busy" aria-label="关闭在线发送确认" @click="closeModal"><X/></button></header><p>服务：{{config?.base_url||'已配置的在线服务'}}</p><p>资料：《{{book.title}}》 · {{queuedResume?(queuedResume.scope==='knowledge'?'跨资料检索':queuedResume.scope==='progress'?'截至原阅读位置':queuedResume.scope==='selection'?'原选文':queuedResume.scope==='chapter'?'原章节':'全书'):scopeName}}</p><p>将发送范围内的片段、问题及必要对话。较长内容可能分段处理，产生多次调用及费用。</p><div class="actions"><button :disabled="busy" @click="closeModal">取消</button><button class="primary" :disabled="busy" @click="consent">确认发送</button></div></section></div>
   <div v-if="discardPending" class="book-ai-overlay confirm-overlay"><section ref="confirmDialog" role="alertdialog" aria-modal="true" aria-label="放弃未确认的请求" tabindex="-1" @keydown="modalKeyboard"><header class="book-ai-modal-header"><h2>放弃未确认的请求？</h2><button class="icon" :disabled="busy" aria-label="关闭放弃确认" @click="closeModal"><X/></button></header><p>请先核对问答记录。若上次请求仍在处理，放弃后再次发送可能产生重复调用。</p><div class="actions"><button :disabled="busy" @click="closeModal">继续保留</button><button class="primary" :disabled="busy" @click="confirmDiscard">确认放弃</button></div></section></div>

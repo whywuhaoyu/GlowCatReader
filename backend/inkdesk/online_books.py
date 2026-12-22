@@ -1,7 +1,9 @@
 """网络小说的书架、按章阅读、追更及授权离线任务。网络请求始终在数据库事务之外执行。"""
 from datetime import datetime, timezone
 import json
+import logging
 import re
+import sqlite3
 import threading
 
 from . import novel_sources, source_rules
@@ -36,17 +38,23 @@ def chapter(db, book, ordinal, stable=''):
     return one(db, 'SELECT * FROM online_chapters WHERE book_id=? AND ordinal=?', (book, ordinal))
 
 
+# 发现损坏时保留旧正文，直到用户重试并用新正文原子替换。修复中的缓存不计入可读数。
+CHAPTERS = """FROM online_chapters c LEFT JOIN online_downloads d
+    ON d.book_id=c.book_id AND d.chapter_id=c.id WHERE c.book_id=?"""
+
+
 def summary(db, row):
     state = json.loads(row['position'])
-    count, cached, fresh = db.execute('''SELECT count(*),count(content),sum(is_new) FROM online_chapters
-        WHERE book_id=?''',(row['id'],)).fetchone()
+    count, cached, fresh, damaged = db.execute("""SELECT sum(c.missing=0),
+        sum(c.content IS NOT NULL AND coalesce(d.status,'done')='done'),sum(c.is_new),
+        sum(c.content IS NOT NULL AND coalesce(d.status,'done')!='done') """+CHAPTERS,(row['id'],)).fetchone()
     cid = state.get('chapter_id')
     current = chapter(db, row['id'], 0, cid)
     latest = one(db, '''SELECT title FROM online_chapters WHERE book_id=? AND missing=0
         ORDER BY ordinal DESC LIMIT 1''',(row['id'],))[0]
     position = dict(chapter=current['ordinal'], offset=state.get('offset',0), page=1, zoom=1,
                     scroll=state.get('scroll',0), updated_at=state.get('updated_at',''))
-    progress = (current['ordinal'] + state.get('fraction',0)) / count * 100 if cid else 0
+    progress = (current['ordinal'] + state.get('fraction',0)) / count * 100 if cid and not current['missing'] else 0
     src = json.loads(row['source'])
     return dict(id=row['id'],title=row['title'],author=row['author'],format='web',category_id=None,group_ids=[],
                 status=row['status'],sha256=digest(row['id']),created_at=row['created'],updated_at=row['updated'],
@@ -54,12 +62,18 @@ def summary(db, row):
                 duration_seconds=row['duration'],cover_url='/api/online-books/'+row['id']+'/cover' if row['cover'] and src['enabled'] else None,
                 cover_sha256=None,removed=bool(row['removed']),removed_at=row['removed'] or None,
                 last_opened_at=row['opened'],assistant_mode=None,assistant_preferences='',source_id=src['id'],
-                source_name=src['name'],source_enabled=src['enabled'],allow_download=src.get('allow_download',False),
+                source_name=src['name'],source_enabled=src['enabled'],source_builtin=src['id'] in novel_sources.BUILTINS,
+                allow_download=src.get('allow_download',False),current_missing=bool(current['missing']),damaged=damaged,
                 source_note=src.get('note',''),description=row['description'],current_title=current['title'],latest=latest,
                 downloaded=cached,fresh=fresh,follow=bool(row['follow']),checked=row['checked'],error=row['error'])
 
 
 BOOKS = 'SELECT b.*,s.data source FROM online_books b JOIN novel_sources s ON s.id=b.source_id '
+
+
+def catalog_id(ids):
+    # 只按有效章节的稳定 ID 和顺序比较目录，标题修订和历史记录不影响读完确认。
+    return digest('\n'.join(ids))
 
 
 def detail(db, key):
@@ -69,9 +83,12 @@ def detail(db, key):
     item = summary(db, row)
     item['downloading'] = bool(downloading)
     item['state']['anchor'] = json.loads(row['position']).get('anchor')
-    item['chapters'] = [dict(index=i,title=name,id=cid,downloaded=bool(cached),missing=bool(missing),fresh=bool(fresh))
-                        for i,name,cid,cached,missing,fresh in db.execute('''SELECT ordinal,title,id,content IS NOT NULL,missing,is_new
-                        FROM online_chapters WHERE book_id=? ORDER BY ordinal''',(key,))]
+    item['chapters'] = [dict(index=i,title=name,id=cid,downloaded=bool(cached and done),damaged=bool(cached and not done),
+                             missing=bool(missing),fresh=bool(fresh))
+                        for i,name,cid,cached,done,missing,fresh in db.execute("""SELECT c.ordinal,c.title,c.id,
+                        c.content IS NOT NULL,coalesce(d.status,'done')='done',c.missing,c.is_new """
+                        +CHAPTERS+' ORDER BY c.ordinal',(key,))]
+    item['catalog_id'] = catalog_id(c['id'] for c in item['chapters'] if not c['missing'])
     marks = [dict(r) for r in db.execute('''SELECT m.*,c.ordinal chapter FROM online_marks m JOIN online_chapters c
         ON c.book_id=m.book_id AND c.id=m.chapter_id WHERE m.book_id=? ORDER BY created_at DESC''',(key,))]
     return dict(item,bookmarks=[m for m in marks if m['kind']=='bookmark'],
@@ -86,15 +103,22 @@ def catalog(src, item):
 
 def merge(db, key, rows, update):
     # 移除的章节仍保留在目录末尾，不丢弃旧进度、笔记和离线内容。
-    previous = [r[0] for r in db.execute('SELECT id FROM online_chapters WHERE book_id=? ORDER BY ordinal',(key,))]
+    if not rows:
+        raise ValueError('未读到有效目录，请稍后重试')
+    previous = dict(db.execute('SELECT id,missing FROM online_chapters WHERE book_id=? ORDER BY ordinal',(key,)))
     current = {digest(r['url']):r for r in rows}
-    added = set(current).difference(previous)
+    added = [cid for cid in current if previous.get(cid, True)]
     db.executemany('''INSERT INTO online_chapters(book_id,id,url,title,ordinal,is_new) VALUES(?,?,?,?,?,?)
-        ON CONFLICT(book_id,id) DO UPDATE SET title=excluded.title,ordinal=excluded.ordinal,missing=0''',
+        ON CONFLICT(book_id,id) DO UPDATE SET title=excluded.title,ordinal=excluded.ordinal,missing=0,
+        is_new=CASE WHEN missing THEN excluded.is_new ELSE is_new END''',
         ((key,cid,row['url'],row['title'],i,int(update)) for i,(cid,row) in enumerate(current.items())))
     missing = [cid for cid in previous if cid not in current]
     db.executemany('UPDATE online_chapters SET missing=1,is_new=0,ordinal=? WHERE book_id=? AND id=?',
                    ((i,key,cid) for i,cid in enumerate(missing,len(current))))
+    if missing:
+        db.execute("""UPDATE online_downloads SET status='failed',ticket='',error='章节已从原站移除',updated=?
+            WHERE book_id=? AND status IN ('waiting','running') AND chapter_id IN
+            (SELECT id FROM online_chapters WHERE book_id=? AND missing=1)""", (now(), key, key))
     return len(added)
 
 
@@ -103,6 +127,7 @@ class OnlineBooks:
         self.store = store
         self.stop = threading.Event()
         self.threads = []
+        self.queue_error = ''
         self.check_lock = threading.Lock()
 
     def guarded(self, generation, key, *, offline=False, ticket=''):
@@ -131,8 +156,13 @@ class OnlineBooks:
             raise ValueError(error_message(e)) from None
         with self.store.transaction(generation) as db:
             source(db,key)
-            known = {r[0]:r[1] for r in db.execute('SELECT url,id FROM online_books WHERE source_id=?',(key,))}
-        return [dict(item,source=key,source_name=src['name'],book_id=known.get(item['url'])) for item in items]
+            known = {url: (bid, bool(removed)) for url,bid,removed in db.execute(
+                'SELECT url,id,removed FROM online_books WHERE source_id=?',(key,))}
+        results = []
+        for item in items:
+            bid, removed = known.get(item['url'], (None, False))
+            results.append(dict(item,source=key,source_name=src['name'],book_id=bid,removed=removed))
+        return results
 
     def add(self, data, preview=False):
         generation, sid = data.generation, data.source
@@ -182,7 +212,17 @@ class OnlineBooks:
             except Exception as e:
                 raise ValueError(error_message(e)) from None
         elif digest(text) != row['checksum']:
-            raise ValueError('离线正文校验失败，请重新下载该章')
+            with self.store.transaction(gen) as db:
+                current = chapter(db,key,index,row['id'])
+                if current['content'] != text or current['checksum'] != row['checksum']:
+                    raise ValueError('离线正文已变更，请重新打开该章')
+                db.execute("""INSERT INTO online_downloads(book_id,chapter_id,status,error,updated)
+                    VALUES(?,?,'failed','离线正文校验失败',?) ON CONFLICT(book_id,chapter_id) DO UPDATE
+                    SET status='failed',error=excluded.error,ticket='',updated=excluded.updated WHERE status='done'""",
+                    (key,row['id'],now()))
+                src = json.loads(one(db,'SELECT data FROM novel_sources WHERE id=?',(sid,))[0])
+                repair = not current['missing'] and src['enabled'] and src.get('allow_download')
+            raise ValueError('离线正文校验失败，' + ('请在下载管理中重试该章' if repair else '当前无法重新下载，可从完好的备份恢复'))
         return dict(index=index,id=row['id'],title=row['title'],text=text,html=text_markup(text))
 
     def cover(self, key):
@@ -214,9 +254,11 @@ class OnlineBooks:
             position = dict(chapter_id=row['id'],offset=data.offset,scroll=data.scroll,fraction=min(1,ratio),updated_at=now())
             if data.anchor:
                 position['anchor'] = data.anchor.model_dump()
-            db.execute("""UPDATE online_books SET position=?,duration=duration+?,updated=?,
+            # 主动查阅已撤下的缓存不覆盖有效目录的位置。原本就停在该章时仍允许续读。
+            db.execute("""UPDATE online_books SET position=CASE WHEN ?=0 OR json_extract(position,'$.chapter_id')=?
+                THEN ? ELSE position END,duration=duration+?,updated=?,
                 status=CASE WHEN status='want' THEN 'reading' ELSE status END WHERE id=?""",
-                (dumps(position),data.duration_seconds,now(),key))
+                (row['missing'],row['id'],dumps(position),data.duration_seconds,now(),key))
             db.execute('UPDATE online_chapters SET is_new=0 WHERE book_id=? AND id=?',(key,row['id']))
 
     def mark(self, key, data, kind):
@@ -234,9 +276,11 @@ class OnlineBooks:
     def cached_search(self, key, query):
         matches = []
         with self.store.read() as db:
-            rows = db.execute('''SELECT ordinal,content,id FROM online_chapters WHERE book_id=?
-                AND content IS NOT NULL ORDER BY ordinal''',(key,))
-            for n,text,cid in rows:
+            rows = db.execute("""SELECT c.ordinal,c.content,c.id,c.checksum """+CHAPTERS+
+                """ AND c.content IS NOT NULL AND coalesce(d.status,'done')='done' ORDER BY c.ordinal""",(key,))
+            for n,text,cid,checksum in rows:
+                if digest(text) != checksum:
+                    continue
                 for m in re.finditer(re.escape(query),text,re.I):
                     matches.append(dict(chapter=n,chapter_id=cid,offset=len(text[:m.start()].encode('utf-16-le'))//2,
                                         quote=text[max(0,m.start()-32):m.end()+32]))
@@ -296,14 +340,15 @@ class OnlineBooks:
             position = json.loads(book['position'])
             current = chapter(db,data.book_id,0,position.get('chapter_id'))
             wanted = set(data.ids)
-            rows = db.execute('''SELECT id,ordinal FROM online_chapters WHERE book_id=? AND missing=0
-                               AND content IS NULL ORDER BY ordinal''',(data.book_id,)).fetchall()
+            rows = db.execute("""SELECT c.id,c.ordinal,c.is_new """+CHAPTERS+"""
+                AND c.missing=0 AND (c.content IS NULL OR d.status IN ('failed','paused')) ORDER BY c.ordinal""",
+                (data.book_id,)).fetchall()
             if data.scope == 'selected':
                 rows = [r for r in rows if r['id'] in wanted]
             elif data.scope == 'current':
                 rows = [r for r in rows if r['id']==current['id']]
             elif data.scope == 'unread':
-                rows = [r for r in rows if r['ordinal']>current['ordinal'] or
+                rows = [r for r in rows if r['is_new'] or r['ordinal']>current['ordinal'] or
                         (r['id']==current['id'] and position.get('fraction',0)<1)]
             stamp = now()
             cur = db.executemany("""INSERT INTO online_downloads(book_id,chapter_id,status,updated) VALUES(?,?,'waiting',?)
@@ -320,14 +365,21 @@ class OnlineBooks:
             query = """UPDATE online_downloads SET status=?,error='',ticket='',updated=? WHERE book_id=?
                      AND status IN (""" + ','.join('?' for _ in eligible) + ')'
             args = ['paused' if data.action=='pause' else 'waiting', now(), data.book_id, *eligible]
+            if data.action != 'pause':
+                query += ' AND chapter_id IN (SELECT id FROM online_chapters WHERE book_id=? AND missing=0)'
+                args.append(data.book_id)
             if data.chapter_id:
                 query += ' AND chapter_id=?'
                 args.append(data.chapter_id)
             return dict(changed=db.execute(query,args).rowcount)
 
     def tasks(self):
+        if self.queue_error:
+            raise ValueError(self.queue_error)
         with self.store.read() as db:
             return [dict(r) for r in db.execute('''SELECT d.book_id,d.chapter_id,d.status,d.error,d.updated,c.ordinal,
+                c.missing,c.content IS NOT NULL AND d.status!='done' damaged,
+                c.missing=0 AND json_extract(s.data,'$.enabled') AND json_extract(s.data,'$.allow_download') can_retry,
                 c.title chapter,b.title,json_extract(s.data,'$.name') source_name, length(c.content) chars
                 FROM online_downloads d JOIN online_books b ON b.id=d.book_id JOIN novel_sources s ON s.id=b.source_id
                 JOIN online_chapters c ON c.book_id=d.book_id AND c.id=d.chapter_id WHERE b.removed=''
@@ -388,9 +440,19 @@ class OnlineBooks:
                     delay = 60
                 else:
                     delay = 1 if self.run_one() else 1.5
+                    self.queue_error = ''
             except ValueError:
                 # 切库或手动更新期间避开竞争。单条网络错误已写入任务和书架。
                 delay = 10 if scheduled else 2
+            except sqlite3.OperationalError:
+                if not scheduled:
+                    self.queue_error = '小说下载队列暂时无法读取书库，请检查存储空间和访问权限，系统将自动重试。'
+                delay = min(delay * 2, 60 if scheduled else 15)
+            except Exception as exc:
+                logging.error('小说%s队列异常 (%s)', '追更' if scheduled else '下载', type(exc).__name__)
+                if not scheduled:
+                    self.queue_error = '小说下载队列出现异常，请稍后刷新，如未恢复请重启应用。'
+                delay = 60 if scheduled else 15
 
     def shutdown(self):
         self.stop.set()

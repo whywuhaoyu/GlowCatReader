@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import {computed,ref} from 'vue'
+import {computed,nextTick,ref} from 'vue'
 import {ArrowDown,ArrowUp,ArrowUpRight,Eye,EyeOff,Pin,Plus,Search,Star,X} from 'lucide-vue-next'
 import {addPlatform,moveSite,openPlatform,platformHints,platformNotes,platformPrefs as prefs,platforms,toggleSite,type Platform} from '../platforms'
 const props=defineProps<{comic?:boolean;region?:string;language?:string}>()
+const emit=defineEmits<{added:[id:string]}>()
+const cardsPane=ref<HTMLElement>()
 const query=ref(''),group=ref('全部'),manage=ref(false),dialog=ref<HTMLDialogElement>()
 const name=ref(''),url=ref(''),issue=ref(''),notice=ref('')
 const all=computed(()=>platforms.value.filter(s=>!!s.language===!!props.comic))
@@ -22,9 +24,15 @@ function move(i:number,delta:number){
 }
 function add(){
   try{
-    addPlatform(name.value,url.value,!!props.comic)
+    const id=addPlatform(name.value,url.value,!!props.comic)
     name.value=url.value=issue.value=query.value='';group.value='我的平台'
     dialog.value?.close()
+    emit('added',id)
+    notice.value='已添加到我的平台。'
+    void nextTick(()=>{
+      const card=cardsPane.value?.querySelector<HTMLElement>('[data-platform="'+CSS.escape(id)+'"]')
+      card?.focus({preventScroll:true});card?.scrollIntoView({block:'nearest'})
+    })
   }catch(e){issue.value=e instanceof TypeError?'请填写有效的 HTTPS 官网域名。':(e as Error).message}
 }
 function open(s:Platform){
@@ -44,9 +52,9 @@ const hint=(s:Platform)=>platformNotes[s.id]||'登录、地区、书架及阅读
     <nav class="online-filter" aria-label="平台分类">
       <button v-for="g in groups" :key="g" :aria-pressed="g===group" @click="group=g">{{g}}</button>
     </nav>
-    <p role="alert" v-if="notice">{{notice}}</p>
-    <div class="platform-cards">
-      <article v-for="(s,i) in cards" :key="s.id" :class="{hidden:prefs.hidden.includes(s.id)}">
+    <p role="status" v-if="notice">{{notice}}</p>
+    <div class="platform-cards" ref="cardsPane">
+      <article v-for="(s,i) in cards" :key="s.id" tabindex="-1" :data-platform="s.id" :class="{hidden:prefs.hidden.includes(s.id)}">
         <div class="platform-name">
           <span class="monogram" aria-hidden="true">{{s.id==='17k'?'十':s.name[0]}}</span>
           <div><h3>{{s.name}}<Pin v-if="prefs.pins.includes(s.id)" :size="13"/></h3><small>{{s.host}}</small></div>
@@ -86,6 +94,7 @@ const hint=(s:Platform)=>platformNotes[s.id]||'登录、地区、书架及阅读
 <style scoped>
 .platform-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,278px),1fr));gap:16px}
 .platform-cards article{border:1px solid var(--ui-line);border-radius:7px;background:var(--online-card);padding:16px 16px 11px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.platform-cards article:focus{outline:2px solid var(--ui-accent);outline-offset:-2px}
 .platform-cards article.hidden{background:var(--ui-surface)}
 .platform-cards article>footer,.platform-name{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .platform-name>div{flex:1;min-width:0;overflow-wrap:anywhere}

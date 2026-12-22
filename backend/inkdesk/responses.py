@@ -216,6 +216,10 @@ class MigrationPreview(BaseModel):
 
 class RestorePreview(BaseModel):
     comic_download_files: int = 0
+    comic_download_pages: int = 0
+    comic_archive_files: int = 0
+    comic_partial_pages: int = 0
+    comic_missing_pages: int = 0
     comic_linked_chapters: int = 0
     comic_copied_chapters: int = 0
     fingerprint: str

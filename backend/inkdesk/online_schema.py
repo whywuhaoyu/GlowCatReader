@@ -36,9 +36,10 @@ def create_tables(db):
         FOREIGN KEY(book_id,chapter_id) REFERENCES online_chapters(book_id,id))''')
 
 
-def validate(db):
+def validate(db, *, allow_damaged=False):
+    issues = []
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='novel_sources'").fetchone():
-        return
+        return issues
     from .backup_validation import require
     sources = {}
     for key, raw in db.execute('SELECT id,data FROM novel_sources'):
@@ -52,7 +53,7 @@ def validate(db):
         require(expected == source, '小说书源数据与规则不一致')
         sources[key] = expected
     for key, sid, url, cover, state, settings, status in db.execute(
-            'SELECT id,source_id,url,cover,position,settings,status FROM online_books'):
+            'SELECT id,source_id,url,cover,position,settings,status FROM online_books ORDER BY id'):
         require(key.startswith('web-') and str(UUID(key[4:])) == key[4:] and sid in sources, '网络书籍标识或来源无效')
         require(status in ('reading','want','read') and isinstance(json.loads(settings), dict), '网络书籍状态无效')
         require(source_rules.public_url(url, sources[sid]['url']) == url, '小说地址不合法')
@@ -70,8 +71,17 @@ def validate(db):
         for cid, link, ordinal, text, checksum in db.execute(
                 'SELECT id,url,ordinal,content,checksum FROM online_chapters WHERE book_id=? ORDER BY ordinal',(key,)):
             require(cid == digest(link) and source_rules.public_url(link,url) == link and ordinal == count, '网络章节身份或顺序错误')
-            require((text is None and checksum is None) or (isinstance(text,str) and 0 < len(text) <= source_rules.MAX_TEXT
-                    and digest(text) == checksum), '离线正文校验失败')
+            if text is not None or checksum is not None:
+                # 只保全仍能完整读取的正文。缺件、结构错误和非法摘要不放行。
+                require(isinstance(text, str) and 0 < len(text) <= source_rules.MAX_TEXT
+                        and isinstance(checksum, str) and len(checksum) == 64
+                        and all(c in '0123456789abcdef' for c in checksum), '离线正文校验失败')
+                actual = digest(text)
+                if actual != checksum:
+                    require(allow_damaged, '离线正文校验失败')
+                    issues.append({'kind': 'online_chapter', 'status': 'changed', 'book_id': key,
+                                   'chapter_id': cid, 'ordinal': ordinal, 'expected_sha256': checksum,
+                                   'actual_sha256': actual})
             found |= cid == position.get('chapter_id')
             count += 1
         require(count > 0 and (not position or found), '网络小说目录缺失或阅读位置已失效')
@@ -80,6 +90,7 @@ def validate(db):
     for status, content in db.execute('''SELECT d.status,c.content IS NOT NULL FROM online_downloads d
             JOIN online_chapters c ON c.book_id=d.book_id AND c.id=d.chapter_id'''):
         require(status in ('waiting','running','paused','failed','done') and (status!='done' or content), '网络小说下载状态无效')
+    return issues
 
 
 def restore(db):

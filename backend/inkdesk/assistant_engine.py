@@ -12,9 +12,75 @@ import httpx
 
 class GenerationError(ValueError):
     """保留可显示的说明与真实结束原因，不把流关闭等同于生成完成。"""
-    def __init__(self, message, reason='error'):
+    def __init__(self, message, reason='error', *, status_code=None):
         super().__init__(message)
         self.reason = reason
+        self.status_code = status_code
+
+
+def _stream_events(lines, external):
+    """本机按 JSON 行读取。在线按 SSE 事件合并 data 行，也兼容逐行发送的完整对象。"""
+    pending = []
+    for line in lines:
+        if not external:
+            if line.strip():
+                yield line
+            continue
+        if not line:
+            if pending:
+                yield '\n'.join(pending)
+                pending.clear()
+        elif line.startswith(':') or line.partition(':')[0] in ('event', 'id', 'retry'):
+            continue
+        elif line.startswith('data:'):
+            data = line[5:].lstrip(' ')
+            if not data.strip():
+                continue
+            if pending:
+                # 有些兼容服务省略事件分隔空行。仅当上一对象已完整时才提前切开。
+                try:
+                    json.loads('\n'.join(pending))
+                except ValueError:
+                    pass
+                else:
+                    yield '\n'.join(pending)
+                    pending.clear()
+            pending.append(data)
+        elif line.strip() and line != 'data':
+            yield line
+    if pending:
+        yield '\n'.join(pending)
+
+
+def _stream_part(data, external):
+    try:
+        part = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(part, dict) or 'error' in part:
+        return None
+    if external:
+        choices = part.get('choices')
+        if choices == [] or choices is None:
+            return ('', '', False) if 'usage' in part or choices == [] or part.get('type') == 'ping' else None
+        if not isinstance(choices, list) or not isinstance(choices[0], dict):
+            return None
+        choice = choices[0]
+        message = choice.get('delta', {})
+        reason = choice.get('finish_reason')
+        if not reason and 'delta' not in choice:
+            return None
+    else:
+        if 'message' not in part and not part.get('done'):
+            return None
+        message = part.get('message', {})
+        reason = part.get('done_reason') if part.get('done') else ''
+    if not isinstance(message, dict):
+        return None
+    content = message.get('content')
+    if content is not None and not isinstance(content, str):
+        return None
+    return content or '', reason or '', not external and message.get('thinking') is not None
 
 
 def inference_limits(expected, purpose='answer'):
@@ -258,63 +324,41 @@ class AssistantEngine:
                     with self.lock:
                         self.clients[id(cancel)] = (client, response)
                     if not response.is_success:
-                        detail = ''
-                        try:
-                            detail = response.read().decode('utf-8', errors='ignore').strip()[:200]
-                        except Exception:
-                            detail = ''
+                        # 供应商可在错误正文中回显请求文本；既不读入异常，也不写入任务或日志。
                         code = response.status_code
-                        hint = ('认证失败，请核对 API 密钥' if code in (401, 403) else
-                                '请求频率受限，请稍后重试' if code == 429 else
-                                '请检查接口地址、模型名称与网络配置')
-                        raise ValueError(f'模型服务请求失败（HTTP {code}）：{hint}' + (f'；返回：{detail}' if detail else '。'))
+                        hint = ('认证失败，请核对密钥和访问权限。' if code in (401, 403) else
+                                '请求频率受限，请稍后重试。' if code == 429 else
+                                '模型服务暂时不可用，请稍后重试。' if code >= 500 else
+                                '请检查接口地址、模型名称与请求配置。')
+                        raise GenerationError(f'模型服务请求失败（HTTP {code}）。{hint}', status_code=code)
                     completed = False
-                    finish_reason = ''
                     filter_ = _ThinkingFilter()
                     filter_.hidden = thinking_only
                     separate_thinking = False
                     visible_output = False
-                    for line in response.iter_lines():
+                    for data in _stream_events(response.iter_lines(), is_external):
                         if cancel.is_set():
                             return
-                        if not line:
-                            continue
-                        if config['provider'] == 'local':
-                            try:
-                                part = json.loads(line)
-                            except json.JSONDecodeError:
-                                continue
-                            message = part.get('message') or {}
-                            if not separate_thinking and message.get('thinking') is not None:
-                                separate_thinking = True
-                                filter_.hidden = False
-                            content = message.get('content') or ''
-                            finish_reason = str(part.get('done_reason') or '') if part.get('done') else ''
-                            if part.get('done'):
-                                completed = finish_reason in ('stop', 'end_turn', 'eos')
-                        else:
-                            if not line.startswith('data:'):
-                                continue
-                            data = line[5:].strip()
-                            if data == '[DONE]':
-                                break
-                            try:
-                                part = json.loads(data)
-                            except json.JSONDecodeError:
-                                continue
-                            choices = part.get('choices') or []
-                            first = choices[0] if choices and isinstance(choices[0], dict) else {}
-                            delta = first.get('delta') or {}
-                            content = delta.get('content') or '' if isinstance(delta, dict) else ''
-                            finish_reason = str(first.get('finish_reason') or '')
-                            if finish_reason:
-                                completed = finish_reason in ('stop', 'end_turn', 'eos')
+                        if is_external and data.strip() == '[DONE]':
+                            break
+                        part = _stream_part(data, is_external)
+                        if part is None:
+                            tail = filter_.finish()
+                            if tail:
+                                yield tail
+                            raise GenerationError('模型返回的内容片段损坏，已有内容保留，请核对后再继续。', 'incomplete')
+                        content, finish_reason, thinking = part
+                        if thinking and not separate_thinking:
+                            separate_thinking = True
+                            filter_.hidden = False
                         if content:
                             visible = filter_.feed(content)
                             if visible:
                                 visible_output = True
                                 yield visible
-                        if finish_reason and finish_reason != 'stop':
+                        if finish_reason in ('stop', 'end_turn', 'eos'):
+                            completed = True
+                        elif finish_reason:
                             tail = filter_.finish()
                             if tail:
                                 yield tail

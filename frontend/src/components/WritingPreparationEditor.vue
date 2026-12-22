@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import {Plus,X} from 'lucide-vue-next'
 import {requestId} from '../workbench'
-import type {PreparationCandidate,CharacterCard,WritingChapter} from '../writing'
+import {setPlanCharacters,type PreparationCandidate,type CharacterCard,type WritingChapter} from '../writing'
+import WritingCharacters from './WritingCharacters.vue'
 const data=defineModel<PreparationCandidate>({required:true})
 const props=withDefaults(defineProps<{section?:'all'|'goal'|'setting'|'characters'|'outline';chapters?:WritingChapter[];allowNewPlans?:boolean;disabled?:boolean}>(),{section:'all',chapters:()=>[],allowNewPlans:false,disabled:false})
 const cardFields:{key:keyof Omit<CharacterCard,'id'>;label:string;max:number}[]=[{key:'name',label:'姓名',max:200},{key:'aliases',label:'别名',max:500},{key:'role',label:'角色',max:1000},{key:'goal',label:'目标',max:2000},{key:'secret',label:'秘密',max:2000},{key:'knowledge',label:'知情范围',max:4000}]
 function addCharacter(){data.value.character_cards.push({id:requestId(),name:'',aliases:'',role:'',goal:'',secret:'',knowledge:''})}
-function removeCharacter(id:string){data.value.character_cards=data.value.character_cards.filter(c=>c.id!==id);for(const plan of data.value.chapter_plans)plan.character_ids=plan.character_ids.filter(value=>value!==id)}
+function removeCharacter(id:string){data.value.character_cards=data.value.character_cards.filter(c=>c.id!==id);for(const plan of data.value.chapter_plans)if(plan.character_ids.includes(id))setPlanCharacters(plan,plan.character_ids.filter(value=>value!==id))}
 function addPlan(){const next=props.chapters.find(c=>!data.value.chapter_plans.some(p=>p.chapter_id===c.id));if(!next&&!props.allowNewPlans)return;data.value.chapter_plans.push({chapter_id:next?.id||requestId(),title:next?.title||'第 '+(data.value.chapter_plans.length+1)+' 章',events:'',character_ids:[],conflict:'',actions:'',hook:''})}
-function toggleCharacter(planIndex:number,id:string,checked:boolean){const plan=data.value.chapter_plans[planIndex];plan.character_ids=checked?[...new Set([...plan.character_ids,id])]:plan.character_ids.filter(value=>value!==id)}
+const officialTitle=(id:string)=>props.chapters.find(chapter=>chapter.id===id)?.title
 </script>
 <template>
 <fieldset class="writing-preparation-fields" :disabled="disabled">
@@ -22,7 +23,9 @@ function toggleCharacter(planIndex:number,id:string,checked:boolean){const plan=
   <template v-if="section==='all'||section==='outline'">
     <div class="writing-subheading"><h3>逐章章纲</h3><button type="button" :disabled="!allowNewPlans&&chapters.every(c=>data.chapter_plans.some(p=>p.chapter_id===c.id))" @click="addPlan"><Plus/>添加章纲</button></div>
     <p class="writing-muted">章纲是计划，只有正文中已经发生且经你确认的内容才进入前情。</p>
-    <details v-for="(plan,index) in data.chapter_plans" :key="plan.chapter_id" class="writing-structured-item" :open="index===0"><summary>{{chapters.find(c=>c.id===plan.chapter_id)?.title||plan.title||'待规划章节 '+(index+1)}}</summary><div class="writing-form-grid"><label class="writing-wide">章节名称<input v-model="plan.title" maxlength="200"/></label><label class="writing-wide">本章事件<textarea v-model="plan.events" rows="3" maxlength="6000"/></label><fieldset class="writing-character-checks writing-wide"><legend>出场人物</legend><div class="writing-character-grid"><label v-for="card in data.character_cards" :key="card.id" class="writing-character-option" :class="{selected:plan.character_ids.includes(card.id)}"><input type="checkbox" :checked="plan.character_ids.includes(card.id)" @change="toggleCharacter(index,card.id,($event.target as HTMLInputElement).checked)"/><span><strong>{{card.name||'未命名人物'}}</strong><small>{{card.knowledge||'知情范围待填写'}}</small></span></label></div><span v-if="!data.character_cards.length" class="writing-muted">先填写人物卡</span></fieldset><label>主要冲突<textarea v-model="plan.conflict" rows="3" maxlength="3000"/></label><label>人物行动<textarea v-model="plan.actions" rows="3" maxlength="4000"/></label><label class="writing-wide">结尾悬念<textarea v-model="plan.hook" rows="2" maxlength="2000"/></label></div><button type="button" class="writing-text-button" @click="data.chapter_plans.splice(index,1)"><X/>移除这条章纲，保留章节正文</button></details>
+    <details v-for="(plan,index) in data.chapter_plans" :key="plan.chapter_id" class="writing-structured-item" :open="index===0"><summary>{{officialTitle(plan.chapter_id)||plan.title||'待规划章节 '+(index+1)}}<span v-if="officialTitle(plan.chapter_id)&&plan.title&&plan.title!==officialTitle(plan.chapter_id)">计划标题 · {{plan.title}}</span></summary><div class="writing-form-grid">
+      <p v-if="officialTitle(plan.chapter_id)" class="writing-wide writing-muted">正式章名「{{officialTitle(plan.chapter_id)}}」用于正文与导出。相同的计划标题会随章名更新。</p>
+      <label class="writing-wide">{{officialTitle(plan.chapter_id)?'计划标题':'新章节名称'}}<input v-model="plan.title" maxlength="200"/></label><label class="writing-wide">本章事件<textarea v-model="plan.events" rows="3" maxlength="6000"/></label><WritingCharacters :plan="plan" :cards="data.character_cards"/><label>主要冲突<textarea v-model="plan.conflict" rows="3" maxlength="3000"/></label><label>人物行动<textarea v-model="plan.actions" rows="3" maxlength="4000"/></label><label class="writing-wide">结尾悬念<textarea v-model="plan.hook" rows="2" maxlength="2000"/></label></div><button type="button" class="writing-text-button" @click="data.chapter_plans.splice(index,1)"><X/>移除这条章纲，保留章节正文</button></details>
   </template>
 </fieldset>
 </template>

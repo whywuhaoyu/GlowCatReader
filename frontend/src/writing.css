@@ -42,3 +42,10 @@
 @media(max-height:760px){.writing-generation{gap:6px;padding-top:8px;padding-bottom:8px}.writing-generation>small{display:none}.writing-flow{padding-top:5px;padding-bottom:5px}.writing-editor-header,.writing-section-header{padding-top:12px;padding-bottom:12px}}
 
 .writing-fact-metadata{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:0 12px}.writing-fact-metadata>label{min-width:0}.writing-fact-metadata .app-select{width:100%}
+
+.writing-dialog .preparation-changes{display:grid;gap:8px;padding:12px 14px;background:var(--ui-surface);border:1px solid var(--writing-divider);border-radius:var(--radius-control);overflow-wrap:anywhere;line-height:1.65}
+.writing-dialog .preparation-changes summary{cursor:pointer}
+.writing-dialog .preparation-removals{max-height:8em;overflow:auto}
+.writing-dialog .preparation-choice{display:flex;flex-direction:row;align-items:center;gap:8px;width:fit-content;max-width:100%;cursor:pointer;text-align:left}
+.writing-dialog .preparation-choice input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ui-accent)}
+.writing-profile .preparation-undo{flex-wrap:wrap;gap:8px;margin-bottom:12px}

@@ -25,6 +25,8 @@ class ChapterPlan(Contract):
     conflict: str = Field(default='', max_length=3000)
     actions: str = Field(default='', max_length=4000)
     hook: str = Field(default='', max_length=2000)
+    # 旧章纲空列表沿用全部人物。明确取消全部后，空列表只代表不引用。
+    exclude_characters: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class PreparationCandidate(Contract):
@@ -32,6 +34,18 @@ class PreparationCandidate(Contract):
     setting: str = Field(default='', max_length=20000)
     character_cards: list[CharacterCard] = Field(default_factory=list, max_length=100)
     chapter_plans: list[ChapterPlan] = Field(default_factory=list, max_length=100)
+
+
+class PreparationData(Contract):
+    # 正式资料和撤回快照可包含整部作品。旧问答仍按可缺省的 PreparationCandidate 读取。
+    goal: str = Field(max_length=2000)
+    setting: str = Field(max_length=20000)
+    character_cards: list[CharacterCard] = Field(max_length=100)
+    chapter_plans: list[ChapterPlan] = Field(max_length=1000)
+
+
+class PreparationResult(PreparationData):
+    chapter_plans: list[ChapterPlan] = Field(max_length=100)
 
 
 class ReviewFinding(Contract):
@@ -42,6 +56,8 @@ class ReviewFinding(Contract):
     evidence: str = Field(min_length=1, max_length=4000)
     suggestion: str = Field(default='', max_length=4000)
     offset: int = Field(default=0, ge=0)
+    end_offset: int | None = Field(default=None, ge=0)
+    chapter_revision: int | None = Field(default=None, ge=0)
     resolution: Literal['pending', 'modified', 'ignored', 'question'] = 'pending'
 
 
@@ -95,6 +111,8 @@ class WritingReference(Contract):
     text: str = Field(default='', max_length=100000)
     enabled: bool = True
     created_at: str = ''
+    offset: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+    end_offset: int | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
 
 
 class Chapter(Contract):
@@ -111,9 +129,54 @@ class Chapter(Contract):
 class ChapterRevision(Contract):
     revision: int
     body: str
+    error: str | None = None
+
+
+class RevisionSummary(Contract):
+    revision: int
+    preview: str
+    error: str | None = None
+
+
+class RevisionPage(Contract):
+    items: list[RevisionSummary]
+    total: int
+    has_more: bool
+
+
+class ChapterSummary(Contract):
+    id: str
+    title: str
+    updated_at: str
+    words: int
+
+
+class ProjectSummary(Contract):
+    id: str
+    title: str
+    goal: str
+    setting: str
+    updated_at: str
+    revision: int
+    chapter_count: int
+    chapters: list[ChapterSummary] | None = None
+
+
+class ChapterSaved(Contract):
+    project_id: str
+    revision: int
+    updated_at: str
+    saved_revision: int
+    chapter: Chapter
+    plan_title: str | None = None
+    can_undo_preparation: bool
+    stale_reviews: list[str]
+    stale_confirmations: list[str]
+    stale_facts: list[str]
 
 
 class Project(Contract):
+    can_undo_preparation: bool = False
     id: str
     title: str
     goal: str
@@ -155,6 +218,7 @@ class ChapterCreate(Write):
 
 
 class ChapterUpdate(Write):
+    request_id: str | None = Field(default=None, min_length=1, max_length=100)
     expected_revision: int = Field(ge=0)
     title: str = Field(min_length=1, max_length=200)
     body: str = Field(max_length=1_000_000)
@@ -182,7 +246,13 @@ class PreparationApply(Write):
     request_id: str = Field(min_length=1, max_length=100)
     question_id: str = Field(min_length=1, max_length=100)
     expected_revision: int = Field(ge=0)
-    candidate: PreparationCandidate
+    candidate: PreparationResult
+    replace_missing: bool = Field(default=False, strict=True)
+
+
+class PreparationUndo(Write):
+    request_id: str = Field(min_length=1, max_length=100)
+    expected_revision: int = Field(ge=0)
 
 
 class ApplyDraft(Write):

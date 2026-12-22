@@ -1,5 +1,5 @@
 """光猫阅读本机接口请求。"""
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 import re
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 
@@ -257,6 +257,11 @@ class IdsAction(Contract):
     ids: list[str]
 
 
+class PreferenceWrite(Contract):
+    generation: str = Field(min_length=1, max_length=100)
+    items: dict[str, Any]
+
+
 class FileAction(Contract):
     path: str
 
@@ -301,4 +306,4 @@ class MigrationCommit(Contract):
 
 
 class RestoreCommit(MigrationCommit):
-    pass
+    confirmation: str | None = Field(default=None, min_length=1, max_length=100)

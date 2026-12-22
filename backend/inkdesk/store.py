@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sqlite3
 import threading
+import tempfile
 from datetime import datetime, timezone
 from uuid import uuid4, UUID
 
@@ -33,6 +34,27 @@ def atomic_json(path, value):
     os.replace(temporary, path)
 
 
+class LibraryChoiceRequired(ValueError):
+    """没有活动指针，但存在待核对的历史目录。"""
+
+
+def publish_first_pointer(root, name, generation):
+    # 不替换核对期间其他实例刚刚发布的指针。
+    pointer = root / 'current.json'
+    value = {'store': name, 'generation': generation}
+    if os.name == 'nt':
+        # Windows 的 rename 遇到已存在的目标会失败。写入失败时仅保留本次独立的暂存文件。
+        source = root / 'runtime' / ('current-' + uid() + '.json')
+        atomic_json(source, value)
+        source.rename(pointer)
+    else:
+        # POSIX rename 会覆盖已有文件。硬链接仅在目标不存在时生效。
+        with tempfile.TemporaryDirectory(dir=root / 'runtime') as staging:
+            source = Path(staging) / 'current.json'
+            atomic_json(source, value)
+            os.link(source, pointer)
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -40,23 +62,39 @@ class Store:
         self.lock = threading.RLock()
         self.maintenance = False
         pointer = self.root / 'current.json'
-        if pointer.exists():
-            selected = json.loads(pointer.read_text(encoding='utf-8'))['store']
+        libraries = self.root / 'stores'
+        for name in ('logs', 'runtime', 'backups'):
+            (self.root / name).mkdir(exist_ok=True)
+        if pointer.is_symlink() or libraries.is_symlink() or libraries.resolve() != libraries:
+            raise ValueError('书库目录或指针链接异常，未覆盖原有数据')
+        existing = pointer.exists()
+        if existing:
+            previous = json.loads(pointer.read_text(encoding='utf-8'))
+            selected = previous['store']
             if str(UUID(selected)) != selected:
                 raise ValueError('数据目录标识无效，未覆盖原有数据')
-            if not (self.root / 'stores' / selected / 'inkdesk.sqlite3').is_file():
+            self.directory = libraries / selected
+            if not self.database.is_file() or self.database.resolve() != self.database:
                 raise ValueError('已有数据指针对应的数据库缺失。未建立空库，请恢复原数据目录或完整备份。')
         else:
+            libraries.mkdir(exist_ok=True)
+            if any(libraries.iterdir()):
+                raise LibraryChoiceRequired('发现已有书库，请核对后选择。')
             selected = uid()
-            atomic_json(pointer, {'store': selected})
-        self.directory = self.root / 'stores' / selected
-        self.directory.mkdir(parents=True, exist_ok=True)
+            # 未完成的初建留在运行目录，不作为可选的历史库，也不阻止下次重试。
+            self.directory = self.root / 'runtime' / ('initial-' + selected)
+            self.directory.mkdir()
         for name in ['assets', 'journal', 'imports']:
             (self.directory / name).mkdir(exist_ok=True)
-        for name in ['backups', 'logs', 'runtime']:
-            (self.root / name).mkdir(exist_ok=True)
         self._initialize()
-        atomic_json(pointer, {'store': selected, 'generation': self.generation()})
+        generation = self.generation()
+        if not generation:
+            raise ValueError('书库代次读取失败，未发布新指针')
+        if not existing:
+            self.directory = self.directory.rename(libraries / selected)
+            publish_first_pointer(self.root, selected, generation)
+        elif previous.get('generation') != generation:
+            atomic_json(pointer, {'store': selected, 'generation': generation})
 
     @property
     def database(self):

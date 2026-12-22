@@ -179,7 +179,7 @@ def request(source, url, limit=MAX_META, *, method='GET', output=None, progress=
                         raise ValueError('请在来源设置中填写此服务器的密钥')
                     url = url.replace('{token}', token)
                 ip = resolve_host(host, port, same and source.get('lan', False))
-                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.1 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
+                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.2 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
                 if method == 'PROPFIND':
                     headers['Depth'] = '1'
                 auth = None

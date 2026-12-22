@@ -10,13 +10,23 @@
     img{display:block;margin:0 auto 12px}
     strong{font-size:24px;color:#B6202A;letter-spacing:1px}
     [data-startup-state=error] p{color:#ae3125}
+    :root:not([data-startup-state]) footer{display:none}
+    footer{display:flex;gap:10px;justify-content:center}
+    button{font:inherit;cursor:pointer;border:1px solid #bac3be;border-radius:6px;background:white;color:#273d35;padding:7px 14px}
+    button:hover,button:focus-visible{background:#edf4ee}
   </style>
 </head>
 <body>
   <article>
     <img src="./icon.svg" width="56" height="56" alt="">
     <strong>光猫阅读</strong>
-    <p id="message">正在打开本地书架…</p>
+    <p id="message" role="status">正在打开本地书架…</p>
+    <footer>
+      <button id="logs">打开日志目录</button>
+      <button id="close">关闭窗口</button>
+    </footer>
+    <div id="hint" role="alert"></div>
+    <script src="./startup.js"></script>
   </article>
 </body>
 </html>

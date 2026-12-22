@@ -1,10 +1,10 @@
 """光猫内置网络阅读接口。写入沿用书库代次校验，外部站点无访问权限。"""
 import json
 from typing import Literal
-from fastapi import Query, Response
+from fastapi import HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from . import books_models as m, source_import
-from .online_books import BOOKS, OnlineBooks, detail, one, source, summary
+from .online_books import BOOKS, OnlineBooks, catalog_id, detail, one, source, summary
 from .store import dumps, now
 
 
@@ -64,6 +64,10 @@ class Follow(m.Write):
 
 class Update(m.Write):
     book_id: str = ''
+
+
+class Finish(m.Write):
+    catalog_id: str = Field(min_length=64, max_length=64)
 
 
 def register(app, store, comics):
@@ -142,9 +146,13 @@ def register(app, store, comics):
         return {'ok':True}
 
     @app.post(book+'/finish')
-    def finish_online(book_id: str, data: m.Write):
+    def finish_online(book_id: str, data: Finish):
         with store.transaction(data.generation) as db:
-            db.execute("UPDATE online_books SET status='read',updated=? WHERE id=?",(now(),book_id))
+            one(db, "SELECT 1 FROM online_books WHERE id=? AND removed=''", (book_id,))
+            ids = db.execute("SELECT id FROM online_chapters WHERE book_id=? AND missing=0 ORDER BY ordinal", (book_id,))
+            if catalog_id(row[0] for row in ids) != data.catalog_id:
+                raise HTTPException(409, detail=dict(code='catalog_changed', message='目录已变化，请核对当前目录后再标为已读。'))
+            db.execute("UPDATE online_books SET status='read',updated=? WHERE id=? AND status!='read'",(now(),book_id))
         return {'ok':True}
 
     @app.post(book+'/visibility')

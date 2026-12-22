@@ -479,35 +479,48 @@ class Network:
             ids = {r[0] for r in db.execute('SELECT id FROM comic_chapters WHERE comic_id=? AND downloaded=0', (comic_id,))}
             if selected is not None:
                 ids &= set(selected)
-            db.executemany("""INSERT INTO comic_downloads(chapter_id,status,updated) VALUES(?,'waiting',?)
+            cursor = db.executemany("""INSERT INTO comic_downloads(chapter_id,status,updated) VALUES(?,'waiting',?)
                               ON CONFLICT(chapter_id) DO UPDATE SET status='waiting',error='',updated=excluded.updated
                               WHERE status NOT IN ('running','waiting')""", [(key,now()) for key in ids])
-        return len(ids)
+            return dict(count=cursor.rowcount, queued=len(ids) - cursor.rowcount)
+
+    def _claim_download(self):
+        def candidate(db):
+            if self.stop.is_set() or self.store.meta(db, 'comic_queue_paused') is True:
+                return None
+            return db.execute("""SELECT d.chapter_id FROM comic_downloads d
+                JOIN comic_chapters h ON h.id=d.chapter_id JOIN comics c ON c.id=h.comic_id
+                JOIN comic_subscriptions s ON s.comic_id=c.id
+                JOIN comic_sources src ON src.id=s.source_id
+                WHERE d.status='waiting' AND c.trashed=0 AND h.downloaded=0
+                AND json_extract(src.data,'$.enabled')=1 AND COALESCE(json_extract(src.data,'$.allow_download'),1)=1
+                AND NOT EXISTS (
+                    SELECT 1 FROM comic_downloads active JOIN comic_chapters other ON active.chapter_id=other.id
+                    JOIN comic_subscriptions o ON o.comic_id=other.comic_id
+                    WHERE active.status='running' AND o.source_id=s.source_id)
+                ORDER BY d.updated LIMIT 1""").fetchone()
+
+        # 空闲时只读。另一个线程可能已领取或暂停，进入写事务后必须重新检查。
+        with self.store.read() as db:
+            if not candidate(db):
+                return None
+            generation = self.store.meta(db, 'generation')
+        with self.store.transaction(generation) as db:
+            row = candidate(db)
+            if not row:
+                return None
+            key, ticket = row[0], now()
+            db.execute("UPDATE comic_downloads SET status='running',updated=? WHERE chapter_id=?", (ticket,key))
+            return key, generation, ticket
 
     def _worker(self):
         while not self.stop.wait(.35):
             key = None
             try:
-                with self.store.transaction() as db:
-                    if self.store.meta(db, 'comic_queue_paused') is True:
-                        continue
-                    row = db.execute("""SELECT d.chapter_id FROM comic_downloads d
-                        JOIN comic_chapters h ON h.id=d.chapter_id JOIN comics c ON c.id=h.comic_id
-                        JOIN comic_subscriptions s ON s.comic_id=c.id
-                        JOIN comic_sources src ON src.id=s.source_id
-                        WHERE d.status='waiting' AND c.trashed=0 AND h.downloaded=0
-                        AND json_extract(src.data,'$.enabled')=1 AND COALESCE(json_extract(src.data,'$.allow_download'),1)=1
-                        AND NOT EXISTS (
-                            SELECT 1 FROM comic_downloads active JOIN comic_chapters other ON active.chapter_id=other.id
-                            JOIN comic_subscriptions o ON o.comic_id=other.comic_id
-                            WHERE active.status='running' AND o.source_id=s.source_id)
-                        ORDER BY d.updated LIMIT 1""").fetchone()
-                    if not row:
-                        continue
-                    key = row[0]
-                    generation = self.store.meta(db,'generation')
-                    ticket = now()
-                    db.execute("UPDATE comic_downloads SET status='running',updated=? WHERE chapter_id=?", (ticket,key))
+                claim = self._claim_download()
+                if not claim:
+                    continue
+                key, generation, ticket = claim
                 self._download(key, generation, ticket)
             except Exception as e:
                 if key:
@@ -804,7 +817,7 @@ def register_network(app, store):
         if item['mode'] == 'file':
             result = network.import_item(sub['source_id'],item)
             return dict(count=result['added'],task=result.get('task'))
-        return dict(count=network.enqueue(data['id'],selected))
+        return network.enqueue(data['id'], selected)
 
     @app.post(base+'downloads/action')
     def action(data: dict):

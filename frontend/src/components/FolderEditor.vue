@@ -19,6 +19,8 @@ const modal=ref<HTMLDialogElement>()
 const input=ref<HTMLInputElement>()
 const back=ref<HTMLButtonElement>()
 const confirm=ref(false)
+const length=computed(()=>Array.from(name.value.trim()).length)
+const invalid=computed(()=>!length.value||!!props.comic&&length.value>200)
 const heading=computed(()=>(confirm.value?'删除':props.original?'管理':'新建')+props.kind)
 
 function close(){
@@ -31,7 +33,7 @@ async function changeStep(remove:boolean){
   else input.value?.select()
 }
 function save(){
-  if(!props.busy&&!confirm.value&&name.value.trim())emit('save')
+  if(!props.busy&&!confirm.value&&!invalid.value)emit('save')
 }
 onMounted(()=>{
   modal.value?.showModal()
@@ -57,7 +59,8 @@ onBeforeUnmount(()=>modal.value?.close())
       <div v-if="!confirm" class="folder-fields">
         <label>{{kind}}名称
           <input ref="input" v-model="name" :aria-label="comic?'名称':kind+'名称'"
-            :maxlength="comic?60:100" autocomplete="off" :disabled="busy" autofocus/>
+            :maxlength="comic?undefined:100" autocomplete="off" :disabled="busy" autofocus/>
+          <small v-if="comic">{{length}} / 200 {{length>200?'已超出上限，请缩短后保存':''}}</small>
         </label>
         <slot/>
         <p class="folder-hint">{{hint}}</p>
@@ -70,7 +73,7 @@ onBeforeUnmount(()=>modal.value?.close())
       <footer v-if="!confirm">
         <button v-if="original" type="button" class="folder-remove" :disabled="busy" @click="changeStep(true)">删除{{kind}}</button>
         <button type="button" :disabled="busy" @click="close">取消</button>
-        <button type="submit" class="primary" :disabled="busy||!name.trim()">{{saveLabel}}</button>
+        <button type="submit" class="primary" :disabled="busy||invalid">{{saveLabel}}</button>
       </footer>
       <footer v-else>
         <button ref="back" type="button" :disabled="busy" @click="changeStep(false)">返回</button>

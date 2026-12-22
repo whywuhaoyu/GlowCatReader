@@ -80,6 +80,76 @@ class OnlineTests(unittest.TestCase):
         self.path = '/online-books/'+self.book['id']
         return self.book['id']
 
+    def update_rule(self, rule, target, base='/novel-sources/rules'):
+        row = self.post(base+'/preview', content=json.dumps(rule))[0]
+        self.assertIn(target, [item['id'] for item in row['targets']])
+        return dict(rule=rule, action='update', target_id=target, target_revision=row['target_revision'])
+
+    def test_update_copy_by_id_after_reordering_keeps_other_permissions_and_history(self):
+        self.add()
+        self.post('/novel-sources/rules/test', source=self.src, query='样书')
+        self.save(self.path+'/follow', enabled=True)
+        for comic in (False, True):
+            with self.subTest(comic=comic):
+                base = '/comics/sources/rules' if comic else '/novel-sources/rules'
+                listing = base if comic else '/novel-sources'
+                rule = dict(RULE, bookSourceType=2, ruleContent={'content': '@css:section img@data-src'}) if comic else RULE
+                first = self.save(base+'/import', items=[dict(rule=rule)])['saved'][0] if comic else self.src
+                second = self.save(base+'/import', items=[dict(rule=rule, action='copy')])['saved'][0]
+                self.save(base+'/change', ids=[second], enabled=True, allow_download=True)
+                before = {s['id']: s for s in self.get(listing)}
+                changed = dict(rule, bookSourceName='只更新乙')
+                selection = self.update_rule(changed, second, base)
+                self.post(base+'/order', ids=[second, first, *(k for k in before if k not in (first, second))])
+                # 故意再把甲放到前面，不能按优先级猜测覆盖对象。
+                self.post(base+'/order', ids=[first, *(k for k in before if k != first)])
+                self.assertEqual(self.save(base+'/import', items=[selection])['saved'], [second])
+                after = {s['id']: s for s in self.get(listing)}
+                self.assertEqual(before[first], after[first])
+                self.assertEqual(after[second]['name'], '只更新乙')
+                self.assertFalse(after[second]['enabled'] or after[second]['allow_download'])
+                if not comic:
+                    self.assertTrue(self.get(self.path)['follow'])
+                    self.assertTrue(after[first]['test'])
+
+    def test_rule_update_refuses_ambiguous_invalid_or_stale_targets_atomically(self):
+        base = '/novel-sources/rules'
+        keys = self.save(base+'/import', items=[dict(rule=RULE), dict(rule=RULE, action='copy')])['saved']
+        changed = dict(RULE, bookSourceName='待确认')
+        def refuse(items):
+            before = self.get('/novel-sources')
+            result = self.client.post('/api'+base+'/import', json=dict(generation=self.generation, items=items))
+            self.assertEqual(result.status_code, 400)
+            self.assertIn('目标', result.json()['detail'])
+            self.assertEqual(before, self.get('/novel-sources'))
+        refuse([dict(rule=changed, action='update')])
+        chosen = self.update_rule(changed, keys[-1])
+        builtin = next(r['id'] for r in self.get('/novel-sources') if r['builtin'])
+        for target in (builtin, 'no-longer-present'):
+            refuse([dict(chosen, target_id=target)])
+        refuse([dict(chosen, rule=dict(changed, bookSourceUrl='https://else.example.org/'))])
+        refuse([chosen, chosen])
+        self.save(base+'/import', items=[dict(rule=RULE, action='copy')])
+        refuse([chosen])
+        current = self.update_rule(changed, keys[-1])
+        self.save(base+'/change', ids=[keys[-1]], enabled=True)
+        refuse([current])
+        a, b = [self.update_rule(dict(RULE, bookSourceName=name), key) for name, key in zip(('甲', '乙'), keys)]
+        self.assertEqual(self.save(base+'/import', items=[a, b])['saved'], keys)
+        refuse([a])
+
+    def test_same_batch_duplicates_have_no_implicit_update_target(self):
+        base = '/novel-sources/rules'
+        rows = self.post(base+'/preview', content=json.dumps([RULE, RULE]))
+        self.assertFalse(rows[0]['duplicate'])
+        self.assertTrue(rows[1]['duplicate'])
+        self.assertEqual(rows[1]['targets'], [])
+        before = self.get('/novel-sources')
+        result = self.client.post('/api'+base+'/import', json=dict(generation=self.generation, items=[
+            dict(rule=RULE), dict(rule=RULE, action='update')]))
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(before, self.get('/novel-sources'))
+
     def test_rule_preview_import_and_export(self):
         self.site['/rules'] = json.dumps([RULE,RULE,{},dict(RULE,loginUrl='https://books.example.org'),
             dict(RULE,searchUrl='@js:throw 1'),dict(RULE,bookSourceType=2),dict(RULE,bookSourceUrl='https://127.0.0.1')])
@@ -91,7 +161,7 @@ class OnlineTests(unittest.TestCase):
         saved = self.save('/novel-sources/rules/import',items=payload)
         self.assertEqual(saved['skipped'],1)
         self.assertFalse(self.get('/novel-sources')[-1]['enabled'])
-        updated = self.save('/novel-sources/rules/import',items=[dict(rule=RULE,action='update')])
+        updated = self.save('/novel-sources/rules/import',items=[self.update_rule(RULE, saved['saved'][0])])
         self.assertEqual(saved['saved'],updated['saved'])
         copied = self.save('/novel-sources/rules/import',items=[dict(rule=RULE,action='copy')])
         self.assertNotEqual(copied['saved'],saved['saved'])
@@ -123,6 +193,208 @@ class OnlineTests(unittest.TestCase):
             rules.load(rules.normalize(RULE),'https://elsewhere.example.org/')
         self.requests.assert_not_called()
         self.assertEqual(self.client.get('/api/online-books',headers={'Sec-Fetch-Site':'same-site'}).status_code,403)
+
+    def test_withdrawn_chapters_keep_identity_but_do_not_block_completion(self):
+        self.add()
+        a, b = self.book['chapters']
+        self.save(self.path+'/annotations', chapter=1, chapter_id=b['id'], offset=1, quote='二', body='保留')
+        self.save(self.path+'/state', chapter=0, chapter_id=a['id'], offset=4, chapter_length=4)
+        self.site['/toc'] = '{"list":[{"title":"第一章","url":"/a"}]}'
+        self.assertEqual(self.save('/online-books/updates/check', book_id=self.book['id'])['errors'], [])
+        result = self.get(self.path)
+        self.assertEqual((result['chapter_count'], result['progress']), (1, 100))
+        self.assertTrue(result['chapters'][1]['missing'])
+        self.assertEqual(result['annotations'][0]['chapter_id'], b['id'])
+        self.assertEqual(self.client.get('/api'+self.path+'/chapters/1').status_code, 400)
+        self.save(self.path+'/finish', catalog_id=result['catalog_id'])
+        self.site['/toc'] = PAGE['/toc']
+        self.save('/online-books/updates/check', book_id=self.book['id'])
+        result = self.get(self.path)
+        self.assertEqual(result['chapter_count'], 2)
+        self.assertEqual(result['chapters'][1]['id'], b['id'])
+        self.assertEqual(result['status'], 'reading')
+        self.assertEqual(result['progress'], 50)
+        self.assertEqual(result['annotations'][0]['body'], '保留')
+
+    def test_archived_middle_chapter_can_be_read_offline_without_finishing_book(self):
+        key = self.add()
+        self.site['/toc2'] = '{"list":[{"title":"第二章","url":"/b"},{"title":"第三章","url":"/new"}]}'
+        self.save('/online-books/updates/check', book_id=key)
+        cid = self.book['chapters'][1]['id']
+        self.save('/online-books/downloads/queue', book_id=key, scope='selected', ids=[cid])
+        self.assertTrue(self.library.run_one())
+        self.save(self.path+'/state', chapter=1, chapter_id=cid, offset=2, chapter_length=5)
+        self.save(self.path+'/bookmarks', chapter=1, chapter_id=cid, offset=2, title='仍在原章')
+        self.site['/toc2'] = '{"list":[{"title":"第三章","url":"/new"}]}'
+        self.save('/online-books/updates/check', book_id=key)
+        detail = self.get(self.path)
+        self.assertEqual([r['title'] for r in detail['chapters'] if not r['missing']], ['第一章', '第三章'])
+        self.assertEqual(detail['chapter_count'], 2)
+        self.assertEqual(detail['state']['chapter'], 2)
+        self.assertEqual(detail['bookmarks'][0]['chapter'], 2)
+        self.assertEqual(detail['chapters'][2]['id'], cid)
+        self.assertLess(detail['progress'], 100)
+        self.assertEqual(self.get(self.path+'/chapters/2?chapter_id='+cid)['text'], '第二章内容')
+        self.save(self.path+'/state', chapter=2, chapter_id=cid, offset=5, chapter_length=5)
+        self.assertLess(self.get(self.path)['progress'], 100)
+        self.site['/toc2'] = '{"list":[{"title":"第二章","url":"/b"},{"title":"第三章","url":"/new"}]}'
+        self.save('/online-books/updates/check', book_id=key)
+        detail = self.get(self.path)
+        self.assertEqual((detail['state']['chapter'], detail['state']['offset']), (1, 5))
+        self.assertEqual(detail['bookmarks'][0]['chapter'], 1)
+
+    def test_reading_a_historical_copy_does_not_replace_the_active_position(self):
+        key = self.add()
+        first, last = self.book['chapters']
+        self.save('/online-books/downloads/queue', book_id=key, scope='all')
+        self.library.run_one()
+        self.library.run_one()
+        self.save(self.path+'/state', chapter=0, chapter_id=first['id'], offset=2, chapter_length=4)
+        self.site['/toc'] = '{"list":[{"title":"第一章","url":"/a"}]}'
+        self.save('/online-books/updates/check', book_id=key)
+        before = self.get(self.path)
+        self.save(self.path+'/state', chapter=1, chapter_id=last['id'], offset=5, chapter_length=5, duration_seconds=4)
+        after = self.get(self.path)
+        self.assertEqual((after['state'], after['progress'], after['duration_seconds']), (before['state'], 50, 4))
+        self.assertTrue(after['chapters'][1]['downloaded'])
+
+    def test_finish_only_accepts_the_observed_active_catalog(self):
+        key = self.add()
+        b = self.book['chapters'][1]
+        self.save(self.path+'/state', chapter=1, chapter_id=b['id'], offset=5, chapter_length=5, duration_seconds=2)
+        finish = dict(generation=self.generation, catalog_id=self.book['catalog_id'])
+        endpoint = '/api'+self.path+'/finish'
+        self.assertEqual(self.client.post(endpoint,json={'generation':self.generation}).status_code,422)
+        self.site['/toc2'] = '{"list":[{"title":"校订章","url":"/b"}]}'
+        self.save('/online-books/updates/check', book_id=key)
+        self.assertEqual(self.client.post(endpoint,json=finish).status_code,200)
+        before = self.get(self.path)
+        self.assertEqual(self.client.post(endpoint,json=finish).status_code,200)
+        self.assertEqual(self.get(self.path),before)
+        self.site['/toc2'] = '{"list":[{"title":"校订章","url":"/b"},{"title":"第三章","url":"/new"}]}'
+        self.save('/online-books/updates/check',book_id=key)
+        result = self.client.post(endpoint, json=finish)
+        self.assertEqual((result.status_code,result.json()['detail']['code']), (409,'catalog_changed'))
+        after = self.get(self.path)
+        self.assertEqual((after['status'],after['fresh'],after['duration_seconds']),('reading',1,2))
+        self.assertLess(after['progress'],100)
+        self.assertEqual(before['state'],after['state'])
+        self.site['/toc'] = '{"list":[{"title":"校订章","url":"/b"},{"title":"第一章","url":"/a"}]}'
+        self.save('/online-books/updates/check',book_id=key)
+        self.assertEqual(self.client.post(endpoint,json=finish).status_code,409)
+        current = self.get(self.path)
+        self.save(self.path+'/visibility',enabled=False)
+        self.assertEqual(self.client.post(endpoint,json=dict(finish,catalog_id=current['catalog_id'])).status_code,400)
+
+    def test_middle_insertion_with_unchanged_last_chapter_requires_a_fresh_confirmation(self):
+        key = self.add()
+        old = self.book
+        self.site['/toc2'] = '{"list":[{"title":"番外","url":"/new"},{"title":"第二章","url":"/b"}]}'
+        self.save('/online-books/updates/check', book_id=key)
+        fresh = self.get(self.path)
+        self.assertEqual(fresh['chapters'][-1]['id'], old['chapters'][-1]['id'])
+        self.assertNotEqual(fresh['catalog_id'], old['catalog_id'])
+        result = self.client.post('/api'+self.path+'/finish',
+                                  json=dict(generation=self.generation, catalog_id=old['catalog_id']))
+        self.assertEqual((result.status_code,result.json()['detail']['code']), (409, 'catalog_changed'))
+        self.assertEqual(self.get(self.path),fresh)
+        self.save(self.path+'/finish', catalog_id=fresh['catalog_id'])
+        self.assertEqual(self.get(self.path)['status'], 'read')
+
+    def test_unread_includes_insertions_and_tail_only_once(self):
+        key = self.add()
+        a, b = self.book['chapters']
+        self.save(self.path+'/state',chapter=1,chapter_id=b['id'],offset=5,chapter_length=5)
+        self.site['/toc'] = json.dumps(dict(list=[
+            dict(title='前插',url='/new'),dict(title='第一章',url='/a'),dict(title='第二章',url='/b'),
+            dict(title='补发',url='/extra'),dict(title='末章',url='/last')]))
+        self.save('/online-books/updates/check',book_id=key)
+        queue = '/online-books/downloads/queue'
+        self.assertEqual(self.save(queue,book_id=key,scope='unread')['queued'],3)
+        self.assertEqual(self.save(queue,book_id=key,scope='unread')['queued'],0)
+        self.assertEqual([r['chapter'] for r in self.get('/online-books/downloads')],['前插','补发','末章'])
+        self.save('/online-books/downloads/action',book_id=key,action='pause')
+        self.save(self.path+'/state',chapter=0,offset=1)
+        self.save(self.path+'/state',chapter=2,chapter_id=b['id'],offset=5,chapter_length=5)
+        self.assertEqual(self.save(queue,book_id=key,scope='unread')['queued'],2)
+        self.assertEqual(self.get('/online-books/downloads')[0]['status'],'paused')
+
+    def test_damaged_cache_retries_once_and_preserves_other_chapters(self):
+        key = self.add()
+        first = self.book['chapters'][0]['id']
+        queue, action = '/online-books/downloads/queue', '/online-books/downloads/action'
+        self.save(queue,book_id=key,scope='all')
+        self.library.run_one()
+        self.library.run_one()
+        self.save(self.path+'/state',chapter=0,chapter_id=first,offset=2,chapter_length=4)
+        self.save(self.path+'/bookmarks',chapter=0,chapter_id=first,offset=2,title='原书签')
+        before = self.get(self.path)
+        with self.app.state.store.transaction() as db:
+            db.execute('UPDATE online_chapters SET content=? WHERE book_id=? AND id=?',('损坏',key,first))
+        self.requests.reset_mock()
+        self.assertEqual(self.client.get('/api'+self.path+'/chapters/0').status_code,400)
+        self.assertEqual(self.get(self.path+'/search?q=损坏')['items'],[])
+        current = self.get(self.path)
+        self.assertEqual((current['downloaded'],current['damaged']),(1,1))
+        self.assertFalse(current['chapters'][0]['downloaded'])
+        self.assertTrue(current['chapters'][0]['damaged'])
+        self.assertEqual([r['status'] for r in self.get('/online-books/downloads')],['failed','done'])
+        self.assertFalse(self.library.run_one())
+        self.save('/novel-sources/rules/change',ids=[self.src],enabled=False)
+        self.assertEqual(self.client.post('/api'+action,json=dict(generation=self.generation,book_id=key,action='retry')).status_code,400)
+        self.assertFalse(self.get('/online-books/downloads')[0]['can_retry'])
+        self.requests.assert_not_called()
+        self.save('/novel-sources/rules/change',ids=[self.src],enabled=True)
+        self.assertEqual(self.save(action,book_id=key,action='retry')['changed'],1)
+        self.assertEqual(self.save(action,book_id=key,action='retry')['changed'],0)
+        self.assertEqual(self.save(queue,book_id=key,scope='all')['queued'],0)
+        self.assertEqual(self.client.get('/api'+self.path+'/chapters/0').status_code,400)
+        self.assertEqual(self.get('/online-books/downloads')[0]['status'],'waiting')
+        self.site['/a'] = '<main>missing</main>'
+        self.library.run_one()
+        self.assertEqual(self.get(self.path)['damaged'],1)
+        with self.app.state.store.read() as db:
+            self.assertEqual(db.execute('SELECT content FROM online_chapters WHERE id=?',(first,)).fetchone()[0],'损坏')
+        self.site['/a'] = PAGE['/a']
+        self.assertEqual(self.save(queue,book_id=key,scope='current')['queued'],1)
+        self.assertTrue(self.library.run_one())
+        self.assertEqual(self.save(queue,book_id=key,scope='all')['queued'],0)
+        self.assertTrue(self.get(self.path+'/chapters/0')['text'].startswith('😀'))
+        self.assertEqual(self.get(self.path+'/chapters/1')['text'],'第二章内容')
+        after = self.get(self.path)
+        self.assertEqual((after['downloaded'],after['damaged']),(2,0))
+        for field in ('state','bookmarks'):
+            self.assertEqual(after[field],before[field])
+
+    def test_cache_repaired_during_verification_is_not_marked_bad(self):
+        from inkdesk.comic_net_sources import digest
+        key = self.add()
+        self.save('/online-books/downloads/queue',book_id=key,scope='current')
+        self.library.run_one()
+        with self.app.state.store.transaction() as db:
+            db.execute("UPDATE online_chapters SET content='损坏' WHERE ordinal=0")
+        def repair(text):
+            with self.app.state.store.transaction() as db:
+                db.execute("UPDATE online_chapters SET content='新正文',checksum=? WHERE ordinal=0",(digest('新正文'),))
+            return digest(text)
+        with patch('inkdesk.online_books.digest',side_effect=repair):
+            self.assertEqual(self.client.get('/api'+self.path+'/chapters/0').status_code,400)
+        self.assertEqual(self.get(self.path+'/chapters/0')['text'],'新正文')
+        self.assertEqual(self.get('/online-books/downloads')[0]['status'],'done')
+
+    def test_removed_search_result_keeps_identity_and_restores_existing_position(self):
+        key = self.add()
+        def search():
+            return self.post('/novel-sources/search',source=self.src,query='样书')[0]
+        self.assertEqual((self.item['book_id'],self.item['removed']),(None,False))
+        self.assertEqual((search()['book_id'],search()['removed']),(key,False))
+        self.save(self.path+'/state',chapter=1,offset=3)
+        self.save(self.path+'/visibility',enabled=False)
+        self.assertEqual((search()['book_id'],search()['removed']),(key,True))
+        self.save(self.path+'/visibility',enabled=True)
+        self.assertFalse(search()['removed'])
+        self.assertEqual(self.get(self.path)['state']['offset'],3)
+        self.assertEqual(len(self.get('/online-books')['items']),1)
 
     def test_stable_identity_bookmarks_updates_and_state(self):
         key = self.add()
@@ -189,6 +461,120 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(self.get(self.path+'/chapters/1')['text'],'第二章内容')
         self.requests.assert_not_called()
 
+    def damaged_library(self):
+        key = self.add()
+        self.save('/online-books/downloads/queue', book_id=key, scope='all')
+        self.assertTrue(self.library.run_one() and self.library.run_one())
+        self.save('/novel-sources/rules/change', ids=[self.src], enabled=False)
+        self.texts = [self.get(self.path + '/chapters/' + str(i))['text'] for i in range(2)]
+        archive = self.post('/backups')
+        preview = self.post('/restore/preview', path=archive['path'])
+        self.store = self.app.state.store
+        with self.store.transaction(self.generation) as db:
+            db.execute('UPDATE online_chapters SET content=? WHERE book_id=? AND ordinal=0', ('校验异常样本', key))
+        self.original = self.store.directory
+        return dict(path=archive['path'], fingerprint=preview['fingerprint'], generation=self.generation)
+
+    def check_original(self):
+        self.assertEqual(self.store.generation(), self.generation)
+        self.assertEqual(self.store.directory, self.original)
+        pointer = json.loads((self.store.root / 'current.json').read_text(encoding='utf-8'))
+        self.assertEqual(pointer['generation'], self.generation)
+        with self.store.read() as db:
+            self.assertEqual(db.execute('SELECT content FROM online_chapters WHERE ordinal=0').fetchone()[0], '校验异常样本')
+
+    def test_preserve_changed_chapter_before_confirming_restore(self):
+        req = self.damaged_library()
+        self.assertEqual(self.client.post('/api/backups', json={}).status_code, 400)
+        response = self.client.post('/api/restore/commit', json=req)
+        self.assertEqual(response.status_code, 409)
+        detail = response.json()['detail']
+        self.assertEqual(detail['code'], 'preservation_required')
+        self.assertIn('1 章', detail['message'])
+        self.check_original()
+        path, = (self.store.root / 'backups').glob('InkDesk-preservation-*.zip')
+        with ZipFile(path) as archive:
+            marker = json.loads(archive.read('manifest.json'))['preservation']
+            self.assertIs(marker['restorable'], False)
+            self.assertEqual(marker['source_generation'], self.generation)
+            self.assertEqual(marker['online_chapters'], 1)
+            self.assertEqual(marker['issues'][0]['book_id'], self.book['id'])
+            self.assertIn('校验异常样本'.encode(), archive.read('inkdesk.sqlite3'))
+        self.assertEqual(self.client.post('/api/restore/preview', json={'path': str(path)}).status_code, 400)
+        result = self.post('/restore/commit', **req, confirmation=detail['confirmation'])
+        self.assertNotEqual(result['generation'], self.generation)
+        self.assertEqual(result['rollback']['path'], str(path))
+        self.assertEqual([self.get(self.path + '/chapters/' + str(i))['text'] for i in range(2)], self.texts)
+        self.assertFalse(self.client.post('/api/restore/commit', json=req).is_success)
+
+    def test_preservation_cannot_be_reused_after_change(self):
+        req = self.damaged_library()
+        response = self.client.post('/api/restore/commit', json=req)
+        self.assertEqual(response.status_code, 409)
+        req['confirmation'] = response.json()['detail']['confirmation']
+        self.save('/preferences', items={'inkdesk.shelf.markers': {'A': ['favorite']}})
+        self.assertFalse(self.client.post('/api/restore/commit', json=req).is_success)
+        self.check_original()
+        self.assertIn('A', self.get('/preferences')['items']['inkdesk.shelf.markers'])
+
+    def test_preservation_confirmation_is_single_use_and_bound_to_verified_archive(self):
+        req = self.damaged_library()
+        endpoint = '/api/restore/commit'
+
+        def prepare():
+            response = self.client.post(endpoint, json=req)
+            self.assertEqual(response.status_code, 409)
+            return response.json()['detail']['confirmation']
+
+        correct = prepare()
+        wrong = self.client.post(endpoint, json=dict(req, confirmation='different'))
+        self.assertEqual(wrong.status_code, 400)
+        self.assertIn('确认内容不一致', wrong.json()['detail'])
+        self.assertEqual(self.client.post(endpoint, json=dict(req, confirmation=correct)).status_code, 400)
+        self.check_original()
+
+        confirmed = prepare()
+        # 让本次核对指向结构仍然有效但字节已经变化的测试副本，原保全包不动。
+        rollback = self.app.state.backups.pending_preservation[2]
+        changed = self.store.root / 'changed.zip'
+        changed.write_bytes(Path(rollback['path']).read_bytes() + b'changed')
+        rollback['path'] = str(changed)
+        response = self.client.post(endpoint, json=dict(req, confirmation=confirmed))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('保全包已变化', response.json()['detail'])
+        self.check_original()
+
+    def test_unreadable_chapter_is_not_treated_as_copyable_damage(self):
+        req = self.damaged_library()
+        for text, checksum in [(None, 'a' * 64), ('正文', None), ('正文', 'invalid'), ('', 'b' * 64)]:
+            with self.subTest(text=text, checksum=checksum):
+                with self.store.transaction(self.generation) as db:
+                    db.execute('UPDATE online_chapters SET content=?,checksum=? WHERE ordinal=1', (text, checksum))
+                response = self.client.post('/api/restore/commit', json=req)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('保全失败', response.json()['detail'])
+                self.assertIsNone(self.app.state.backups.pending_preservation)
+                self.check_original()
+                with self.store.read() as db:
+                    row = db.execute('SELECT content,checksum FROM online_chapters WHERE ordinal=1').fetchone()
+                    self.assertEqual(tuple(row), (text, checksum))
+
+    def test_restore_failure_stages_leave_original_intact(self):
+        req = self.damaged_library()
+        with patch.object(self.app.state.backups, '_create', side_effect=OSError(28, 'no space')):
+            error = self.client.post('/api/restore/commit', json=req)
+        self.assertEqual(error.status_code, 400)
+        self.assertIn('保全', error.json()['detail'])
+        self.check_original()
+        # 合成一份文件哈希都正确、正文校验失败的目标包。模拟旧版未检查正文的归档。
+        with patch('inkdesk.online_schema.validate', return_value=[]):
+            bad = self.post('/backups')
+        self.assertFalse(self.client.post('/api/restore/preview', json={'path': bad['path']}).is_success)
+        error = self.client.post('/api/restore/commit', json=dict(req, path=bad['path'], fingerprint=bad['sha256']))
+        self.assertEqual(error.status_code, 400)
+        self.assertIn('待恢复', error.json()['detail'])
+        self.check_original()
+
     def test_cover_rule_update_does_not_invalidate_backup(self):
         self.site['/work'] += '<img src="https://img.example.org/cover.png">'
         rule = dict(RULE,imageDomains=['img.example.org'],ruleBookInfo=dict(RULE['ruleBookInfo'],coverUrl='img@src'))
@@ -197,7 +583,7 @@ class OnlineTests(unittest.TestCase):
         self.save('/online-books/downloads/queue',book_id=key,scope='current')
         self.library.run_one()
         self.save(self.path+'/state',chapter=0,offset=2,anchor=dict(before='😀',after='测试'))
-        self.save('/novel-sources/rules/import',items=[dict(rule=RULE,action='update')])
+        self.save('/novel-sources/rules/import',items=[self.update_rule(RULE, self.src)])
         archive = self.post('/backups')
         preview = self.post('/restore/preview',path=archive['path'])
         self.save('/restore/commit',path=archive['path'],fingerprint=preview['fingerprint'])
@@ -475,3 +861,22 @@ class OnlineTests(unittest.TestCase):
                     self.assertEqual(page.content,self.png('green'))
                 self.assertEqual(key,self.save(base+'/start',source=sid,item=item)['id'])
         self.assertEqual(len(self.get('/comics')['items']),3)
+
+    def test_protected_comic_target_never_falls_through_to_another_copy(self):
+        base = '/comics/sources/rules'
+        rule = dict(RULE, bookSourceType=2, ruleContent={'content': '@css:section img@data-src'})
+        ids = self.save(base+'/import', items=[dict(rule=rule), dict(rule=rule, action='copy')])['saved']
+        update = self.update_rule(rule, ids[1], base)
+        from inkdesk.comic_net_sources import credential_path
+        root = self.app.state.store.root
+        before = self.get(base)
+        target = next(row for row in before if row['id'] == ids[1])
+        # 仅模拟保护标志已存在，不创建或读取任何实际授权内容。
+        flag = credential_path(root, target)
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.touch(exist_ok=False)
+        row = self.post(base+'/preview', content=json.dumps(rule))[0]
+        self.assertEqual([t['id'] for t in row['targets']], ids[:1])
+        result = self.client.post('/api'+base+'/import', json=dict(generation=self.generation, items=[update]))
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(before, self.get(base))

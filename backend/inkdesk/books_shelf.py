@@ -129,7 +129,7 @@ class BookShelf:
                 for row in rows:
                     if row['id'] in changes:
                         self._write(db, row, changes[row['id']][1], stamp)
-                token = uid() if changes and request.action != 'status' else None
+                token = uid() if changes else None
                 response = self._response(db, rows, len(changes), token)
             if token:
                 self.last_change = (token, request.generation, time.monotonic() + 10, changes)

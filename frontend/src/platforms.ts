@@ -2,7 +2,7 @@
 import {computed, ref} from 'vue'
 import sites from '../../desktop/platforms.json'
 import {native} from './api'
-import {syncPreference} from './preferences_sync'
+import {saveLibraryPreference} from './preferences_sync'
 
 export type Platform={id:string;name:string;host:string;path?:string;group:string;language?:string;browser?:boolean}
 type PlatformTab={id:number;site:Platform;host:string;status:string}
@@ -63,8 +63,7 @@ function custom(name:string,host:string,comic:boolean):Platform{
 }
 function save(){
   const data=JSON.stringify(prefs.value)
-  localStorage.setItem(key,data)
-  syncPreference(key,JSON.parse(data))
+  saveLibraryPreference(key,JSON.parse(data))
 }
 export const platforms=computed<Platform[]>(()=>{
   const {pins,order,added}=prefs.value
@@ -77,6 +76,7 @@ export function addPlatform(name:string,url:string,comic:boolean){
   if(platforms.value.some(p=>p.host===site.host&&!!p.language===comic))throw new Error('这个站点已经在目录中，可在管理中查看。')
   prefs.value.added.push(site)
   save()
+  return site.id
 }
 export function toggleSite(field:'favorites'|'hidden'|'pins',id:string){
   const list=prefs.value[field]

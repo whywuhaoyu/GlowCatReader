@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref} from 'vue'
+import {computed,nextTick,onBeforeUnmount,ref} from 'vue'
 import {ArrowLeft,FileText,Upload} from 'lucide-vue-next'
 import {api} from '../api'
 import {friendlyError,kindNames,sourceBase,testLabels,type RuleRow,type SourceTest} from '../online'
 import AppSelect from './AppSelect.vue'
+import FollowImpact from './FollowImpact.vue'
 const props=defineProps<{comic:boolean;generation:string}>()
 const emit=defineEmits<{back:[message?:string]}>()
 const base=sourceBase(props.comic)+'/rules'
@@ -12,9 +13,56 @@ const mode=ref<keyof typeof tabs>('files')
 const file=ref<HTMLInputElement>(),label=ref(''),paste=ref(''),links=ref(''),query=ref('')
 const busy=ref(false),message=ref(''),testing=ref(false),filter=ref('全部状态')
 const rows=ref<RuleRow[]>([])
+const impact=ref<InstanceType<typeof FollowImpact>>()
+const discard=ref<HTMLDialogElement>(),textInput=ref<HTMLTextAreaElement>()
+const switchPreview=ref(false),touched=ref(false),tested=ref(new Set<number>())
+const hasDraft=computed(()=>!!(paste.value.trim()||links.value.trim()||rows.value.length))
+let nextAction:(()=>void)|undefined
+function askDiscard(next:()=>void,switching=false){
+  if(discard.value?.open)return
+  nextAction=next;switchPreview.value=switching;discard.value?.showModal()
+}
+function resolveDiscard(drop:boolean){
+  const next=nextAction
+  nextAction=undefined;discard.value?.close()
+  if(drop)next?.()
+  else textInput.value?.focus({preventScroll:true})
+}
+function requestSourceLeave(next:()=>void){
+  if(busy.value){message.value='请等待本次操作结束，或先停止检测。';return}
+  if(hasDraft.value)askDiscard(next)
+  else next()
+}
+defineExpose({requestSourceLeave,hasDraft})
+function invalidate(){
+  if(rows.value.length){rows.value=[];message.value='输入已修改，请重新读取规则。'}
+}
 const filters=['全部状态','可导入','重复来源','不兼容','检测失败'].map(value=>({value,label:value}))
 const choices=[{value:'skip',label:'跳过'},{value:'update',label:'更新'},{value:'copy',label:'另存'}]
 const selected=computed(()=>rows.value.filter(r=>r.checked&&!r.error))
+const updateWarning=computed(()=>{
+  const ids=new Set<string>()
+  for(const row of selected.value){
+    if(row.action!=='update')continue
+    if(!row.targetId)return '请为「'+row.name+'」选择更新目标。'
+    if(ids.has(row.targetId))return '同一目标只能更新一次，请分别选择或另存。'
+    ids.add(row.targetId)
+  }
+  return ''
+})
+function targetOptions(row:RuleRow){
+  return (row.targets||[]).map(t=>({
+    value:t.id,label:t.id.slice(0,8)+' · '+t.name,
+    description:(t.enabled?'已启用':'已停用')+' · '+(t.allow_download?'已允许下载':'未允许下载')
+  }))
+}
+async function chooseAction(row:RuleRow,event:Event){
+  row.checked=row.action!=='skip'
+  if(row.action!=='update')return
+  const tr=(event.target as HTMLElement)?.closest('tr')
+  await nextTick()
+  tr?.nextElementSibling?.scrollIntoView({block:'nearest'})
+}
 const visible=computed(()=>rows.value.filter(r=>filter.value==='全部状态'||
   (filter.value==='可导入'&&!r.error&&!r.duplicate)||(filter.value==='重复来源'&&r.duplicate)||
   (filter.value==='不兼容'&&r.error)||(filter.value==='检测失败'&&r.test?.error)))
@@ -22,16 +70,21 @@ const checkable=computed(()=>visible.value.filter(r=>!r.error))
 const all=computed(()=>!!checkable.value.length&&checkable.value.every(r=>r.checked))
 function toggleAll(){const flag=!all.value;for(const r of checkable.value)r.checked=flag}
 function switchMode(next:keyof typeof tabs){
-  mode.value=next;rows.value=[];message.value=label.value='';filter.value='全部状态'
+  if(next===mode.value||busy.value)return
+  const change=()=>{
+    mode.value=next;rows.value=[];message.value=label.value='';filter.value='全部状态'
+  }
+  if(rows.value.length)askDiscard(change,true)
+  else change()
 }
-let cancelled=false
-onBeforeUnmount(()=>{cancelled=true})
+let cancelled=false,unmounted=false
+onBeforeUnmount(()=>{cancelled=unmounted=true})
 async function preview(){
   if(busy.value)return
   const files=Array.from(file.value?.files||[])
   if(mode.value==='files'&&!files.length)return
   if(file.value)file.value.value=''
-  cancelled=false;busy.value=true;message.value='';rows.value=[];filter.value='全部状态'
+  cancelled=false;busy.value=true;message.value='';rows.value=[];filter.value='全部状态';tested.value.clear();touched.value=false
   try{
     if(files.reduce((n,f)=>n+f.size,0)>4*1024*1024)throw Error('单批本地文件总量不能超过 4 MB。')
     const batch=mode.value==='files'?files:mode.value==='url'?links.value.trim().split(/\r?\n/).map(s=>s.trim()).filter(Boolean):[paste.value]
@@ -45,10 +98,11 @@ async function preview(){
         const list=await api<RuleRow[]>(base+'/preview',body)
         if(rows.value.length+list.length>500){message.value='单次最多 500 条，后续内容请分批导入。';break}
         for(const r of list){
-          const id=r.kind+'|'+String(r.rule?.bookSourceUrl||r.rule?.url||'').replace(/\/$/,'')
+          const id=r.kind+'|'+String(r.rule?.bookSourceUrl||r.rule?.url||'').replace(/\/+$/,'')
           if(!r.error&&seen.has(id))r.duplicate=true
           if(!r.error)seen.add(id)
-          rows.value.push({...r,index:rows.value.length+1,checked:!r.error&&!r.duplicate,action:'skip'})
+          rows.value.push({...r,index:rows.value.length+1,checked:!r.error&&!r.duplicate,action:'skip',
+            targetId:r.targets?.length===1?r.targets[0].id:''})
         }
       }catch(e){
         rows.value.push({index:rows.value.length+1,name:typeof input==='string'?tabs[mode.value]+' '+(i+1):input.name,
@@ -61,22 +115,31 @@ async function preview(){
 async function test(){
   if(testing.value){cancelled=true;return}
   testing.value=busy.value=true;cancelled=false
-  const list=selected.value
+  const list=selected.value,word=query.value.trim()
+  tested.value.clear();touched.value=true
   for(const [i,row] of list.entries()){
     if(cancelled)break
     message.value='正在检测 '+(i+1)+' / '+list.length+' · '+row.name
-    try{row.test=await api<SourceTest>(base+'/try',{query:query.value,rule:row.rule})}
+    try{row.test=await api<SourceTest>(base+'/try',{query:word,rule:row.rule})}
     catch(e){row.test={level:'failed',stage:'检测',error:friendlyError(e)}}
+    tested.value.add(row.index)
   }
   message.value=cancelled?'已停止后续检测。':'检测结束。可导入只表示格式兼容，实际阅读能力以检测结果为准。'
   testing.value=busy.value=false
 }
 async function apply(){
+  if(busy.value||!selected.value.length||updateWarning.value)return
   busy.value=true;message.value=''
   try{
-    const items=selected.value.map(r=>({rule:r.rule,action:r.action}))
-    const result=await api<{saved:string[];skipped:number}>(base+'/import',{generation:props.generation,items})
-    emit('back','已导入或更新 '+result.saved.length+' 条，跳过 '+result.skipped+' 条。新来源默认停用。')
+    // 重复行明确选择跳过时，即使同批前一行被取消勾选，也不要把它当成新来源。
+    const items=selected.value.filter(r=>!r.duplicate||r.action!=='skip').map(r=>({rule:r.rule,action:r.action,
+      ...(r.action==='update'?{target_id:r.targetId,target_revision:r.target_revision}:{})}))
+    const targets=items.flatMap(item=>item.target_id?[item.target_id]:[])
+    if(!props.comic&&targets.length&&!await impact.value?.confirm(targets))return
+    if(unmounted)return
+    const result=items.length?await api<{saved:string[];skipped:number}>(base+'/import',{generation:props.generation,items}):{saved:[],skipped:0}
+    const skipped=result.skipped+selected.value.length-items.length
+    emit('back','已导入或更新 '+result.saved.length+' 条，跳过 '+skipped+' 条。新来源默认停用。')
   }catch(e){message.value=friendlyError(e)}
   finally{busy.value=false}
 }
@@ -84,7 +147,7 @@ async function apply(){
 <template>
   <section class="ui online-page rule-import">
     <header class="online-head"><h1>批量导入{{comic?'漫画源':'书源'}}</h1>
-      <button :disabled="busy" @click="emit('back')"><ArrowLeft/>返回管理</button>
+      <button :disabled="busy" @click="requestSourceLeave(()=>emit('back'))"><ArrowLeft/>返回管理</button>
     </header>
     <nav class="rule-method" aria-label="导入方式">
       <button v-for="(title,id) in tabs" :key="id" :aria-current="id===mode?'page':undefined" :disabled="busy" @click="switchMode(id)">{{title}}</button>
@@ -97,15 +160,16 @@ async function apply(){
         <button :disabled="busy" @click="file?.click()"><Upload v-if="!rows.length"/>{{rows.length?'重新选择':'选择文件'}}</button>
       </template>
       <template v-else>
-        <textarea :disabled="busy" v-if="mode==='paste'" v-model="paste" spellcheck="false" aria-label="规则 JSON" placeholder="粘贴单条 JSON 对象或多条规则的 JSON 数组" @input="rows=[]"/>
-        <textarea v-else :disabled="busy" v-model="links" spellcheck="false" aria-label="规则链接" placeholder="每行一个公开 HTTPS JSON 链接，请勿填写私有订阅或带密钥的链接" @input="rows=[]"/>
-        <button :disabled="busy||!(mode==='paste'?paste.trim():links.trim())" @click="preview">读取规则</button>
+        <textarea ref="textInput" :disabled="busy" v-if="mode==='paste'" v-model="paste" spellcheck="false" aria-label="规则 JSON" placeholder="粘贴单条 JSON 对象或多条规则的 JSON 数组" @input="invalidate"/>
+        <textarea v-else ref="textInput" :disabled="busy" v-model="links" spellcheck="false" aria-label="规则链接" placeholder="每行一个公开 HTTPS JSON 链接，请勿填写私有订阅或带密钥的链接" @input="invalidate"/>
+        <button :disabled="busy||!(mode==='paste'?paste.trim():links.trim())" @click="preview">{{mode==='url'?'下载并读取规则':'读取规则'}}</button>
       </template>
     </div>
+    <small class="rule-hint">{{mode==='url'?'下载并读取时访问所填网址，请勿填写含密钥的链接。':mode==='paste'?'粘贴内容仅在本机预检。':'本地文件仅在本机预检。'}}检测时才连接规则中的阅读站点。</small>
     <p class="online-message" role="status" v-if="message">{{message}}</p>
     <div class="online-head">
       <strong>导入预览</strong><small>已选 {{selected.length}} 条</small>
-      <input v-if="rows.length" class="rule-query" v-model="query" aria-label="检测关键词" placeholder="检测关键词（选填）" maxlength="160">
+      <input v-if="rows.length" class="rule-query" :disabled="busy" v-model="query" aria-label="检测关键词" placeholder="检测关键词（选填）" maxlength="160">
       <AppSelect v-model="filter" label="预览状态" :options="filters"/>
       <button :disabled="!testing&&(busy||!selected.length)" @click="test">{{testing?'停止检测':'检测选中项'}}</button>
     </div>
@@ -114,26 +178,43 @@ async function apply(){
         <thead><tr><th><input type="checkbox" aria-label="选中可导入项" :checked="all" :disabled="busy||!checkable.length" @change="toggleAll"></th>
           <th>来源名称</th><th>类型</th><th>兼容性</th><th>检测结果</th><th>重复处理</th>
         </tr></thead>
-        <tbody><tr v-for="r in visible" :key="r.index">
+        <tbody><template v-for="r in visible" :key="r.index"><tr>
           <td><input type="checkbox" v-model="r.checked" :disabled="busy||!!r.error" :aria-label="'选择 '+r.name"></td>
           <td>{{r.name}}<small>{{r.host}}</small></td><td>{{r.kind?kindNames[r.kind]||r.kind:'—'}}</td>
           <td :class="r.error?'online-warning':'rule-ok'">{{r.error?'不兼容':'兼容'}}</td>
-          <td><template v-if="r.test">{{testLabels[r.test.level]}} · {{r.test.stage}}<small>{{r.test.error||r.test.sample}}</small></template>
+          <td><template v-if="r.test"><small v-if="touched&&!tested.has(r.index)">上次结果 · 本轮未测</small>{{testLabels[r.test.level]}} · {{r.test.stage}}<small>{{r.test.error||r.test.sample}}</small></template>
             <template v-else>{{r.error||(r.duplicate?'已存在（重复）':'可导入')}}</template>
           </td>
-          <td><AppSelect v-if="r.duplicate" v-model="r.action" :options="choices" label="重复处理" :disabled="busy" @change="r.checked=r.action!=='skip'"/><span v-else>—</span></td>
-        </tr></tbody>
+          <td><AppSelect v-if="r.duplicate" v-model="r.action" :options="r.targets?.length?choices:choices.filter(item=>item.value!=='update')" label="重复处理" :disabled="busy" @change="chooseAction(r,$event)"/><span v-else>—</span></td>
+        </tr>
+        <tr v-if="r.action==='update'" class="rule-target"><td colspan="6">
+          <div>
+            <strong>更新目标</strong>
+            <AppSelect v-if="(r.targets?.length||0)>1" :model-value="r.targetId||''" @update:model-value="r.targetId=$event"
+              :options="targetOptions(r)" label="更新目标" placeholder="选择要覆盖的副本" :disabled="busy"/>
+            <span v-else>{{targetOptions(r)[0]?.label}}</span>
+            <small>更新后该来源将停用，并重置下载授权和检测记录。</small>
+          </div>
+        </td></tr></template></tbody>
       </table>
       <p v-if="!visible.length" class="blank">没有匹配的规则</p>
     </div>
     <div v-else class="blank">
       <FileText/><h2>{{busy?'正在读取规则…':'读取后可逐条选择'}}</h2>
-      <p>支持公开 HTTPS、CSS、XPath 和基础 JSONPath。脚本、登录、解密及不完整的规则会列出具体原因。点击检测后才会访问对应站点。</p>
+      <p>支持公开 HTTPS、CSS、XPath 和基础 JSONPath。脚本、登录、解密及不完整的规则会列出具体原因。</p>
     </div>
-    <footer><small>新来源默认关闭，启用后可联网搜索。</small>
-      <button :disabled="busy" @click="emit('back')">取消</button>
-      <button class="primary" :disabled="busy||!selected.length" @click="apply">导入选中项</button>
+    <footer><small role="status">{{updateWarning||'新来源默认关闭，启用后可联网搜索。'}}</small>
+      <button :disabled="busy" @click="requestSourceLeave(()=>emit('back'))">取消</button>
+      <button class="primary" :disabled="busy||!selected.length||!!updateWarning" @click="apply">导入选中项</button>
     </footer>
+    <FollowImpact v-if="!comic" ref="impact"/>
+    <dialog ref="discard" class="ui new-work" aria-label="核对未完成的导入" @cancel.prevent="resolveDiscard(false)">
+      <section class="sheet">
+        <header class="sheet-top"><h2>{{switchPreview?'切换导入方式？':'放弃本次导入？'}}</h2></header>
+        <div class="sheet-body"><p>{{switchPreview?'切换后将清空当前预览和选择。':'尚未导入的规则、输入和选择将被清空。'}}</p></div>
+        <footer class="sheet-actions"><button autofocus @click="resolveDiscard(false)">留在此处</button><button @click="resolveDiscard(true)">{{switchPreview?'放弃预览并切换':'放弃并离开'}}</button></footer>
+      </section>
+    </dialog>
   </section>
 </template>
 <style scoped>
@@ -144,7 +225,8 @@ async function apply(){
 .rule-method{border-bottom:1px solid var(--ui-line);gap:28px}
 .rule-method button{border:none;padding:6px 0 13px;background:none;border-radius:0;border-bottom:2px solid transparent}
 .rule-method button[aria-current]{color:var(--ui-accent);border-bottom-color:currentColor}
-.rule-source{margin:20px 0 24px;background:var(--ui-surface);padding:12px 16px;border-radius:6px}
+.rule-hint{margin-bottom:12px;line-height:1.5}
+.rule-source{margin:14px 0 6px;background:var(--ui-surface);padding:12px 16px;border-radius:6px}
 .rule-source span{max-width:45%;overflow-wrap:anywhere}
 .rule-import .online-head .rule-query{width:170px}
 .rule-results{min-height:160px;overflow:auto;flex:1;border-top:1px solid var(--ui-line)}
@@ -153,6 +235,16 @@ async function apply(){
 .rule-results :is(th,td):first-child{width:42px;text-align:center}
 .rule-results th:nth-child(3){width:96px}.rule-results th:nth-child(4){width:84px}.rule-results th:last-child{width:115px}
 .rule-results .rule-ok{color:var(--ui-accent)}
-.rule-import footer{border-top:1px solid var(--ui-line);padding-top:16px;margin-top:auto}
+.rule-target td>div{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;text-align:left;overflow-wrap:anywhere}
+.rule-target td>div>:nth-child(2){flex:1 1 220px;min-width:0;max-width:100%}
+.rule-target strong{font-size:13px}
+.rule-target small{max-width:100%;white-space:normal}
+.rule-import>footer{border-top:1px solid var(--ui-line);padding-top:16px;margin-top:auto}
 .rule-import>.blank{flex:1}
+@media(max-height:680px){
+  .rule-import:has(.rule-target) .rule-source{margin:8px 0;padding:8px 12px}
+  .rule-import:has(.rule-target) .rule-source textarea{height:54px;min-height:54px}
+  .rule-target td>div{gap:6px 10px}
+  .rule-import:has(.rule-target) footer{padding-top:8px}
+}
 </style>

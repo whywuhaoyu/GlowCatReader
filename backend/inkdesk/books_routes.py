@@ -211,7 +211,7 @@ def register_routes(app, books):
         return books.sessions(book_id)
 
     @app.post('/api/books/{book_id}/state')
-    def state(book_id: str, request: m.State):
+    def state(book_id: str, request: m.LocalState):
         return books.save_state(book_id, request)
 
     @app.post('/api/books/{book_id}/update')
@@ -219,7 +219,7 @@ def register_routes(app, books):
         return books.update(book_id, request)
 
     @app.post('/api/books/{book_id}/bookmarks')
-    def bookmark(book_id: str, request: m.Bookmark):
+    def bookmark(book_id: str, request: m.LocalBookmark):
         return books.add_mark(book_id, request, 'bookmark')
 
     @app.post('/api/books/{book_id}/bookmarks/{mark_id}/delete')
@@ -228,11 +228,11 @@ def register_routes(app, books):
         return {'ok': True}
 
     @app.post('/api/books/{book_id}/annotations')
-    def annotation(book_id: str, request: m.Annotation):
+    def annotation(book_id: str, request: m.LocalAnnotation):
         return books.add_mark(book_id, request, 'annotation')
 
     @app.post('/api/books/{book_id}/annotations/{mark_id}/edit')
-    def annotation_edit(book_id: str, mark_id: str, request: m.AnnotationEdit):
+    def annotation_edit(book_id: str, mark_id: str, request: m.AnnotationEdit | m.PdfAnchorEdit):
         return books.edit_annotation(book_id, mark_id, request)
 
     @app.post('/api/books/{book_id}/annotations/{mark_id}/delete')

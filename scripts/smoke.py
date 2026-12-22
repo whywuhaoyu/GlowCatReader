@@ -1,6 +1,8 @@
 """在全新的演示目录检查发行包内的本机服务和前端。"""
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
+from io import BytesIO
+from zipfile import ZipFile
 import argparse
 import json
 import os
@@ -12,6 +14,41 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 APP = 'GlowCatReader'
 HTTP = build_opener(ProxyHandler({}))
+
+
+def epub_sample(folder: Path):
+    """同一个资源在首章出现十二次。坏章后放置可检索的 UTF-16 末章。"""
+    from PIL import Image
+    image = BytesIO()
+    Image.new('RGB', (800, 960), '#ddeeff').save(image, 'PNG')
+    with ZipFile(folder / '图册.epub', 'x') as archive:
+        archive.writestr('mimetype', 'application/epub+zip')
+        archive.writestr('META-INF/container.xml', '<container><rootfile full-path="book.opf"/></container>')
+        manifest = ''.join(f'<item id="c{i}" href="{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(3))
+        spine = ''.join(f'<itemref idref="c{i}"/>' for i in range(3))
+        archive.writestr('book.opf', f'<package><manifest>{manifest}</manifest><spine>{spine}</spine></package>')
+        archive.writestr('0.xhtml', '<p><img src="image.png"/></p>\n' * 12)
+        archive.writestr('image.png', image.getvalue())
+        archive.writestr('1.xhtml', b'<p>\xff</p>')
+        archive.writestr('2.xhtml', '<h1>最后一篇</h1><p>夏日长风</p>'.encode('utf-16'))
+
+
+def reader_sample(folder: Path):
+    body = '猫' * 199_998 + '春夏秋冬'
+    (folder / '长行.txt').write_bytes(body.encode())
+    with ZipFile(folder / '分节.epub', 'x') as archive:
+        archive.writestr('mimetype', 'application/epub+zip')
+        archive.writestr('META-INF/container.xml', '<container><rootfile full-path="book.opf"/></container>')
+        archive.writestr('book.opf', '<package><manifest>'
+                         '<item id="n" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+                         '<item id="c" href="0.xhtml" media-type="application/xhtml+xml"/>'
+                         '</manifest><spine><itemref idref="c"/></spine></package>')
+        archive.writestr('toc.xhtml', '<html xmlns:epub="http://www.idpf.org/2007/ops"><nav epub:type="toc">'
+                         '<ol><li><a href="0.xhtml">春雨</a><ol><li><a href="0.xhtml#雪">冬雪</a></li></ol></li></ol>'
+                         '</nav></html>')
+        archive.writestr('0.xhtml', '<h1>第一节</h1><p><a href="#雪">去冬雪</a></p>' + '<p>一行😺</p>\r\n' * 45 +
+                         '<aside id="雪"><p>目标</p><table><tr><th colspan="2">日程</th></tr>'
+                         '<tr><td>上</td><td>下</td></tr></table></aside>' + '<p>轮廓</p>' * 50)
 
 
 def check(stage: Path, data: Path):
@@ -31,7 +68,7 @@ def check(stage: Path, data: Path):
         with HTTP.open(request, timeout=8) as resp:
             return json.load(resp)
 
-    def launch(folder, demo=False):
+    def launch(folder, demo=False, recovery=False, continuity=False, comic=False, reader=False):
         if demo:
             subprocess.run([sys.executable, str(ROOT / 'scripts/demo.py'), str(folder)], check=True,
                            env={**os.environ, 'PYTHONPATH': str(ROOT / 'backend')})
@@ -52,7 +89,9 @@ def check(stage: Path, data: Path):
                 break
             if not connected:
                 raise RuntimeError('本机服务启动超时或已退出')
-            assert query('/api/bootstrap')['generation']
+            info = query('/api/bootstrap')
+            if not info.get('generation') or Path(info['data_root']).resolve() != folder.resolve():
+                raise RuntimeError('启动书库与本次独立测试目录不一致')
             assets = stage / 'backend' / '_internal' / 'inkdesk' / 'web' / 'assets'
             workers = list(assets.glob('pdf.worker*.mjs'))
             if len(workers) != 1:
@@ -60,7 +99,16 @@ def check(stage: Path, data: Path):
             with HTTP.open(origin + '/assets/' + workers[0].name, timeout=8) as module:
                 if module.headers.get_content_type() != 'text/javascript' or module.read() != workers[0].read_bytes():
                     raise RuntimeError('阅读模块响应类型或文件内容不正确')
-            if demo:
+            if continuity:
+                epub_sample(folder)
+            if reader:
+                reader_sample(folder)
+            if recovery or continuity or comic or reader:
+                check_script = ('reader_reliability.cjs' if reader else 'comic_continuity.cjs' if comic else
+                                'reading_continuity.cjs' if continuity else 'recovery.cjs')
+                subprocess.run(['node', str(ROOT / 'frontend/tests' / check_script), origin, str(folder)],
+                               timeout=120, check=True)
+            elif demo:
                 samples = []
                 for number in range(1, 9):
                     source = data / f'短篇 {number}.txt'
@@ -80,7 +128,11 @@ def check(stage: Path, data: Path):
     data = data.resolve()
     data.mkdir(parents=True, exist_ok=False)
     launch(data / 'empty')
+    launch(data / 'comic', comic=True)
+    launch(data / 'reader', reader=True)
     launch(data / 'demo', True)
+    launch(data / 'recovery', demo=True, recovery=True)
+    launch(data / 'continuity', demo=True, continuity=True)
 
 
 if __name__ == '__main__':

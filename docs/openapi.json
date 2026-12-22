@@ -2,24 +2,64 @@
   "openapi": "3.1.0",
   "info": {
     "title": "光猫阅读本机接口",
-    "version": "0.2.1"
+    "version": "0.2.2"
   },
   "paths": {
-    "/api/workbench/writing/projects": {
+    "/api/health": {
       "get": {
-        "summary": "Projects",
-        "operationId": "projects_api_workbench_writing_projects_get",
+        "summary": "Health",
+        "operationId": "health_api_health_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Project"
-                  },
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/writing/projects": {
+      "get": {
+        "summary": "Projects",
+        "operationId": "projects_api_workbench_writing_projects_get",
+        "parameters": [
+          {
+            "name": "catalog",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Catalog"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
                   "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectSummary"
+                  },
                   "title": "Response Projects Api Workbench Writing Projects Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -30,14 +70,14 @@
         "summary": "Create",
         "operationId": "create_api_workbench_writing_projects_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProjectCreate"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -347,7 +387,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Project"
+                  "$ref": "#/components/schemas/ChapterSaved"
                 }
               }
             }
@@ -510,6 +550,127 @@
                     "$ref": "#/components/schemas/ChapterRevision"
                   },
                   "title": "Response Chapter Revisions Api Workbench Writing Projects  Project Id  Chapters  Chapter Id  Revisions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}/revisions/page": {
+      "get": {
+        "summary": "Chapter Revision Page",
+        "operationId": "chapter_revision_page_api_workbench_writing_projects__project_id__chapters__chapter_id__revisions_page_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "chapter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chapter Id"
+            }
+          },
+          {
+            "name": "before_revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/writing/projects/{project_id}/chapters/{chapter_id}/revisions/{revision}": {
+      "get": {
+        "summary": "Chapter Revision",
+        "operationId": "chapter_revision_api_workbench_writing_projects__project_id__chapters__chapter_id__revisions__revision__get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "chapter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chapter Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChapterRevision"
                 }
               }
             }
@@ -756,6 +917,55 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PreparationApply"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/writing/projects/{project_id}/preparation/undo": {
+      "post": {
+        "summary": "Preparation Undo",
+        "operationId": "preparation_undo_api_workbench_writing_projects__project_id__preparation_undo_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreparationUndo"
               }
             }
           }
@@ -4396,7 +4606,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/State"
+                "$ref": "#/components/schemas/LocalState"
               }
             }
           }
@@ -4490,7 +4700,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/inkdesk__books_models__Bookmark"
+                "$ref": "#/components/schemas/LocalBookmark"
               }
             }
           }
@@ -4593,7 +4803,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/inkdesk__books_models__Annotation"
+                "$ref": "#/components/schemas/LocalAnnotation"
               }
             }
           }
@@ -4649,7 +4859,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AnnotationEdit"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AnnotationEdit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PdfAnchorEdit"
+                  }
+                ],
+                "title": "Request"
               }
             }
           }
@@ -7405,7 +7623,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/inkdesk__books_models__Write"
+                "$ref": "#/components/schemas/Finish"
               }
             }
           }
@@ -7687,7 +7905,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/inkdesk__online_routes__Bookmark"
+                "$ref": "#/components/schemas/Bookmark"
               }
             }
           }
@@ -7734,7 +7952,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/inkdesk__online_routes__Annotation"
+                "$ref": "#/components/schemas/Annotation-Input"
               }
             }
           }
@@ -7886,24 +8104,6 @@
         }
       }
     },
-    "/api/health": {
-      "get": {
-        "summary": "Health",
-        "operationId": "health_api_health_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Health"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/bootstrap": {
       "get": {
         "summary": "Bootstrap",
@@ -7942,9 +8142,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "type": "object",
-                "title": "Payload"
+                "$ref": "#/components/schemas/PreferenceWrite"
               }
             }
           },
@@ -8377,6 +8575,64 @@
           "owned"
         ],
         "title": "AiStatus"
+      },
+      "Annotation-Input": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "chapter": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Chapter"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset"
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Quote"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 100000,
+            "title": "Body",
+            "default": ""
+          },
+          "chapter_id": {
+            "type": "string",
+            "title": "Chapter Id",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "chapter",
+          "offset",
+          "quote"
+        ],
+        "title": "Annotation"
       },
       "Annotation-Output": {
         "properties": {
@@ -8837,6 +9093,51 @@
         ],
         "title": "BookIds"
       },
+      "Bookmark": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "chapter": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Chapter"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Title",
+            "default": ""
+          },
+          "chapter_id": {
+            "type": "string",
+            "title": "Chapter Id",
+            "default": ""
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Quote",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "chapter",
+          "offset"
+        ],
+        "title": "Bookmark"
+      },
       "Category": {
         "properties": {
           "id": {
@@ -9293,6 +9594,11 @@
             "maxLength": 2000,
             "title": "Hook",
             "default": ""
+          },
+          "exclude_characters": {
+            "type": "boolean",
+            "title": "Exclude Characters",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -9311,6 +9617,17 @@
           "body": {
             "type": "string",
             "title": "Body"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
           }
         },
         "additionalProperties": false,
@@ -9321,12 +9638,127 @@
         ],
         "title": "ChapterRevision"
       },
+      "ChapterSaved": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "saved_revision": {
+            "type": "integer",
+            "title": "Saved Revision"
+          },
+          "chapter": {
+            "$ref": "#/components/schemas/Chapter"
+          },
+          "plan_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Title"
+          },
+          "can_undo_preparation": {
+            "type": "boolean",
+            "title": "Can Undo Preparation"
+          },
+          "stale_reviews": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stale Reviews"
+          },
+          "stale_confirmations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stale Confirmations"
+          },
+          "stale_facts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stale Facts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_id",
+          "revision",
+          "updated_at",
+          "saved_revision",
+          "chapter",
+          "can_undo_preparation",
+          "stale_reviews",
+          "stale_confirmations",
+          "stale_facts"
+        ],
+        "title": "ChapterSaved"
+      },
+      "ChapterSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "words": {
+            "type": "integer",
+            "title": "Words"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "updated_at",
+          "words"
+        ],
+        "title": "ChapterSummary"
+      },
       "ChapterUpdate": {
         "properties": {
           "generation": {
             "type": "string",
             "minLength": 1,
             "title": "Generation"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
           },
           "expected_revision": {
             "type": "integer",
@@ -9910,6 +10342,29 @@
         ],
         "title": "FileAction"
       },
+      "Finish": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "catalog_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Catalog Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "catalog_id"
+        ],
+        "title": "Finish"
+      },
       "Follow": {
         "properties": {
           "generation": {
@@ -10429,6 +10884,35 @@
         ],
         "title": "HistoryRecord"
       },
+      "ImageAnchor": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Index"
+          },
+          "y": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Y"
+          },
+          "scroll": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Scroll"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index",
+          "y",
+          "scroll"
+        ],
+        "title": "ImageAnchor"
+      },
       "Import": {
         "properties": {
           "generation": {
@@ -10614,6 +11098,242 @@
           "status"
         ],
         "title": "KnowledgeBase"
+      },
+      "LocalAnnotation": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "chapter": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Chapter"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset"
+          },
+          "quote": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Quote"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 100000,
+            "title": "Body",
+            "default": ""
+          },
+          "pdf_anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PdfAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "chapter",
+          "offset",
+          "quote"
+        ],
+        "title": "LocalAnnotation"
+      },
+      "LocalBookmark": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "chapter": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Chapter"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Title",
+            "default": ""
+          },
+          "image_anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "chapter",
+          "offset"
+        ],
+        "title": "LocalBookmark"
+      },
+      "LocalState": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "chapter": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Chapter",
+            "default": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset",
+            "default": 0
+          },
+          "chapter_length": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "minimum": 0.0,
+            "title": "Chapter Length",
+            "default": 0
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "default": 1
+          },
+          "zoom": {
+            "type": "number",
+            "maximum": 4.0,
+            "minimum": 0.25,
+            "title": "Zoom",
+            "default": 1
+          },
+          "scroll": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Scroll",
+            "default": 0
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Duration Seconds",
+            "default": 0
+          },
+          "active_seconds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "maximum": 253402214399.0,
+                  "minimum": 0.0
+                },
+                "type": "array",
+                "maxItems": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Seconds"
+          },
+          "base_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Revision"
+          },
+          "pdf_y": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Y"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation"
+        ],
+        "title": "LocalState"
       },
       "ManualReview": {
         "properties": {
@@ -11152,6 +11872,59 @@
         ],
         "title": "Paths"
       },
+      "PdfAnchor": {
+        "properties": {
+          "occurrence": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Occurrence"
+          },
+          "before": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Before"
+          },
+          "after": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "After"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "occurrence",
+          "before",
+          "after"
+        ],
+        "title": "PdfAnchor"
+      },
+      "PdfAnchorEdit": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Offset"
+          },
+          "pdf_anchor": {
+            "$ref": "#/components/schemas/PdfAnchor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "offset",
+          "pdf_anchor"
+        ],
+        "title": "PdfAnchorEdit"
+      },
       "Position": {
         "properties": {
           "generation": {
@@ -11254,6 +12027,28 @@
         ],
         "title": "Position"
       },
+      "PreferenceWrite": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "items": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "items"
+        ],
+        "title": "PreferenceWrite"
+      },
       "PreparationApply": {
         "properties": {
           "generation": {
@@ -11279,7 +12074,12 @@
             "title": "Expected Revision"
           },
           "candidate": {
-            "$ref": "#/components/schemas/PreparationCandidate"
+            "$ref": "#/components/schemas/PreparationResult"
+          },
+          "replace_missing": {
+            "type": "boolean",
+            "title": "Replace Missing",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -11375,8 +12175,80 @@
         ],
         "title": "PreparationGenerate"
       },
+      "PreparationResult": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Goal"
+          },
+          "setting": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Setting"
+          },
+          "character_cards": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterCard"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Character Cards"
+          },
+          "chapter_plans": {
+            "items": {
+              "$ref": "#/components/schemas/ChapterPlan"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Chapter Plans"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "goal",
+          "setting",
+          "character_cards",
+          "chapter_plans"
+        ],
+        "title": "PreparationResult"
+      },
+      "PreparationUndo": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "request_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Request Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "request_id",
+          "expected_revision"
+        ],
+        "title": "PreparationUndo"
+      },
       "Project": {
         "properties": {
+          "can_undo_preparation": {
+            "type": "boolean",
+            "title": "Can Undo Preparation",
+            "default": false
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -11523,6 +12395,64 @@
           "title"
         ],
         "title": "ProjectCreate"
+      },
+      "ProjectSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "setting": {
+            "type": "string",
+            "title": "Setting"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "chapter_count": {
+            "type": "integer",
+            "title": "Chapter Count"
+          },
+          "chapters": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ChapterSummary"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "goal",
+          "setting",
+          "updated_at",
+          "revision",
+          "chapter_count"
+        ],
+        "title": "ProjectSummary"
       },
       "ProjectUpdate": {
         "properties": {
@@ -11920,6 +12850,16 @@
           "writing_chapter_id": {
             "type": "string",
             "title": "Writing Chapter Id",
+            "default": ""
+          },
+          "writing_operation": {
+            "type": "string",
+            "enum": [
+              "",
+              "draft",
+              "rewrite"
+            ],
+            "title": "Writing Operation",
             "default": ""
           },
           "writing_chapter_revision": {
@@ -12634,6 +13574,19 @@
           "fingerprint": {
             "type": "string",
             "title": "Fingerprint"
+          },
+          "confirmation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation"
           }
         },
         "additionalProperties": false,
@@ -12650,6 +13603,26 @@
           "comic_download_files": {
             "type": "integer",
             "title": "Comic Download Files",
+            "default": 0
+          },
+          "comic_download_pages": {
+            "type": "integer",
+            "title": "Comic Download Pages",
+            "default": 0
+          },
+          "comic_archive_files": {
+            "type": "integer",
+            "title": "Comic Archive Files",
+            "default": 0
+          },
+          "comic_partial_pages": {
+            "type": "integer",
+            "title": "Comic Partial Pages",
+            "default": 0
+          },
+          "comic_missing_pages": {
+            "type": "integer",
+            "title": "Comic Missing Pages",
             "default": 0
           },
           "comic_linked_chapters": {
@@ -12792,6 +13765,30 @@
             "title": "Offset",
             "default": 0
           },
+          "end_offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Offset"
+          },
+          "chapter_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Revision"
+          },
           "resolution": {
             "type": "string",
             "enum": [
@@ -12889,6 +13886,63 @@
           "saved_at"
         ],
         "title": "ReviewedVersion"
+      },
+      "RevisionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RevisionSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "has_more"
+        ],
+        "title": "RevisionPage"
+      },
+      "RevisionSummary": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "preview": {
+            "type": "string",
+            "title": "Preview"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "preview"
+        ],
+        "title": "RevisionSummary"
       },
       "Scan": {
         "properties": {
@@ -13014,6 +14068,18 @@
             ],
             "title": "Action",
             "default": "skip"
+          },
+          "target_id": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Target Id",
+            "default": ""
+          },
+          "target_revision": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Target Revision",
+            "default": ""
           }
         },
         "type": "object",
@@ -13281,93 +14347,6 @@
         ],
         "title": "SourceLink"
       },
-      "State": {
-        "properties": {
-          "generation": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Generation"
-          },
-          "request_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Request Id"
-          },
-          "chapter": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Chapter",
-            "default": 0
-          },
-          "offset": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Offset",
-            "default": 0
-          },
-          "chapter_length": {
-            "type": "integer",
-            "maximum": 100000000.0,
-            "minimum": 0.0,
-            "title": "Chapter Length",
-            "default": 0
-          },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id"
-          },
-          "page": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Page",
-            "default": 1
-          },
-          "zoom": {
-            "type": "number",
-            "maximum": 4.0,
-            "minimum": 0.25,
-            "title": "Zoom",
-            "default": 1
-          },
-          "scroll": {
-            "type": "number",
-            "minimum": 0.0,
-            "title": "Scroll",
-            "default": 0
-          },
-          "duration_seconds": {
-            "type": "integer",
-            "maximum": 60.0,
-            "minimum": 0.0,
-            "title": "Duration Seconds",
-            "default": 0
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "generation"
-        ],
-        "title": "State"
-      },
       "Trial": {
         "properties": {
           "rule": {
@@ -13615,6 +14594,30 @@
             "type": "string",
             "title": "Created At",
             "default": ""
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "end_offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Offset"
           }
         },
         "additionalProperties": false,
@@ -13626,95 +14629,21 @@
         ],
         "title": "WritingReference"
       },
-      "inkdesk__books_models__Annotation": {
+      "inkdesk__books_models__ImportItem": {
         "properties": {
-          "generation": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Generation"
-          },
-          "request_id": {
+          "repair_id": {
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+                "maxLength": 100,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Request Id"
+            "title": "Repair Id"
           },
-          "chapter": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Chapter"
-          },
-          "offset": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Offset"
-          },
-          "quote": {
-            "type": "string",
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Quote"
-          },
-          "body": {
-            "type": "string",
-            "maxLength": 100000,
-            "title": "Body",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "generation",
-          "chapter",
-          "offset",
-          "quote"
-        ],
-        "title": "Annotation"
-      },
-      "inkdesk__books_models__Bookmark": {
-        "properties": {
-          "generation": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Generation"
-          },
-          "chapter": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Chapter"
-          },
-          "offset": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Offset"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Title",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "generation",
-          "chapter",
-          "offset"
-        ],
-        "title": "Bookmark"
-      },
-      "inkdesk__books_models__ImportItem": {
-        "properties": {
           "path": {
             "type": "string",
             "maxLength": 32767,
@@ -13972,109 +14901,6 @@
           "generation"
         ],
         "title": "Write"
-      },
-      "inkdesk__online_routes__Annotation": {
-        "properties": {
-          "generation": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Generation"
-          },
-          "request_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Request Id"
-          },
-          "chapter": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Chapter"
-          },
-          "offset": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Offset"
-          },
-          "quote": {
-            "type": "string",
-            "maxLength": 20000,
-            "minLength": 1,
-            "title": "Quote"
-          },
-          "body": {
-            "type": "string",
-            "maxLength": 100000,
-            "title": "Body",
-            "default": ""
-          },
-          "chapter_id": {
-            "type": "string",
-            "title": "Chapter Id",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "generation",
-          "chapter",
-          "offset",
-          "quote"
-        ],
-        "title": "Annotation"
-      },
-      "inkdesk__online_routes__Bookmark": {
-        "properties": {
-          "generation": {
-            "type": "string",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Generation"
-          },
-          "chapter": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Chapter"
-          },
-          "offset": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Offset"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Title",
-            "default": ""
-          },
-          "chapter_id": {
-            "type": "string",
-            "title": "Chapter Id",
-            "default": ""
-          },
-          "quote": {
-            "type": "string",
-            "maxLength": 40,
-            "title": "Quote",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "generation",
-          "chapter",
-          "offset"
-        ],
-        "title": "Bookmark"
       },
       "inkdesk__online_routes__Update": {
         "properties": {

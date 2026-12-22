@@ -6,7 +6,7 @@ import AppSelect from './AppSelect.vue'
 import ComicNetwork from './ComicNetwork.vue'
 
 type Chapter={id:string;title:string;position:number;page_count:number;is_read:boolean;downloaded:boolean;is_new:boolean;source:string}
-const props=defineProps<{comic:any}>()
+const props=defineProps<{comic:any;generation:string}>()
 const emit=defineEmits<{back:[];read:[chapter?:string,page?:number,offset?:number];edit:[];rescan:[];relink:[];refresh:[];notice:[text:string]}>()
 const tabs=['章节目录','书签','阅读记录','文件信息']
 const chapterList=computed<Chapter[]>(()=>props.comic.chapters||[])
@@ -141,7 +141,7 @@ function favorite(){void post('edit',{ids:[props.comic.id],favorite:!props.comic
 function mark(read:boolean,through=false){
   const chapters=[...selected.value]
   if(!chapters.length||through&&chapters.length!==1)return
-  void post('chapters/mark',{id:props.comic.id,chapters,read,through},through?'已将本话及之前章节标为已读':read?'已标为已读':'已标为未读')
+  void post('chapters/mark',{generation:props.generation,id:props.comic.id,chapters,read,through},through?'已将本话及之前章节标为已读':read?'已标为已读':'已标为未读')
 }
 function date(value:string){return value?new Date(value).toLocaleString('zh-CN',{hour12:false}):'暂无'}
 watch([query,status],()=>{
@@ -187,7 +187,7 @@ onMounted(positionCurrent)
           <span v-if="current" :title="current.title">上次读到 <b>{{current.title}}</b></span>
           <small v-if="current">第 {{(comic.progress?.page??0)+1}} 页</small>
           <span v-if="latest.id!==current?.id" :title="latest.title">最新 {{latest.title}}</span>
-          <small>{{nextUnread?'还有 '+(chapterList.length-countRead)+' 话未读':comic.completed===1||comic.completed==null&&offline?'已看完':'已追平'}}</small>
+          <small>{{nextUnread?'还有 '+(chapterList.length-countRead)+' 话未读':comic.status==='reading'?'在看 · 各话均有已读标记':comic.completed===1||comic.completed==null&&offline?'已看完':'已追平'}}</small>
         </div>
         <strong v-if="comic.requires_relink" role="status">原位置需要重新确认，请重新定位漫画目录</strong>
         <div class="cd-tools">

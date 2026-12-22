@@ -1,5 +1,6 @@
 const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
+const {checkPageEdge,rejectBrokenEdges} = require('./reader_edge.cjs')
 
 async function test() {
   const origin = process.argv[2]
@@ -10,6 +11,9 @@ async function test() {
     const problems = []
     page.setDefaultTimeout(10000)
     page.on('pageerror', error => problems.push(error.message))
+    page.on('console', message => {
+      if (/Failed to resolve component: ArrowRight/.test(message.text())) problems.push('管理漫画图标未解析')
+    })
     await page.route('**/*', route => {
       const url = new URL(route.request().url())
       if (url.origin === origin || ['data:', 'blob:'].includes(url.protocol)) return route.continue()
@@ -28,16 +32,23 @@ async function test() {
     await page.locator('.nav-rail .brand img').evaluate(icon => icon.decode())
     const lead = page.locator('.ink-lead')
     assert.equal(await lead.locator('h2').innerText(), '雾港来信')
+    const readingLabels = page.locator('.ink-row-books .reading-label')
+    await readingLabels.first().waitFor()
+    for (const width of [831, 1020, 1022, 1160, 1280]) {
+      await page.setViewportSize({ width, height: 720 })
+      assert(await readingLabels.evaluateAll(labels => labels.length > 0 && labels.every(el => {
+        const status = el.lastElementChild
+        return getComputedStyle(status).whiteSpace === 'nowrap' &&
+          status.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1 &&
+          el.scrollWidth <= el.clientWidth + 1
+      })))
+    }
     await click('继续阅读')
     await page.locator('.book-chapter').waitFor()
-    const pageEdge = () => page.locator('.book-reading-surface').evaluate(node => {
-      const edge = getComputedStyle(node, '::before')
-      return [edge.borderLeftWidth, edge.borderRightWidth, edge.borderLeftColor, edge.boxShadow, edge.width, edge.boxSizing]
-    })
-    const [left, right, line, shadow, width, sizing] = await pageEdge()
-    assert.deepEqual([left, right, width, sizing], ['1px', '1px', '848px', 'content-box'])
-    assert.notEqual(line, 'rgba(0, 0, 0, 0)')
-    assert.notEqual(shadow, 'none')
+    const edgeOptions = {engine:'Edge headless',theme:'浅色'}
+    const lightEdge = await checkPageEdge(page, edgeOptions)
+    assert.equal(lightEdge.width, 848)
+    await rejectBrokenEdges(page, edgeOptions)
     assert.equal(await page.locator('.book-chapter h1').innerText(), '第7章 灯塔')
     await page.locator('.book-paper').first().click()
     await click('下一章')
@@ -47,7 +58,8 @@ async function test() {
     const edgeToggle = page.getByRole('checkbox', { name: '书页阴影' })
     assert(await edgeToggle.isChecked())
     await click('黑夜')
-    assert.notEqual((await pageEdge())[2], line)
+    const nightEdge = await checkPageEdge(page, {...edgeOptions,theme:'黑夜'})
+    assert.notEqual(nightEdge.expectedColor, lightEdge.expectedColor)
     // 1366 × 1.25 的最后一列只有半个物理像素，书架浅色底不能透过阅读页。
     await page.setViewportSize({ width: 1366, height: 768 })
     const paper = await page.locator('.book-reader').evaluate(node => {
@@ -58,9 +70,9 @@ async function test() {
     assert.deepEqual(paper, [0, 0, 1366, 768, 'rgb(35, 38, 36)', 'fixed'])
     await page.setViewportSize({ width: 1280, height: 720 })
     await edgeToggle.uncheck()
-    assert.equal((await pageEdge())[3], 'none')
+    await checkPageEdge(page, {...edgeOptions,theme:'黑夜',shadow:false})
     await edgeToggle.check()
-    assert.notEqual((await pageEdge())[3], 'none')
+    await checkPageEdge(page, {...edgeOptions,theme:'黑夜'})
     await click('收起排版')
     await page.mouse.move(480, 5)
     await click('返回书架')
@@ -689,10 +701,29 @@ async function test() {
     assert(original.includes('潮线'))
     const draft = original + '\n她把车票折起来，放进信封。'
     await chapter.fill(draft)
+    // 真实提交后丢弃应答。核对应使用原回执，浏览器不额外保留整章。
+    await page.route('**/writing/projects/*/chapters/*', async route => {
+      const response = await route.fetch()
+      assert(response.ok())
+      await route.abort()
+    }, { times: 1 })
     await click('保存正文')
+    await button('核对并重试原请求').waitFor()
+    assert(!await page.evaluate(() => JSON.stringify(localStorage).includes('她把车票折起来')))
+    await click('核对并重试原请求')
     await page.getByText(/^正文已保存。/).waitFor()
+    await page.locator('.writing-editor-header').filter({ hasText: '正文修订 1' }).waitFor()
     await reload()
     await page.locator('.ink-home .ink-return').filter({ hasText: '风走过的地方' }).click()
+    assert.equal(await chapter.inputValue(), draft)
+    // 模拟单条受损修订。关闭详情不能把空占位当成空白修订覆盖编辑器。
+    await page.route('**/chapters/*/revisions/page', route => route.fulfill({
+      json: { items: [{ revision: 0, preview: '', error: '原件与保存时的内容不一致，请核对备份。' }], total: 1, has_more: false }
+    }), { times: 1 })
+    await click('历史')
+    await page.locator('.writing-history-preview').filter({ hasText: '不一致' }).waitFor()
+    assert(await button('放入编辑器').isDisabled())
+    await page.locator('.writing-dialog').getByRole('button', { name: '取消' }).click()
     assert.equal(await chapter.inputValue(), draft)
     await click('历史')
     await click('放入编辑器')
@@ -701,6 +732,15 @@ async function test() {
     await page.getByText(/^正文已保存。/).waitFor()
     await reload()
     await click('设置')
+    await click('外观')
+    const manageComics = button('管理漫画')
+    assert.equal(await manageComics.locator('svg[aria-hidden=true]').count(), 1)
+    assert.equal(await manageComics.locator('arrowright').count(), 0)
+    await manageComics.press('Enter')
+    await page.locator('.cm-grid').waitFor()
+    await click('设置')
+    await click('外观')
+    assert.equal(await manageComics.locator('svg').count(), 1)
     await click('阅读与写作助手')
     await click('在线模型')
     const modelName = page.getByLabel('模型名称', { exact: true })
@@ -717,7 +757,7 @@ async function test() {
     await modelGuard.getByRole('button', { name: '继续编辑' }).click()
     await click('数据与备份')
     await modelGuard.getByRole('button', { name: '放弃修改并离开' }).click()
-    await click('创建完整备份')
+    await click('创建备份')
     await button('核对并恢复').waitFor({ timeout: 30000 })
     assert.doesNotMatch(await page.locator('.archive-table').innerText(), /无时间记录|Invalid Date/)
     const restoreDialog = page.getByRole('dialog', { name: '恢复备份' })
@@ -729,6 +769,7 @@ async function test() {
     assert(await button('核对并恢复').evaluate(focused))
     await button('核对并恢复').press('Enter')
     await page.getByText('离线漫画共 0 页', { exact: true }).waitFor({ timeout: 30000 })
+    assert.match(await restoreDialog.innerText(), /下载文件 0 份/)
     assert.match(await restoreDialog.innerText(), /解压后/)
     await click('确认恢复备份')
     await button('继续看漫画').waitFor({ timeout: 30000 })
@@ -737,8 +778,7 @@ async function test() {
     assert.equal(await lead.locator('h2').innerText(), '归岸')
     await click(/^雾港来信/)
     await page.getByText(/第8章 返航/).first().waitFor()
-    assert.notEqual((await pageEdge())[3], 'none')
-    assert.notEqual((await pageEdge())[2], line)
+    await checkPageEdge(page, {...edgeOptions,theme:'黑夜'})
 
     // 只调整本次书架响应中的两个书名，使用演示库原有文件与真实摘要。
     await page.route(origin + '/api/books', async route => {
@@ -813,6 +853,26 @@ async function test() {
       const site = page.locator('.source-manager tbody tr').filter({ hasText: sample.bookSourceName })
       await site.getByRole('button', { name: '启用', exact: true }).waitFor()
       await site.getByRole('button', { name: '确认授权', exact: true }).waitFor()
+      const duplicate = async (name, action) => {
+        await click('批量导入')
+        await click('粘贴文本')
+        await field('规则 JSON').fill(JSON.stringify({ ...sample, bookSourceName: name }))
+        await click('读取规则')
+        await preview.getByRole('combobox', { name: '重复处理' }).click()
+        await page.getByRole('option', { name: action, exact: true }).click()
+      }
+      await duplicate('同址副本乙', '另存')
+      await click('导入选中项')
+      const rowsWith = name => page.locator('.source-manager tbody tr').filter({ hasText: name })
+      await rowsWith('同址副本乙').waitFor()
+      await duplicate('仅更新乙', '更新')
+      assert(await button('导入选中项').isDisabled())
+      await preview.getByRole('combobox', { name: '更新目标' }).click()
+      await page.getByRole('option', { name: /同址副本乙/ }).click()
+      await click('导入选中项')
+      await rowsWith('仅更新乙').waitFor()
+      assert.equal(await rowsWith('同址副本乙').count(), 0)
+      assert.equal(await site.count(), 1)
     }
     await verifyImport(novelRule, comicRule, false)
     await page.locator('.nav-rail').getByRole('button', { name: '漫画', exact: true }).click()

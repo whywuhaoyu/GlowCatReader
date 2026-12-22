@@ -57,5 +57,25 @@ jobs:
           "STAGE=$($package.Substring(8))" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: 空库启动与浏览器操作
         run: python scripts/smoke.py "$env:STAGE" "$PWD\build\smoke"
-      - name: 复核文件清单与压缩内容
-        run: python scripts/package.py "$env:STAGE" "$PWD\build\release"
+      - name: 原生窗口、官网层级和关闭检查
+        run: |
+          foreach ($scale in @('1', '1.25', '1.5')) {
+            python scripts/native_platform_smoke.py "$env:STAGE" "$PWD\build\native-$scale" --scale $scale
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: 校验便携包并编译 NSIS 3 安装器
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path -LiteralPath $compiler)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $version = & $compiler /VERSION
+          if ($LASTEXITCODE -or $version -notmatch '^v?3\.') { throw '需要 NSIS 3' }
+          Write-Output "NSIS $version"
+          python scripts/package.py "$env:STAGE" "$PWD\build\release" --makensis $compiler
+      - name: 静默新装、原位升级及异常恢复
+        run: |
+          $manifest = @(Get-ChildItem -LiteralPath "$PWD\build\release" -Filter '*-manifest.json')
+          if ($manifest.Count -ne 1) { throw '未找到唯一的发行清单' }
+          python scripts/installer_smoke.py $manifest[0].FullName "$PWD\build\setup-test"

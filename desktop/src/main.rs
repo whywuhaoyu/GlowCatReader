@@ -19,39 +19,7 @@ mod book_drop;
 mod platforms;
 
 const DEFAULT_PORT: u16 = 18772;
-fn load_portable_env() {
-    let Some(exe) = env::current_exe().ok() else {
-        return;
-    };
-    let Some(dir) = exe.parent() else { return };
-    let env_file = dir.join("inkdesk.env");
-    let Ok(content) = fs::read_to_string(&env_file) else {
-        return;
-    };
-    for raw in content.lines() {
-        let line = raw.trim().trim_start_matches('\u{feff}');
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        let key = k.trim();
-        if !key.starts_with("INKDESK_") || env::var_os(key).is_some_and(|val| !val.is_empty()) {
-            continue;
-        }
-        let mut val = v.trim();
-        if val.len() >= 2
-            && ((val.starts_with('"') && val.ends_with('"'))
-                || (val.starts_with('\'') && val.ends_with('\'')))
-        {
-            val = &val[1..val.len() - 1];
-        }
-        if !val.is_empty() {
-            env::set_var(key, val);
-        }
-    }
-}
+mod local_files;
 fn default_data_root() -> PathBuf {
     if let Some(configured) = env::var_os("INKDESK_DATA").filter(|v| !v.is_empty()) {
         return PathBuf::from(configured);
@@ -153,9 +121,30 @@ fn request(port: u16, path: &str) -> Option<String> {
         )
         .ok()?;
     let mut output = String::new();
-    stream.read_to_string(&mut output).ok()?;
+    stream.take(16384).read_to_string(&mut output).ok()?;
     Some(output)
 }
+fn matches_backend(response: &str, expected: u32) -> bool {
+    let Some((header, body)) = response.split_once("\r\n\r\n") else { return false };
+    if header.split_whitespace().nth(1) != Some("200") {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else { return false };
+    value["app"] == "InkDesk" && value["pid"] == expected && value["version"] == env!("CARGO_PKG_VERSION")
+}
+
+#[test]
+fn readiness_requires_the_launched_process_and_version() {
+    let correct = format!("HTTP/1.1 200 OK\r\n\r\n{}", serde_json::json!({
+        "app":"InkDesk","pid":123,"version":env!("CARGO_PKG_VERSION")
+    }));
+    assert!(matches_backend(&correct, 123));
+    assert!(!matches_backend(&correct, 321));
+    assert!(!matches_backend(&correct.replace("200 OK", "503 Unavailable"), 123));
+    assert!(!matches_backend(&correct.replace(env!("CARGO_PKG_VERSION"), "0.0.0"), 123));
+    assert!(!matches_backend("HTTP/1.1 200 OK\r\n\r\n{", 123));
+}
+
 fn set_message(window: &tauri::WebviewWindow, message: &str, error: bool) {
     let text = serde_json::to_string(message).unwrap_or_default();
     let state = if error { "error" } else { "waiting" };
@@ -198,6 +187,7 @@ fn storage_location(kind: &str, control: &Control) -> Result<PathBuf, String> {
             .and_then(|path| path.parent().map(PathBuf::from))
             .ok_or("程序目录不可用".into()),
         "cache" => Ok(control.root.join("runtime")),
+        "logs" => Ok(control.root.join("logs")),
         "backups" => Ok(control.root.join("backups")),
         _ => Err("存储位置无效".into()),
     }
@@ -451,34 +441,10 @@ async fn save_markdown_export(
             return Ok(None);
         };
         path.set_extension(extension);
-        let parent = path.parent().ok_or("导出位置无效")?.to_path_buf();
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("学习笔记")
-            .to_string();
-        for index in 0..1000 {
-            let candidate = if index == 0 {
-                path.clone()
-            } else {
-                parent.join(format!("{stem} ({index}).{extension}"))
-            };
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&candidate)
-            {
-                Ok(mut file) => {
-                    file.write_all(body.as_bytes())
-                        .and_then(|_| file.sync_all())
-                        .map_err(|e| format!("导出未完成，请检查目标目录：{e}"))?;
-                    return Ok(Some(candidate.to_string_lossy().to_string()));
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("无法保存文件：{e}")),
-            }
-        }
-        Err("同名文件过多，请选择其他文件名".to_string())
+        local_files::publish_export(&path, |file| {
+            file.write_all(body.as_bytes())?;
+            file.sync_all()
+        }).map(|saved| Some(saved.to_string_lossy().into_owned()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -508,7 +474,14 @@ async fn finish_exit(app: tauri::AppHandle, control: State<'_, Control>) -> Resu
 }
 
 fn main() {
-    load_portable_env();
+    if let Err(message) = local_files::load_portable_env() {
+        rfd::MessageDialog::new()
+            .set_title("光猫阅读 · 已暂停打开书库")
+            .set_description(message)
+            .set_level(rfd::MessageLevel::Error)
+            .show();
+        return;
+    }
     let root = default_data_root();
     if !root.is_absolute() {
         rfd::MessageDialog::new()
@@ -558,6 +531,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![pick_file,pick_book_files,pick_book_folder,pick_book_cover,pick_font_file,list_system_fonts,open_web_link,platforms::platform_tab,open_data,storage_info,open_storage_location,save_markdown_export,finish_exit,mark_ready,pick_comics])
         .setup(move |app|{
             let control=setup_control.clone();
+            app.add_capability(include_str!("startup-capability.json"))?;
             app.add_capability(include_str!("main-capability.json").replace("APPPORT",&control.port.to_string()))?;
             let monitor=app.primary_monitor()?;
             // 按工作区和 DPI 限制初始客户区，给标题栏、边框及任务栏留出空间。
@@ -595,19 +569,36 @@ fn main() {
                 let result=(||->Result<(),String>{
                     let exe=env::current_exe().map_err(|e|e.to_string())?;
                     let backend=exe.parent().ok_or("程序目录无效")?.join("backend").join("glowcatreader-server.exe");
-                    if !backend.is_file(){return Err("缺少随程序交付的 backend/glowcatreader-server.exe，请重新完整部署程序目录。".into())}
+                    if !backend.is_file(){return Err("缺少光猫阅读后台程序，请使用完整程序包修复后重新打开。".into())}
                     fs::create_dir_all(control.root.join("logs")).map_err(|e|e.to_string())?;
                     let log=OpenOptions::new().create(true).append(true).open(control.root.join("logs").join("server-console.log")).map_err(|e|e.to_string())?;
                     let child=Command::new(backend).arg("--data").arg(&control.root).arg("--port").arg(launch_port.to_string()).arg("--parent").arg(std::process::id().to_string())
-                        .creation_flags(0x08000000).stdout(Stdio::from(log.try_clone().map_err(|e|e.to_string())?)).stderr(Stdio::from(log)).spawn().map_err(|e|e.to_string())?;
+                        .creation_flags(0x08000000).stdout(Stdio::from(log.try_clone().map_err(|e|e.to_string())?)).stderr(Stdio::from(log)).spawn().map_err(|_|"本地服务未能启动，请检查程序完整性及执行权限。")?;
                     let expected=child.id();*control.child.lock().map_err(|_|"启动状态不可用")?=Some(child);
                     // 旧库升级先完成本地备份。后台还活着就继续检查，不能在备份未结束时放弃页面导航。
-                    let startup=Instant::now();let mut waiting_notice=false;
+                    let startup=Instant::now();
+                    let mut notified=0;
                     let url=format!("http://127.0.0.1:{launch_port}/?v={}", env!("CARGO_PKG_VERSION"));
-                    loop {if !control.child_running(){return Err("本地服务未能启动。已有数据未清空，请查看数据目录 logs/server-console.log。".into())}
-                        if !waiting_notice&&startup.elapsed()>=Duration::from_secs(40){set_message(&window,"正在准备本地数据，请稍候。",false);waiting_notice=true;}
-                        if let Some(response)=request(launch_port,"/api/health"){if let Some(body)=response.split("\r\n\r\n").nth(1){if let Ok(value)=serde_json::from_str::<serde_json::Value>(body){if value["app"]=="InkDesk"&&value["pid"]==expected{window.navigate(url.parse().map_err(|_|"工作台地址无效")?).map_err(|e|e.to_string())?;return Ok(())}}}}
-                        thread::sleep(Duration::from_millis(250));}
+                    loop {
+                        if !control.child_running(){
+                            return Err("本地服务已退出。请打开日志目录核对 server-console.log，再关闭窗口重新打开。".into())
+                        }
+                        let response=request(launch_port,"/api/health");
+                        if let Some(ref text)=response {
+                            if matches_backend(text, expected) {
+                                window.navigate(url.parse().map_err(|_|"工作台地址无效")?).map_err(|_|"无法打开工作台，请关闭窗口后重新打开。")?;
+                                return Ok(())
+                            }
+                        }
+                        let elapsed=startup.elapsed().as_secs();
+                        if elapsed>=40&&elapsed>=notified+5 {
+                            let detail=if response.is_some(){"已收到响应，但服务身份或版本不匹配。请检查程序文件是否完整。"}
+                                else{"正在等待本地服务，首次准备或升级书库可能较慢。"};
+                            set_message(&window,&format!("{detail} 已等待 {elapsed} 秒，仍在自动检查。"),false);
+                            notified=elapsed;
+                        }
+                        thread::sleep(Duration::from_millis(250));
+                    }
                 })();if let Err(error)=result{set_message(&window,&error,true)}
             });Ok(())
         }).build(tauri::generate_context!()).expect("无法打开光猫阅读的桌面窗口");

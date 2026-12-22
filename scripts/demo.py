@@ -73,7 +73,7 @@ def populate(client, assets):
             continue
         send(prefix + '/open', dict(generation=generation))
         chapter = min(positions[name], book['chapter_count'] - 1)
-        send(prefix + '/state', dict(generation=generation, chapter=chapter, offset=0,
+        send(prefix + '/state', dict(generation=generation, base_revision=0, chapter=chapter, offset=0,
              session_id=str(uuid4()), request_id=str(uuid4()), duration_seconds=12))
     for title, goal in [('海边旧事', '一间只在退潮时开门的裁缝铺。'), ('风走过的地方', '一张寄自明天的明信片。')]:
         endpoint = '/workbench/writing/projects'

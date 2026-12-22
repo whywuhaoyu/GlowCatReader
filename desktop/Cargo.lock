@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "glowcatreader"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "getrandom 0.3.4",
  "rfd",
@@ -1791,6 +1791,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "tempfile",
  "webview2-com",
  "windows",
 ]

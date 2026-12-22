@@ -5,10 +5,10 @@ import {api} from '../api'
 import type {Book,ChapterContent} from '../book_types'
 import {progressText,recentTime} from '../book_shelf'
 import {pageLabel,type Comic} from '../comic_pages'
-import type {WritingProject} from '../writing'
+import type {ProjectSummary} from '../writing'
 import Cover from './Cover.vue'
 
-const props=defineProps<{books:Book[];comics:Comic[];projects:WritingProject[]}>()
+const props=defineProps<{books:Book[];comics:Comic[];projects:ProjectSummary[]}>()
 const emit=defineEmits<{open:[tab:'shelf'|'comics'|'writing',id?:string]}>()
 const started=(b:Book)=>!!recentTime(b)||b.progress>0
 const label=(b:Book)=>b.status==='read'?'已读完':b.progress>0?'已读 '+progressText(b.progress):started(b)?'已开始':'未读'
@@ -41,6 +41,7 @@ const place=computed(()=>{
   const b=book.value
   if(!b)return ''
   if(b.format==='pdf')return 'PDF · 第 '+(b.state.page||1)+' 页'
+  if(b.current_missing)return '历史章节 · 原站已移除'
   if(b.chapter_count>1)return '第 '+(b.state.chapter+1)+' / '+b.chapter_count+' 章'
   return b.format.toUpperCase()
 })
@@ -116,7 +117,7 @@ const cover=(c:Comic)=>'/api/comics/cover/'+encodeURIComponent(c.id)
         <p v-if="project.goal">{{project.goal}}</p>
         <footer>
           <button class="primary" @click="emit('open','writing',project.id)">继续写作</button>
-          <small>{{project.chapters.length?'共 '+project.chapters.length+' 章':'尚无章节'}}</small>
+          <small>{{project.chapter_count?'共 '+project.chapter_count+' 章':'尚无章节'}}</small>
         </footer>
       </div>
     </article>
@@ -125,7 +126,11 @@ const cover=(c:Comic)=>'/api/comics/cover/'+encodeURIComponent(c.id)
         <h3><button class="ink-section-link" @click="emit('open','shelf')">{{moreBooks.every(started)?'最近读过':'我的书架'}}<ChevronRight/></button></h3>
         <div class="ink-row-books">
           <button v-for="b in moreBooks" :key="b.id" :title="b.title" class="cover-btn" @click="emit('open','shelf',b.id)">
-            <Cover :book="b"/><strong>{{b.title}}</strong><small>{{b.source_name||'本地图书'}} · {{label(b)}}</small>
+            <Cover :book="b"/><strong>{{b.title}}</strong>
+            <small class="reading-label">
+              <span class="clip" :title="b.source_name||'本地图书'">{{b.source_name||'本地图书'}}</span>
+              <span>{{label(b)}}</span>
+            </small>
           </button>
         </div>
       </section>

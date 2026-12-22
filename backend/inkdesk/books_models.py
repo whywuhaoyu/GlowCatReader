@@ -1,5 +1,5 @@
 """书籍与阅读器的本机接口参数。"""
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from pydantic import Field
 from .models import Contract
 
@@ -33,6 +33,7 @@ class SearchStart(Write):
 
 
 class ImportItem(Contract):
+    repair_id: str | None = Field(default=None, min_length=1, max_length=100)
     path: str = Field(min_length=1, max_length=32767)
     sha256: str = Field(min_length=64, max_length=64, pattern='^[0-9a-f]{64}$')
     category_id: str | None = None
@@ -113,10 +114,30 @@ class State(Write):
     duration_seconds: int = Field(default=0, ge=0, le=60)
 
 
+class LocalState(State):
+    # 仅传本次确认的活跃秒，用于离线重放及跨本机零点的日统计，不保存逐秒记录。
+    active_seconds: list[Annotated[int, Field(strict=True, ge=0, le=253402214399)]] | None = Field(default=None, max_length=60)
+    # 旧版待确认请求没有基准版本，只允许识别已有回执或由读者核对。
+    base_revision: int | None = Field(default=None, ge=0, strict=True)
+    # 以已绘制的 PDF 页高为 1。没有此字段的旧进度按 scroll 像素恢复。
+    pdf_y: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
+
+
 class Bookmark(Write):
     chapter: int = Field(ge=0)
     offset: int = Field(ge=0)
     title: str = Field(default='', max_length=200)
+
+
+class ImageAnchor(Contract):
+    # 章节中的出现顺序从零开始，同一资源在不同位置可以分别建签。
+    index: int = Field(ge=0, strict=True)
+    y: float = Field(ge=0, le=1, allow_inf_nan=False, strict=True)
+    scroll: float = Field(ge=0, le=1, allow_inf_nan=False, strict=True)
+
+
+class LocalBookmark(Bookmark):
+    image_anchor: ImageAnchor | None = None
 
 
 class AnnotationEdit(Write):
@@ -129,6 +150,21 @@ class Annotation(Write):
     offset: int = Field(ge=0)
     quote: str = Field(min_length=1, max_length=20_000)
     body: str = Field(default='', max_length=100_000)
+
+
+class PdfAnchor(Contract):
+    occurrence: int = Field(ge=0, strict=True)
+    before: str = Field(max_length=40)
+    after: str = Field(max_length=40)
+
+
+class LocalAnnotation(Annotation):
+    pdf_anchor: PdfAnchor | None = None
+
+
+class PdfAnchorEdit(Write):
+    offset: int = Field(ge=0, strict=True)
+    pdf_anchor: PdfAnchor
 
 
 class Font(Write):

@@ -1,5 +1,6 @@
 """用隔离书库和模拟网页核对公开漫画的检索、目录、解码及在线权限。"""
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -55,9 +56,9 @@ class CatalogTests(unittest.TestCase):
         base = '/api/comics/sources/rules'
         src = net.BUILTIN_MAP['xkcd-en']
 
-        def save(action, name):
+        def save(action, name, **binding):
             rule = dict(src['rules'],bookSourceName=name)
-            body = dict(generation=generation,items=[dict(rule=rule,action=action)])
+            body = dict(generation=generation,items=[dict(rule=rule,action=action,**binding)])
             response = client.post(base+'/import',json=body)
             self.assertEqual(response.status_code,200)
             return response.json()['saved']
@@ -67,7 +68,15 @@ class CatalogTests(unittest.TestCase):
         custom = save('copy','自定义')
         self.assertEqual(len(custom),1)
         self.assertNotEqual(custom[0],src['id'])
-        self.assertEqual(save('update','自定义更新'),custom)
+        rule = dict(src['rules'], bookSourceName='自定义更新')
+        preview = client.post(base+'/preview', json=dict(content=json.dumps(rule))).json()[0]
+        self.assertEqual([t['id'] for t in preview['targets']], custom)
+        for invalid in ({}, dict(target_id=src['id'], target_revision=preview['target_revision'])):
+            response = client.post(base+'/import', json=dict(generation=generation,
+                items=[dict(rule=rule, action='update', **invalid)]))
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(save('update','自定义更新', target_id=custom[0],
+                              target_revision=preview['target_revision']), custom)
         rows = {s['id']:s for s in client.get(base).json()}
         self.assertEqual(rows[src['id']]['name'],src['name'])
         self.assertEqual(rows[custom[0]]['name'],'自定义更新')

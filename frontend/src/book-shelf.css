@@ -263,6 +263,12 @@
 
 /* 窄窗把辅助字段并入书名与时间。完整排序项仍可从工具栏使用。 */
 .shelf-space .shelf-list{scrollbar-width:thin;container:book-table / inline-size}
+/* 虚拟行不加入子元素索引，方向键和表格列宽仍按实际书籍计算。 */
+.shelf-space :is(.books-grid,.shelf-list){overflow-anchor:none}
+.shelf-space :is(.books-grid,.shelf-list tbody)::before,
+.shelf-space :is(.books-grid,.shelf-list tbody)::after{content:"";grid-column:1/-1}
+.shelf-space :is(.books-grid,.shelf-list tbody)::before{display:var(--shelf-before,none);height:var(--shelf-before-size)}
+.shelf-space :is(.books-grid,.shelf-list tbody)::after{display:var(--shelf-after,none);height:var(--shelf-after-size)}
 .shelf-space .shelf-list th{height:40px;padding-block:5px;background:var(--ui-surface);color:var(--ui-muted);font-weight:500}
 .shelf-space .shelf-list th[aria-sort]:not([aria-sort=none]) button{color:var(--ui-accent);font-weight:600}
 .shelf-space .shelf-list th button{font-size:12px;padding-inline:0}

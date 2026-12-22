@@ -89,6 +89,7 @@
 .book-footer-progress { display:block; flex:0 0 56px; height:3px; border-radius:2px; background:var(--ui-line); }
 .book-footer-progress i { display:block; height:100%; background:var(--ui-ink); border-radius:inherit; }
 .book-footer-save { display:flex; align-items:center; gap:4px; white-space:nowrap; color:var(--ui-muted); font-size:calc(11px * var(--font-scale,1)); }
+.book-immersive .book-footer-save { color: var(--reader-ink); }
 .book-footer-save svg { width:13px; height:13px; }
 .book-reader .book-selection-actions { position: absolute; z-index: 6; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap:8px; width: max-content; max-width: calc(100% - 16px); margin: 0; padding: 4px; border: 1px solid var(--ui-line); border-radius: min(var(--radius-control),6px); background: var(--ui-control); color: var(--ui-ink); box-shadow: 0 2px 8px #0001; user-select: none; }
 .book-reader .book-selection-actions button { min-height:36px; padding:4px 8px; border: 0; border-radius:min(var(--radius-control),6px)!important; background: transparent; color: var(--ui-ink); box-shadow: none; font-size: calc(12px * var(--font-scale,1)); ;line-height:1.4}

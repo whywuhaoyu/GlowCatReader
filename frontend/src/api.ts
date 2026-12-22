@@ -21,7 +21,7 @@ declare global {interface Window {
 }}
 /** 保留请求结果边界，资料归档据此区分业务拒绝与结果未确认。 */
 export class ApiError extends Error {
-  constructor(message:string,public status:number|null,public responseComplete:boolean){super(message);this.name='ApiError'}
+  constructor(message:string,public status:number|null,public responseComplete:boolean,public detail?:unknown){super(message);this.name='ApiError'}
 }
 export async function api<T=any>(path:string, body?:unknown,signal?:AbortSignal):Promise<T>{
   let response:Response
@@ -30,7 +30,18 @@ export async function api<T=any>(path:string, body?:unknown,signal?:AbortSignal)
   let data:any
   try{data=await response.json()}
   catch(error){if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError('未收到完整结果，请核对当前资料状态。',response.status,false)}
-  if(!response.ok)throw new ApiError(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail||'操作失败'),response.status,true)
+  if(!response.ok){
+    const detail=data?.detail
+    // 校验详情可能回显整段选文或数千个标识，仅展示可操作的字段限制。
+    const problem=Array.isArray(detail)?detail[0]:null
+    const field=problem?.loc?.at(-1)
+    const limit=problem?.ctx?.max_length
+    const label=field==='quote'?'摘录':field==='body'?'正文':field==='book_ids'?'图书数量':'所填内容'
+    const fallback=Number.isSafeInteger(limit)?label+'超过上限（'+limit+'），请缩短或分批操作。':
+      response.status===422?'提交内容不符合要求，请检查填写内容或选择范围。':'操作未完成，请稍后重试。'
+    const message=typeof detail==='string'?detail:typeof detail?.message==='string'?detail.message:fallback
+    throw new ApiError(message,response.status,true,detail)
+  }
   return data
 }
 /** 从光猫主界面发起桌面操作，官网标签不注入这套调用入口。

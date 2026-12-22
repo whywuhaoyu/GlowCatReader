@@ -2,6 +2,9 @@
 
 原书复制到既有 assets，个人标记与阅读状态单独保存；不会改写用户原件。
 """
+import codecs
+from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 import html
 from html.parser import HTMLParser
@@ -12,15 +15,20 @@ import os
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+import stat
+import tempfile
 import time
 import warnings
 from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree as ET
 import zipfile
+import zlib
 
+from fastapi import HTTPException
 from PIL import Image, UnidentifiedImageError
 
 from .store import dumps, now, uid
+from .books_models import PdfAnchorEdit
 from .books_shelf import BookShelf, check_groups, group_membership
 from .books_metadata import suggest, txt_metadata
 
@@ -42,6 +50,40 @@ def digest_file(file):
     return digest.hexdigest()
 
 
+def source_path(path):
+    """长路径只用于本次文件访问。普通路径和扩展路径归一，显示仍使用原生可读路径。"""
+    file = Path(path).expanduser()
+    if os.name != 'nt':
+        return file
+    absolute = os.path.abspath(file)
+    if absolute.startswith(('\\\\?\\', '\\\\.\\')) or len(absolute) < 240:
+        return Path(absolute)
+    if absolute.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + absolute[2:])
+    return Path('\\\\?\\' + absolute)
+
+
+def display_path(path):
+    text = str(path)
+    if os.name == 'nt' and text.startswith('\\\\?\\UNC\\'):
+        return '\\\\' + text[8:]
+    return text[4:] if os.name == 'nt' and re.match(r'^\\\\\?\\[a-zA-Z]:', text) else text
+
+
+def import_problem(error):
+    if isinstance(error, FileNotFoundError):
+        return '找不到文件，请检查是否已移动或重命名。'
+    if getattr(error, 'winerror', None) in (32, 33):
+        return '文件正被其他程序占用，请关闭占用后重试。'
+    if isinstance(error, PermissionError):
+        return '无法访问文件，请检查读写权限或关闭占用它的程序。'
+    if isinstance(error, OSError):
+        if getattr(error, 'winerror', None) == 206:
+            return '路径过长，请移到较短的目录后再试。'
+        return '文件读写失败，请检查存储空间、权限和文件占用情况。'
+    return str(error) if isinstance(error, ValueError) and not isinstance(error, UnicodeError) else '文件无法读取，请检查格式和完整性。'
+
+
 class TextEncodingError(ValueError):
     """待选择编码的文本仍可携带摘要进入导入预览。"""
 
@@ -59,27 +101,86 @@ def text_contents(file, encoding=''):
     raise TextEncodingError('无法识别文字编码，请选择 UTF-8 或 GB18030 后重试')
 
 
+def text_ranges(body):
+    """目录、全文检索和单章读取共用同一组原文边界。"""
+    def segments():
+        matches = HEADING.finditer(body)
+        previous = next(matches, None)
+        if previous is None:
+            for i, start in enumerate(range(0, max(1, len(body)), 200_000)):
+                yield '正文' if not i else f'正文 {i + 1}', start, min(start + 200_000, len(body))
+            return
+        if body[:previous.start()].strip():
+            yield '正文', 0, previous.start()
+        for current in matches:
+            yield previous.group(1).strip(), previous.end(), current.start()
+            previous = current
+        yield previous.group(1).strip(), previous.end(), len(body)
+
+    for title, a, b in segments():
+        for i, start in enumerate(range(a, max(a + 1, b), 200_000)):
+            yield title if not i else f'{title}（续 {i + 1}）', start, min(start + 200_000, b)
+
+
 def text_chapters(body):
-    matches = list(HEADING.finditer(body))
-    chunks = []
-    if matches:
-        if matches[0].start() > 0 and body[:matches[0].start()].strip():
-            chunks.append(('正文', body[:matches[0].start()]))
-        for index, match in enumerate(matches):
-            end = matches[index + 1].start() if index + 1 < len(matches) else len(body)
-            chunks.append((match.group(1).strip(), body[match.end():end]))
-    else:
-        # 没有可识别标题时分段装载；不改写原文，不将整本长篇塞入 DOM。
-        chunks = [('正文' if index == 0 else f'正文 {index + 1}', body[start:start + 200_000])
-                  for index, start in enumerate(range(0, len(body), 200_000))]
-    bounded = []
-    for title, text in chunks or [('正文', '')]:
-        if not text:
-            bounded.append((title, text))
-            continue
-        for segment, start in enumerate(range(0, len(text), 200_000)):
-            bounded.append((title if segment == 0 else f'{title}（续 {segment + 1}）', text[start:start + 200_000]))
-    return bounded
+    return [(title, body[start:end]) for title, start, end in text_ranges(body)]
+
+
+def file_version(path):
+    stat = path.stat()
+    return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size
+
+
+def text_length(text):
+    return len(text.encode('utf-16-le')) // 2 if text.strip() else 0
+
+
+@lru_cache(maxsize=6)
+def text_index(path, checksum, encoding, version):
+    # 仅在本进程保留少量不可变目录，重新启动或更换原件、书库、编码后自动重建。
+    body, codec = text_contents(path, encoding)
+    pos = prev = 0
+    if codec == 'utf-8-sig':
+        with path.open('rb') as stream:
+            if stream.read(3) == codecs.BOM_UTF8:
+                pos = 3
+        codec = 'utf-8'
+    parts = []
+    for title, a, b in text_ranges(body):
+        pos += len(body[prev:a].encode(codec))
+        raw = body[a:b]
+        end = pos + len(raw.encode(codec))
+        parts.append((title, pos, end, text_length(raw)))
+        pos, prev = end, b
+    if version != file_version(path):
+        raise ValueError('书籍原件已变化，请重新打开')
+    if pos != version[-1]:
+        # 非规范编码可能无法按相同字节长度反向编码，沿用原解析结果。
+        return codec, None
+    return codec, tuple(parts)
+
+
+def txt_part(row, path, index=None):
+    version = file_version(path)
+    codec, parts = text_index(path, row['sha256'], row['encoding'], version)
+    if parts is None:
+        chapters = text_chapters(text_contents(path, row['encoding'])[0])
+        if index is None:
+            return [title for title, _ in chapters]
+        if not 0 <= index < len(chapters):
+            raise ValueError('章节不存在')
+        return chapters[index]
+    if index is None:
+        return [r[0] for r in parts]
+    if not 0 <= index < len(parts):
+        raise ValueError('章节不存在')
+    title, start, end, _ = parts[index]
+    with path.open('rb') as stream:
+        stream.seek(start)
+        raw = stream.read(end - start)
+    if len(raw) != end - start or version != file_version(path):
+        raise ValueError('书籍原件已变化，请重新打开')
+    return title, raw.decode(codec)
 
 
 def text_markup(text):
@@ -96,7 +197,88 @@ def text_markup(text):
     return ''.join(result)
 
 
-def epub_parts(file):
+XHTML_TYPES = ('application/xhtml+xml', 'text/html')
+EPUB_READ_ERRORS = (zipfile.BadZipFile, KeyError, OSError, RuntimeError, EOFError, zlib.error)
+
+
+def _epub_spine(book, opf, items, *, legacy, checking):
+    """仅查中央目录。旧书仍按原先收录的正文编号，避免插入替代项导致旧书签错章。"""
+    fallbacks = {item.get('id'): item.get('fallback') for item in opf.findall('.//{*}manifest/{*}item')}
+    chapters, errors, omitted = [], {}, []
+    for number, ref in enumerate(opf.findall('.//{*}spine/{*}itemref'), 1):
+        key = ref.get('idref')
+        primary = items.get(key)
+        required = ref.get('linear') != 'no'
+        seen = set()
+        path, reason = '', '缺少正文文件'
+        while key and key not in seen:
+            seen.add(key)
+            part = items.get(key)
+            if part and part[1] in XHTML_TYPES:
+                if book.getinfo(part[0]).file_size <= MAX_ENTRY:
+                    path = part[0]
+                    break
+                reason = '章节内容过大（单章上限 20 MiB）'
+            elif part:
+                reason = '正文格式不支持，且没有可用的替代正文'
+            key = fallbacks.get(key)
+        if legacy and (not primary or primary[1] not in XHTML_TYPES):
+            if required:
+                omitted.append(f'第 {number} 章：' + ('旧版目录未收录替代正文' if path else reason))
+            continue
+        if not path:
+            if not required and not legacy:
+                continue
+            message = f'第 {number} 章：{reason}'
+            if checking:
+                raise ValueError('EPUB ' + message + '，请更换文件后重新扫描')
+            errors[len(chapters)] = message
+        chapters.append(path)
+    if not chapters:
+        raise ValueError('EPUB 未找到可阅读的正文')
+    return chapters, errors, omitted
+
+
+def epub_navigation(book, opf, items, spine):
+    """目录按书内顺序展示，不改变物理章节、书签、进度使用的 spine 序号。"""
+    targets = {name: index for index, name in enumerate(spine) if name}
+    for item in opf.findall('.//{*}manifest/{*}item'):
+        if 'nav' not in item.get('properties', '').split() or item.get('id') not in items:
+            continue
+        path = items[item.get('id')][0]
+        try:
+            if book.getinfo(path).file_size > MAX_ENTRY:
+                continue
+            root = ET.fromstring(book.read(path))
+        except (*EPUB_READ_ERRORS, ValueError, ET.ParseError, LookupError):
+            continue  # 可选的导航文档损坏，仍可使用物理章节目录。
+        for nav in root.findall('.//{*}nav'):
+            if 'toc' not in nav.get('{http://www.idpf.org/2007/ops}type', '').split() and nav.get('role') != 'doc-toc':
+                continue
+            rows, pending = [], [(nav, 0)]
+            while pending and len(rows) < 20_000:
+                node, depth = pending.pop()
+                tag = node.tag.rsplit('}', 1)[-1]
+                if tag != 'a':
+                    pending.extend((child, depth + (tag == 'ol')) for child in reversed(node))
+                    continue
+                try:
+                    link = urlsplit(node.get('href', ''))
+                except ValueError:
+                    continue
+                if link.scheme or link.netloc or link.query:
+                    continue
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(link.path))) if link.path else path
+                title = ' '.join(''.join(node.itertext()).split())[:256]
+                fragment = unquote(link.fragment)
+                if title and target in targets and len(fragment) <= 256:
+                    rows.append(dict(index=targets[target], title=title, fragment=fragment, depth=max(0, depth - 1)))
+            if rows:
+                return rows
+    return []
+
+
+def epub_parts(file, *, legacy=False, checking=False, navigation=False):
     try:
         with zipfile.ZipFile(file) as book:
             entries = book.infolist()
@@ -132,25 +314,24 @@ def epub_parts(file):
             cover_id = next((node.get('content') for node in opf.findall('.//{*}metadata/{*}meta')
                              if node.get('name') == 'cover'), None)
             for item in opf.findall('.//{*}manifest/{*}item'):
-                path = posixpath.normpath(posixpath.join(prefix, unquote(urlsplit(item.get('href', '')).path)))
+                uri = urlsplit(item.get('href', ''))
+                if uri.scheme or uri.netloc or not uri.path:
+                    continue
+                path = posixpath.normpath(posixpath.join(prefix, unquote(uri.path)))
                 if path in names and not path.startswith('../'):
                     items[item.get('id')] = (path, item.get('media-type', ''))
                     if 'cover-image' in item.get('properties', '').split():
                         cover_id = item.get('id')
-            sequence = []
-            for entry in opf.findall('.//{*}spine/{*}itemref'):
-                part = items.get(entry.get('idref'))
-                if part and part[1] in ('application/xhtml+xml', 'text/html'):
-                    sequence.append(part[0])
-            if not sequence:
-                raise ValueError('EPUB 未找到可阅读的正文')
+            sequence, errors, omitted = _epub_spine(book, opf, items, legacy=legacy, checking=checking)
             metadata = opf.find('.//{*}metadata')
             def value(name):
                 node = metadata.find('{*}' + name) if metadata is not None else None
                 return ''.join(node.itertext()).strip() if node is not None else ''
             return {'title': value('title'), 'author': value('creator'), 'chapters': sequence,
+                    'errors': errors, 'omitted': omitted,
+                    'navigation': epub_navigation(book, opf, items, sequence) if navigation else [],
                     'cover': items.get(cover_id) if cover_id else None}
-    except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError) as error:
+    except (*EPUB_READ_ERRORS, ET.ParseError) as error:
         raise ValueError('EPUB 已损坏或结构不受支持') from error
 
 
@@ -200,7 +381,7 @@ def safe_stylesheet(value):
 class SafeChapter(HTMLParser):
     allowed = {'p', 'div', 'span', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre',
                'code', 'em', 'strong', 'b', 'i', 'u', 'sup', 'sub', 'ul', 'ol', 'li', 'table', 'tbody',
-               'thead', 'tr', 'td', 'th', 'hr', 'img', 'a'}
+               'thead', 'tfoot', 'tr', 'td', 'th', 'hr', 'img', 'a', 'aside', 'section', 'article', 'figure', 'figcaption'}
     void = {'br', 'hr', 'img'}
 
     def __init__(self, book_id, part, chapters=()):
@@ -240,6 +421,12 @@ class SafeChapter(HTMLParser):
         attributes = dict(attrs)
         # 仅向前端传递已登记的书内章节序号，绝不保留原始 href 或事件属性。
         safe_attrs = []
+        if tag in ('th', 'td'):
+            for key in ('rowspan', 'colspan'):
+                value = attributes.get(key) or ''
+                # rowspan=0 表示跨到当前行组结尾，colspan=0 没有对应语义。
+                if re.fullmatch(r'[0-9]{1,4}', value) and (0 if key == 'rowspan' else 1) <= int(value) <= 1000:
+                    safe_attrs.append(f'{key}="{int(value)}"')
         anchor = attributes.get('id') or attributes.get('name') or ''
         if anchor and len(anchor) <= 256:
             safe_attrs.append('data-anchor="' + html.escape(anchor, quote=True) + '"')
@@ -280,6 +467,8 @@ class SafeChapter(HTMLParser):
 
     def handle_data(self, data):
         if not self.hidden:
+            # 让检索、原书样式和个人排版使用与浏览器相同的换行坐标。
+            data = data.replace('\r\n', '\n').replace('\r', '\n')
             self.parts.append(html.escape(data))
             self.original.append(html.escape(data))
             self.plain.append(data)
@@ -287,24 +476,59 @@ class SafeChapter(HTMLParser):
                 self.title += data
 
 
-def epub_chapter(file, book_id, part, chapters=()):
+def decode_xhtml(raw, *, partial=False):
+    """按字节顺序标记或 XML 声明读取，探测标题时保留末尾不完整的字符。"""
+    encoding = 'utf-8'
+    needs_declaration = False
+    if raw.startswith(codecs.BOM_UTF8):
+        raw = raw[3:]
+    elif raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        encoding = 'utf-16-le' if raw.startswith(codecs.BOM_UTF16_LE) else 'utf-16-be'
+        raw = raw[2:]
+    elif raw.startswith((b'<\x00?\x00', b'\x00<\x00?')):
+        encoding = 'utf-16-le' if raw.startswith(b'<') else 'utf-16-be'
+        needs_declaration = True
+    problem = '正文编码无法识别或与声明不一致，请将章节转换为 UTF-8'
+    try:
+        markup = codecs.getincrementaldecoder(encoding)(errors='strict').decode(raw, final=not partial)
+    except UnicodeDecodeError as error:
+        raise ValueError(problem) from error
+    if '\x00' in markup:
+        raise ValueError(problem)
+    declaration = re.match(r'\s*<\?xml\s+([^?]*)\?>', markup, re.I)
+    match = declaration and re.search(r"""\bencoding\s*=\s*(['"])(.*?)\1""", declaration[1], re.I)
+    if match:
+        allowed = {'utf-8': ('utf-8', 'utf8'),
+                   'utf-16-le': ('utf-16', 'utf-16le', 'utf-16-le', 'utf16le'),
+                   'utf-16-be': ('utf-16', 'utf-16be', 'utf-16-be', 'utf16be')}
+        if match[2].lower() not in allowed[encoding]:
+            raise ValueError(problem)
+    elif needs_declaration:
+        raise ValueError(problem)
+    return markup
+
+
+def epub_chapter(file, book_id, parts, index, *, display=False):
+    if index in parts['errors']:
+        raise ValueError(parts['errors'][index])
+    part = parts['chapters'][index]
     try:
         with zipfile.ZipFile(file) as archive:
-            info = archive.getinfo(part)
-            if info.file_size > MAX_ENTRY:
+            if archive.getinfo(part).file_size > MAX_ENTRY:
                 raise ValueError('章节内容过大')
-            raw = archive.read(info)
-        parser = SafeChapter(book_id, part, chapters)
-        parser.feed(raw.decode('utf-8-sig', errors='replace'))
-        return parser
-    except (zipfile.BadZipFile, KeyError, OSError) as error:
-        raise ValueError('书籍章节无法读取') from error
+            markup = decode_xhtml(archive.read(part))
+        parser = SafeChapter(book_id, part, parts['chapters'] if display else ())
+        parser.feed(markup)
+        return parser, epub_original_styles(file, part, markup) if display else ''
+    except ValueError as error:
+        raise ValueError(f'第 {index + 1} 章：{error}') from error
+    except EPUB_READ_ERRORS as error:
+        raise ValueError(f'第 {index + 1} 章：书籍章节无法读取') from error
 
 
-def epub_original_styles(file, part):
+def epub_original_styles(file, part, raw):
     """仅读取该章节引用的本地 CSS，并去除外部加载与非阅读样式。"""
     with zipfile.ZipFile(file) as archive:
-        raw = archive.read(part).decode('utf-8-sig', errors='replace')
         styles = [safe_stylesheet(match.group(1)) for match in re.finditer(
             r'<style\b[^>]*>(.*?)</style\s*>', raw, re.I | re.S)]
         for link in re.finditer(r'<link\b([^>]*)>', raw, re.I):
@@ -324,9 +548,19 @@ def epub_original_styles(file, part):
                 info = archive.getinfo(name)
                 if info.file_size <= 2 * 1024 * 1024:
                     styles.append(safe_stylesheet(archive.read(info).decode('utf-8-sig', errors='replace')))
-            except KeyError:
+            except EPUB_READ_ERRORS:
+                # 外链样式不可读时仍显示已通过正文校验的章节。
                 continue
         return ''.join(styles)
+
+
+@lru_cache(maxsize=64)
+def epub_text_length(path, checksum, legacy, chapter, version):
+    parts = epub_parts(path, legacy=legacy)
+    if not 0 <= chapter < len(parts['chapters']):
+        raise ValueError('章节不存在')
+    parsed, _ = epub_chapter(path, '', parts, chapter)
+    return text_length(''.join(parsed.plain))
 
 
 class Books:
@@ -352,24 +586,62 @@ class Books:
     def file(self, book_id):
         with self.store.transaction() as db:
             row = self.row(db, book_id)
-            path = (self.store.directory / row['path']).resolve()
-            if not path.is_relative_to((self.store.directory / 'assets').resolve()) or not path.is_file():
-                raise ValueError('书籍原件缺失，请从备份恢复')
-            return path
+            return self._original(row)
 
-    def chapters(self, row, path):
+    def _original(self, row):
+        path = (self.store.directory / row['path']).resolve()
+        if not path.is_relative_to((self.store.directory / 'assets').resolve()) or not path.is_file():
+            raise ValueError('书籍原件缺失，请从备份恢复')
+        return path
+
+    def _check_offset(self, row, request):
+        """在当前书库事务内核对实际正文，不能只信客户端的章长。PDF 使用页内位置。"""
+        path = self._original(row)
+        index = request.chapter
         if row['format'] == 'txt':
-            body, _ = text_contents(path, row['encoding'])
-            return [{'index': i, 'title': title} for i, (title, _) in enumerate(text_chapters(body))]
+            _, parts = text_index(path, row['sha256'], row['encoding'], file_version(path))
+            if parts is not None:
+                if not 0 <= index < len(parts):
+                    raise ValueError('章节不存在')
+                length = parts[index][3]
+            else:
+                length = text_length(txt_part(row, path, index)[1])
+        else:
+            legacy = json.loads(row['data']).get('epub_spine') != 2
+            length = epub_text_length(path, row['sha256'], legacy, index, file_version(path))
+        reported = getattr(request, 'chapter_length', 0)
+        if (request.offset > length or (reported and request.offset > reported)
+                or (not length and getattr(request, 'scroll', 0) > 1)):
+            raise HTTPException(400, detail={'code': 'invalid_reading_position',
+                                             'message': '位置超出本章正文范围，请重新定位。'})
+        return length
+
+
+    def chapters(self, row, path, navigation=None):
+        if row['format'] == 'txt':
+            return [{'index': i, 'title': title} for i, title in enumerate(txt_part(row, path))]
         if row['format'] == 'epub':
-            parts = epub_parts(path)['chapters']
+            parts = epub_parts(path, legacy=json.loads(row['data']).get('epub_spine') != 2, navigation=navigation is not None)
+            if navigation is not None:
+                navigation.extend(parts['navigation'])
             titles = []
             with zipfile.ZipFile(path) as archive:
-                for i, part in enumerate(parts):
-                    parser = SafeChapter(row['id'], part)
-                    with archive.open(part) as stream:
-                        parser.feed(stream.read(65536).decode('utf-8-sig', errors='replace'))
-                    titles.append({'index': i, 'title': parser.title.strip() or f'第 {i + 1} 章'})
+                for i, part in enumerate(parts['chapters']):
+                    title, error = f'第 {i + 1} 章', parts['errors'].get(i)
+                    if not error:
+                        try:
+                            parser = SafeChapter(row['id'], part)
+                            with archive.open(part) as stream:
+                                parser.feed(decode_xhtml(stream.read(65536), partial=archive.getinfo(part).file_size > 65536))
+                            title = parser.title.strip() or title
+                        except ValueError as exc:
+                            error = f'{title}：{exc}'
+                        except EPUB_READ_ERRORS:
+                            error = f'{title}：书籍章节无法读取'
+                    entry = {'index': i, 'title': title}
+                    if error:
+                        entry['error'] = error
+                    titles.append(entry)
             return titles
         with self.store.transaction() as db:
             pages = db.execute('SELECT pages FROM documents WHERE id=?', (row['document_id'],)).fetchone()[0]
@@ -378,6 +650,7 @@ class Books:
     def item(self, row, chapter_count=None):
         data = json.loads(row['data'])
         state = data.get('state', {'chapter': 0, 'offset': 0, 'page': 1, 'zoom': 1.0, 'scroll': 0.0, 'updated_at': ''})
+        state.setdefault('revision', 0)
         count = chapter_count if chapter_count is not None else data.get('chapter_count', 0)
         progress = data.get('progress', 0.0)
         cover = data.get('cover') or {}
@@ -601,8 +874,9 @@ class Books:
             marks = [dict(json.loads(item['data']), id=item['id'], created_at=item['created_at'])
                      | {'kind': item['kind']} for item in db.execute('SELECT * FROM book_marks WHERE book_id=? ORDER BY created_at', (book_id,))]
         file = self.file(book_id)
-        chapters = self.chapters(row, file)
-        return self.item(row, len(chapters)) | {'chapters': chapters,
+        navigation = []
+        chapters = self.chapters(row, file, navigation)
+        return self.item(row, len(chapters)) | {'chapters': chapters, 'navigation': navigation,
             'bookmarks': [m for m in marks if m['kind'] == 'bookmark'],
             'annotations': [m for m in marks if m['kind'] == 'annotation'],
             'sessions': self.sessions(book_id)['items']}
@@ -619,19 +893,14 @@ class Books:
             row = dict(self.row(db, book_id))
         path = self.file(book_id)
         if row['format'] == 'txt':
-            body, _ = text_contents(path, row['encoding'])
-            chapters = text_chapters(body)
-            if index < 0 or index >= len(chapters):
-                raise ValueError('章节不存在')
-            title, text = chapters[index]
+            title, text = txt_part(row, path, index)
             markup = text_markup(text)
             return {'index': index, 'title': title, 'html': markup, 'text': text}
         if row['format'] == 'epub':
-            parts = epub_parts(path)['chapters']
-            if index < 0 or index >= len(parts):
+            parts = epub_parts(path, legacy=json.loads(row['data']).get('epub_spine') != 2)
+            if index < 0 or index >= len(parts['chapters']):
                 raise ValueError('章节不存在')
-            parsed = epub_chapter(path, book_id, parts[index], parts)
-            styles = epub_original_styles(path, parts[index])
+            parsed, styles = epub_chapter(path, book_id, parts, index, display=True)
             original = ''.join(parsed.original)
             return {'index': index, 'title': parsed.title.strip() or f'第 {index + 1} 章',
                     'html': ''.join(parsed.parts), 'original_html': original, 'original_css': styles,
@@ -648,45 +917,63 @@ class Books:
             raise ValueError('PDF 请使用页面阅读器搜索；扫描件需要先识别文字')
         if context:
             context.check()
+        skipped = []
         path = self.file(book_id)
         if row['format'] == 'txt':
             body, _ = text_contents(path, row['encoding'])
-            sections = text_chapters(body)
+            sections = list(text_ranges(body))
             total = len(sections)
-            chapters = ((index, text) for index, (_, text) in enumerate(sections))
+
+            def txt_sections():
+                for index, (_, begin, end) in enumerate(sections):
+                    # 人为分段可跨界匹配，真实章标题两边不拼接。后缀仅作匹配，不重复报告。
+                    linked = index + 1 < total and sections[index + 1][1] == end
+                    tail = len(needle) - 1 if linked else 0
+                    yield index, body[begin:end + tail], end - begin
+            chapters = txt_sections()
         else:
-            sections = epub_parts(path)['chapters']
-            total = len(sections)
+            parts = epub_parts(path, legacy=json.loads(row['data']).get('epub_spine') != 2)
+            total = len(parts['chapters'])
+            skipped.extend(parts['omitted'])
             def epub_sections():
-                for index, part in enumerate(sections):
+                for index in range(total):
                     if context:
                         context.check()
-                    yield index, ''.join(epub_chapter(path, book_id, part).plain)
+                    try:
+                        parsed, _ = epub_chapter(path, book_id, parts, index)
+                        text = ''.join(parsed.plain)
+                    except ValueError as error:
+                        skipped.append(str(error))
+                        text = ''
+                    yield index, text, len(text)
             chapters = epub_sections()
         items = []
         last_update = 0.0
         if context:
             context.update(total=total)
-        for index, text in chapters:
+        pattern = re.compile(re.escape(needle), re.IGNORECASE)
+        for index, text, split_at in chapters:
             if context:
                 context.check()
             start = 0
             while len(items) < 100:
-                found = re.search(re.escape(needle), text[start:], re.IGNORECASE)
-                if found is None:
+                found = pattern.search(text, start)
+                if found is None or found.start() >= split_at:
                     break
-                position = start + found.start()
+                position = found.start()
                 # 浏览器 DOM 的字符偏移按 UTF-16 代码单元计数。
                 offset = len(text[:position].encode('utf-16-le')) // 2
                 items.append({'chapter': index, 'offset': offset,
                               'quote': text[max(0, position - 32):position + len(needle) + 32]})
-                start = position + max(1, len(needle))
+                if found.end() > split_at:
+                    items[-1]['continued'] = True
+                start = found.end()
             if context and (time.monotonic() - last_update >= .25 or index + 1 == total or len(items) >= 100):
-                context.update(items=items, completed=index + 1, total=total)
+                context.update(items=items, completed=index + 1, total=total, skipped=skipped)
                 last_update = time.monotonic()
             if len(items) >= 100:
                 break
-        return {'items': items}
+        return {'items': items, 'skipped': skipped, 'partial': bool(skipped)}
 
     def start_search(self, book_id, generation, query):
         if not self.jobs:
@@ -699,37 +986,33 @@ class Books:
                 row = self.row(db, book_id)
                 if row['format'] == 'pdf':
                     raise ValueError('PDF 请使用页面阅读器搜索；扫描件需要先识别文字')
-            return self.jobs.create('book_search', {'book_id': book_id, 'query': query.strip(), 'items': [],
-                                                    'completed': 0, 'total': 0}, self.search_job)
+            return self.jobs.create_preview('book_search', generation, {
+                'book_id': book_id, 'query': query.strip(), 'items': [], 'completed': 0, 'total': 0}, self.search_job)
 
     def search_job(self, context, payload):
         self.search(payload['book_id'], payload['query'], context)
 
     def search_status(self, book_id, job_id):
-        with self.store.transaction() as db:
+        data = self.jobs.preview('book_search', job_id)
+        if data.get('book_id') != book_id:
+            raise ValueError('搜索任务不属于当前书籍')
+        with self.store.read() as db:
             self.row(db, book_id)
-            row = db.execute("SELECT status,data FROM jobs WHERE id=? AND kind='book_search'", (job_id,)).fetchone()
-            if not row:
-                raise ValueError('搜索任务不存在')
-            data = json.loads(row['data'])
-            if data.get('book_id') != book_id:
-                raise ValueError('搜索任务不属于当前书籍')
-            return {'id': job_id, 'status': row['status'], 'items': data.get('items', []),
-                    'completed': data.get('completed', 0), 'total': data.get('total', 0),
-                    'error': data.get('message', '') if row['status'] == 'failed' else ''}
+        return {'id': job_id, 'status': data['status'], 'items': data['items'],
+                'completed': data['completed'], 'total': data['total'],
+                'skipped': data.get('skipped', []), 'partial': bool(data.get('skipped')),
+                'error': data.get('message', '') if data['status'] == 'failed' else ''}
 
     def search_cancel(self, book_id, job_id, generation):
-        with self.store.transaction(generation) as db:
-            row = db.execute("SELECT data FROM jobs WHERE id=? AND kind='book_search'", (job_id,)).fetchone()
-            if not row or json.loads(row['data']).get('book_id') != book_id:
-                raise ValueError('搜索任务不存在')
+        if self.jobs.preview('book_search', job_id, generation).get('book_id') != book_id:
+            raise ValueError('搜索任务不存在')
         self.jobs.cancel(job_id)
 
     def resource(self, book_id, name):
         path = self.file(book_id)
         if path.suffix.lower() != '.epub':
             raise ValueError('当前书籍没有 EPUB 图片')
-        name = unquote(name)
+        # 查询参数已由 FastAPI 解码，字面百分号属于 ZIP 成员名。
         if not name or name.startswith('/') or '\\' in name or '..' in PurePosixPath(name).parts:
             raise ValueError('书籍资源路径无效')
         extension = PurePosixPath(name).suffix.lower()
@@ -745,10 +1028,14 @@ class Books:
             raise ValueError('书籍图片不存在') from error
 
     def inspect_file(self, path, encoding_hint=""):
-        file = Path(path).expanduser().resolve()
-        if not file.is_file() or file.suffix.lower() not in FORMATS:
-            raise ValueError('文件不存在或格式不受支持')
-        if file.stat().st_size == 0 or file.stat().st_size > MAX_FILE:
+        file = source_path(path)
+        if file.suffix.lower() not in FORMATS:
+            raise ValueError('格式不受支持，请选择 TXT、EPUB 或 PDF。')
+        file = file.resolve(strict=True)
+        info = file.stat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('请选择可读取的普通文件。')
+        if info.st_size == 0 or info.st_size > MAX_FILE:
             raise ValueError('书籍为空或超过 120 MB')
         kind = file.suffix.lower()[1:]
         title, author, encoding, preview, count = file.stem, '', '', '', 0
@@ -757,20 +1044,25 @@ class Books:
             preview = body[:600]
             count = len(text_chapters(body))
         elif kind == 'epub':
-            details = epub_parts(file)
+            details = epub_parts(file, checking=True)
             title, author = details['title'] or title, details['author']
             count = len(details['chapters'])
-            preview = ''.join(epub_chapter(file, '', details['chapters'][0]).plain)[:600]
+            parsed, _ = epub_chapter(file, '', details, 0)
+            preview = ''.join(parsed.plain)[:600]
         else:
             from .imports import PDF_LOCK, pdfium
             try:
-                with PDF_LOCK, pdfium.PdfDocument(file) as pdf:
+                with PDF_LOCK, file.open('rb') as stream, pdfium.PdfDocument(stream) as pdf:
                     count = len(pdf)
-            except Exception as error:
-                raise ValueError('PDF 已损坏或无法打开') from error
+            except pdfium.PdfiumError as error:
+                if error.err_code in (pdfium.raw.FPDF_ERR_PASSWORD, pdfium.raw.FPDF_ERR_SECURITY):
+                    raise ValueError('PDF 需要密码或受保护，请选择可直接打开的副本。') from error
+                if error.err_code == pdfium.raw.FPDF_ERR_FORMAT:
+                    raise ValueError('PDF 格式不完整或已损坏，请重新获取完整文件。') from error
+                raise ValueError('PDF 无法读取，请检查文件权限和完整性。') from error
             if count < 1:
                 raise ValueError('PDF 没有可阅读页面')
-        return {'path': str(file), 'title': title, 'author': author, 'format': kind, 'sha256': digest_file(file),
+        return {'path': display_path(file), 'title': title, 'author': author, 'format': kind, 'sha256': digest_file(file),
                 'encoding': encoding, 'preview': preview, 'chapter_count': count}
 
     @staticmethod
@@ -789,7 +1081,7 @@ class Books:
         for source in paths:
             if context:
                 context.check()
-            path = Path(source).expanduser()
+            path = source_path(source)
             if path.is_symlink() or path.is_junction():
                 include(path, '已跳过符号链接或目录联接')
                 continue
@@ -815,14 +1107,15 @@ class Books:
         if context:
             context.update(total=len(files))
         with self.store.transaction() as db:
-            existing = {row[0]: (row[1], bool(row[2])) for row in db.execute(
-                "SELECT sha256,id,json_extract(data,'$.removed_at') FROM books")}
+            existing = {row[0]: (row[1], bool(row[2]), row[3]) for row in db.execute(
+                "SELECT b.sha256,b.id,json_extract(b.data,'$.removed_at'),d.path "
+                "FROM books b JOIN documents d ON b.document_id=d.id")}
         items, seen = [], {}
         last_report = time.monotonic()
         for file, reason in files.items():
             if context:
                 context.check()
-            result = {'path': str(file), 'title': file.stem, 'author': '', 'format': file.suffix.lower().lstrip('.'),
+            result = {'path': display_path(file), 'title': file.stem, 'author': '', 'format': file.suffix.lower().lstrip('.'),
                       'sha256': '', 'encoding': '', 'preview': '', 'chapter_count': 0,
                       'status': 'error', 'duplicate_id': None, 'in_trash': False, 'error': reason}
             if not reason:
@@ -835,21 +1128,23 @@ class Books:
                     try:
                         result.update(status='encoding', sha256=digest_file(file), error=str(error))
                     except OSError as read_error:
-                        result['error'] = str(read_error)
+                        result['error'] = import_problem(read_error)
                 except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
-                    result['error'] = str(error)
+                    result['error'] = import_problem(error)
             digest = result['sha256']
             if digest in existing:
-                book_id, in_trash = existing[digest]
-                result.update(status='duplicate', duplicate_id=book_id, in_trash=in_trash,
-                              error='这本书已在回收站，请前往回收站恢复' if in_trash else '')
+                book_id, in_trash, managed = existing[digest]
+                missing = not (self.store.directory / managed).is_file()
+                result.update(status='missing_source' if missing else 'duplicate', duplicate_id=book_id, in_trash=in_trash,
+                              error='托管副本缺失，可用相同原件补回。' if missing else
+                              '这本书已在回收站，请前往回收站恢复' if in_trash else '')
             elif digest:
                 if digest in seen:
                     result.update(status='batch_duplicate', duplicate_path=seen[digest], error='本批次已包含相同内容')
                 else:
                     seen[digest] = result['path']
             items.append(result)
-            # 每次持久化都会序列化已有预览；按时间合并进度，避免每本重写一次整批结果。
+            # 按时间合并进度，避免每检查一本书就重新发布整批预览。
             if context and (len(items) == len(files) or time.monotonic() - last_report >= .25):
                 context.update(items=items, completed=len(items), total=len(files))
                 last_report = time.monotonic()
@@ -858,29 +1153,50 @@ class Books:
     def start_scan(self, generation, paths, max_depth=1):
         if not self.jobs:
             raise ValueError('扫描服务不可用')
-        with self.store.transaction(generation):
-            pass
-        return self.jobs.create('book_scan', {'paths': paths, 'max_depth': max_depth, 'items': [], 'completed': 0, 'total': 0},
-                                self.scan_job)
+        return self.jobs.create_preview('book_scan', generation, {
+            'paths': paths, 'max_depth': max_depth, 'items': [], 'completed': 0, 'total': 0}, self.scan_job)
 
     def scan_job(self, context, payload):
         self.scan(payload['paths'], payload.get('max_depth', 1), context)
 
     def scan_status(self, job_id):
-        with self.store.transaction() as db:
-            row = db.execute("SELECT status,data FROM jobs WHERE id=? AND kind='book_scan'", (job_id,)).fetchone()
-            if not row:
-                raise ValueError('扫描任务不存在')
-            data = json.loads(row['data'])
-            return {'id': job_id, 'status': row['status'], 'items': data.get('items', []),
-                    'completed': data.get('completed', 0), 'total': data.get('total', 0),
-                    'error': data.get('message', '') if row['status'] == 'failed' else ''}
+        data = self.jobs.preview('book_scan', job_id)
+        return {'id': job_id, 'status': data['status'], 'items': data['items'],
+                'completed': data['completed'], 'total': data['total'],
+                'error': data.get('message', '') if data['status'] == 'failed' else ''}
 
     def scan_cancel(self, job_id, generation):
-        with self.store.transaction(generation) as db:
-            if not db.execute("SELECT 1 FROM jobs WHERE id=? AND kind='book_scan'", (job_id,)).fetchone():
-                raise ValueError('扫描任务不存在')
+        self.jobs.preview('book_scan', job_id, generation)
         self.jobs.cancel(job_id)
+
+    def _repair_original(self, row, source):
+        # 只补缺失的受管副本。原书、书籍 ID、阅读位置、引用和回收站状态均不变。
+        root = self.store.directory / 'assets'
+        target = root / row['document_id'] / ('source.' + row['format'])
+        if (self.store.directory / row['path'] != target or target.resolve() != target
+                or not target.is_relative_to(root) or source.suffix.lower() != target.suffix):
+            raise ValueError('托管路径或格式不匹配，请从备份恢复。')
+        target.parent.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=target.parent, suffix='.pending', delete=False) as output:
+            temporary = Path(output.name)
+        try:
+            with source.open('rb') as original, temporary.open('wb') as copy:
+                total = 0
+                while block := original.read(1024 * 1024):
+                    total += len(block)
+                    if total > MAX_FILE:
+                        raise ValueError('文件已变化，请重新扫描。')
+                    copy.write(block)
+                copy.flush()
+                os.fsync(copy.fileno())
+            if digest_file(temporary) != row['sha256']:
+                raise ValueError('原件在复制期间发生变化，未补回。请重新扫描。')
+            if os.name == 'nt':
+                temporary.rename(target)  # Windows 重名时失败，不替换已存在的目标。
+            else:
+                os.link(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def import_items(self, request):
         output = []
@@ -888,7 +1204,8 @@ class Books:
         for entry in request.items:
             path = entry.path
             try:
-                if Path(path).is_symlink() or Path(path).is_junction():
+                file = source_path(path)
+                if file.is_symlink() or file.is_junction():
                     raise ValueError('已跳过符号链接或目录联接')
                 details = self.inspect_file(path, entry.encoding)
                 if details['sha256'] != entry.sha256:
@@ -896,10 +1213,20 @@ class Books:
                 with self.store.transaction(request.generation) as db:
                     self.materials.require_category(db, entry.category_id, 'books')
                     duplicate = db.execute('SELECT b.*,d.path FROM books b JOIN documents d ON d.id=b.document_id WHERE b.sha256=?', (details['sha256'],)).fetchone()
+                    if entry.repair_id and (not duplicate or duplicate['id'] != entry.repair_id):
+                        raise ValueError('待补回的书籍与原件不匹配，请重新扫描。')
                     if duplicate:
                         book = self.item(duplicate)
-                        output.append({'path': path, 'status': 'duplicate', 'book': book, 'in_trash': book['removed'],
-                                       'error': '这本书已在回收站，请前往回收站恢复' if book['removed'] else ''})
+                        status = 'duplicate'
+                        message = '这本书已在回收站，请前往回收站恢复' if book['removed'] else ''
+                        if not (self.store.directory / duplicate['path']).is_file():
+                            if entry.repair_id:
+                                self._repair_original(duplicate, file)
+                                status = 'repaired'
+                            else:
+                                status, message = 'missing_source', '托管副本缺失，请确认后补回。'
+                        output.append({'path': path, 'status': status, 'book': book, 'duplicate_id': book['id'],
+                                       'in_trash': book['removed'], 'error': message})
                         continue
                     if group_ids:
                         check_groups(self.store, db, group_ids)
@@ -908,12 +1235,12 @@ class Books:
                                         if Path(item['path']).suffix.lower() == '.' + details['format']
                                         and (self.store.directory / item['path']).is_file()), None)
                     if document_id is None:
-                        document_id, _ = self.materials.copy_document(db, Path(details['path']))
-                        copied = db.execute('SELECT sha256 FROM documents WHERE id=?', (document_id,)).fetchone()[0]
-                        if copied != details['sha256']:
-                            raise ValueError('文件在导入时发生变化，请重新扫描')
+                        document_id, _ = self.materials.copy_document(db, source_path(details['path']),
+                                                                      expected_sha256=details['sha256'])
                     key, stamp = uid(), now()
                     data = {'chapter_count': details['chapter_count'], 'progress': 0, 'duration_seconds': 0}
+                    if details['format'] == 'epub':
+                        data['epub_spine'] = 2  # 支持 OPF 替代正文，旧书维持既有目录编号。
                     if group_ids:
                         data['group_ids'] = group_ids
                     db.execute('INSERT INTO books VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -922,11 +1249,11 @@ class Books:
                     book = self.item(self.row(db, key))
                 output.append({'path': path, 'status': 'imported', 'book': book, 'in_trash': False, 'error': ''})
             except (OSError, ValueError) as error:
-                output.append({'path': path, 'status': 'error', 'book': None, 'in_trash': False, 'error': str(error)})
+                output.append({'path': path, 'status': 'error', 'book': None, 'in_trash': False, 'error': import_problem(error)})
         return {'items': output}
 
     def preview(self, request):
-        file = Path(request.path).expanduser().resolve()
+        file = source_path(request.path).resolve()
         if not file.is_file() or file.suffix.lower() != '.txt' or file.stat().st_size > MAX_FILE:
             raise ValueError('请选择有效的 TXT 文件')
         if digest_file(file) != request.sha256:
@@ -1012,12 +1339,15 @@ class Books:
             if not target.is_file() or target.is_symlink() or digest_file(target) != digest:
                 raise ValueError('已有托管封面内容异常，请从备份恢复')
         else:
-            with target.open('xb') as handle:
-                handle.write(content)
-                handle.flush()
-                os.fsync(handle.fileno())
-            if digest_file(target) != digest:
-                raise ValueError('封面副本校验失败，已保留原封面')
+            with tempfile.TemporaryDirectory(prefix='cover-', dir=self.store.root / 'runtime') as folder_name:
+                pending = Path(folder_name) / target.name
+                with pending.open('xb') as handle:
+                    handle.write(content)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                if digest_file(pending) != digest:
+                    raise ValueError('封面副本校验失败，已保留原封面')
+                pending.rename(target)
         return {'path': target.relative_to(self.store.directory).as_posix(), 'sha256': digest,
                 'format': COVER_FORMATS[extension][0], 'width': width, 'height': height}
 
@@ -1067,12 +1397,53 @@ class Books:
             db.execute('UPDATE books SET data=?,updated_at=? WHERE id=?', (dumps(data), now(), book_id))
             return self.item(self.row(db, book_id))
 
+    @staticmethod
+    def _record_activity(db, book_id, request, stamp):
+        # 与进度及回执共用事务。旧客户端无时间样本，依旧以服务端时间归集。
+        ticks = request.active_seconds
+        if ticks is not None and len(ticks) != request.duration_seconds:
+            raise ValueError('活跃时间与本次阅读时长不一致')
+        if not request.duration_seconds:
+            return
+        by_day = {}
+        if ticks is None:
+            by_day[datetime.fromisoformat(stamp).astimezone().date()] = [stamp, stamp, request.duration_seconds]
+        else:
+            for tick in sorted(ticks):
+                instant = datetime.fromtimestamp(tick, timezone.utc)
+                value = instant.isoformat()
+                span = by_day.setdefault(instant.astimezone().date(), [value, value, 0])
+                span[1] = value
+                span[2] += 1
+        original = db.execute('SELECT book_id,started_at FROM book_sessions WHERE id=?', (request.session_id,)).fetchone()
+        first = datetime.fromisoformat(original[1]).astimezone().date() if original else next(iter(by_day))
+        if original and original[0] != book_id:
+            raise ValueError('阅读记录不属于当前书籍')
+        for day, (begin, end, seconds) in by_day.items():
+            session = request.session_id if day == first else f'{request.session_id}@{day}'
+            row = db.execute('INSERT INTO book_sessions(id,book_id,started_at,updated_at,duration_seconds) VALUES(?,?,?,?,?) '
+                             'ON CONFLICT(id) DO UPDATE SET updated_at=MAX(updated_at,excluded.updated_at),'
+                             'duration_seconds=book_sessions.duration_seconds+excluded.duration_seconds '
+                             'WHERE book_id=excluded.book_id', (session, book_id, begin, end, seconds))
+            if row.rowcount != 1:
+                raise ValueError('阅读记录不属于当前书籍')
+
     def save_state(self, book_id, request):
         with self.store.transaction(request.generation) as db:
             row = self.row(db, book_id)
+            if request.pdf_y is not None and row['format'] != 'pdf':
+                raise ValueError('仅 PDF 可以保存页内坐标')
             request_hash = None
             if request.request_id:
-                request_hash = hashlib.sha256(dumps(request.model_dump(exclude={'generation', 'request_id'})).encode('utf-8')).hexdigest()
+                # 先匹配回执。即使之后已有更新，应答丢失的请求也不再累计阅读时间。
+                excluded = {'generation', 'request_id'}
+                if request.active_seconds is None:
+                    excluded.add('active_seconds')
+                if request.pdf_y is None:
+                    excluded.add('pdf_y')  # 保留旧版带基准版本和不带基准版本的两种请求摘要。
+                if request.base_revision is None:
+                    excluded.add('base_revision')  # 兼容 v0.2.1 已保存的请求摘要。
+                request_hash = hashlib.sha256(dumps(request.model_dump(exclude=excluded)).encode('utf-8')).hexdigest()
                 receipt = db.execute('SELECT payload_sha256,state FROM book_state_receipts WHERE book_id=? AND request_id=?',
                                      (book_id, request.request_id)).fetchone()
                 if receipt:
@@ -1082,24 +1453,28 @@ class Books:
             data = json.loads(row['data'])
             count = data.get('chapter_count', 0)
             if count and (request.chapter >= count or (row['format'] == 'pdf' and request.page > count)):
-                raise ValueError('阅读位置超出书籍范围')
+                raise HTTPException(400, detail={'code': 'invalid_reading_position', 'message': '阅读位置超出书籍范围，请重新定位。'})
+            if row['format'] != 'pdf':
+                length = self._check_offset(row, request)
+            current = self.item(row)['state']
+            if request.base_revision != current['revision']:
+                raise HTTPException(409, detail={
+                    'code': 'reading_conflict', 'current': current, 'format': row['format'],
+                    'message': '还有一条未确认的阅读记录，请核对要继续的位置。',
+                })
             state = {'chapter': request.chapter, 'offset': request.offset, 'page': request.page, 'zoom': request.zoom,
-                     'scroll': request.scroll, 'updated_at': now()}
+                     'scroll': request.scroll, 'updated_at': now(), 'revision': current['revision'] + 1}
+            if request.pdf_y is not None:
+                state['pdf_y'] = request.pdf_y
             data['state'] = state
             data['duration_seconds'] = data.get('duration_seconds', 0) + request.duration_seconds
             if request.session_id:
-                session = db.execute('SELECT book_id FROM book_sessions WHERE id=?', (request.session_id,)).fetchone()
-                if session and session[0] != book_id:
-                    raise ValueError('阅读记录不属于当前书籍')
-                db.execute('INSERT INTO book_sessions(id,book_id,started_at,updated_at,duration_seconds) VALUES(?,?,?,?,?) '
-                           'ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,'
-                           'duration_seconds=book_sessions.duration_seconds+excluded.duration_seconds',
-                           (request.session_id, book_id, state['updated_at'], state['updated_at'], request.duration_seconds))
+                self._record_activity(db, book_id, request, state['updated_at'])
             if row['format'] == 'pdf':
                 position = request.page
             else:
                 # 无文字锚点的章节使用归一化滚动位置。旧记录默认为章首。
-                within = min(1.0, request.offset / request.chapter_length if request.chapter_length else request.scroll)
+                within = request.offset / length if length else request.scroll
                 position = request.chapter + within
             data['progress'] = round(min(1, max(0, position / max(1, count))) * 100, 1)
             status = 'reading' if row['status'] == 'want' else row['status']
@@ -1118,10 +1493,27 @@ class Books:
             data = {'chapter': request.chapter, 'offset': request.offset}
             if kind == 'bookmark':
                 data['title'] = request.title.strip() or '书签'
+                if request.image_anchor is not None:
+                    if row['format'] != 'epub' or request.offset:
+                        raise ValueError('图片位置仅适用于纯图 EPUB 章节的书签')
+                    anchor = request.image_anchor.model_dump()
+                    data['image_anchor'] = anchor
+                    # 短时间重复点击或回复丢失时，沿用该图同一区域的现有书签。
+                    for mark in db.execute("SELECT id,data,created_at FROM book_marks WHERE book_id=? AND kind='bookmark'",
+                                           (book_id,)):
+                        value = json.loads(mark['data'])
+                        pos = value.get('image_anchor')
+                        if (value['chapter'] == request.chapter and pos and pos['index'] == anchor['index']
+                                and abs(pos['y'] - anchor['y']) <= .02):
+                            return value | {'id': mark['id'], 'kind': kind, 'created_at': mark['created_at']}
             else:
                 if not request.quote.strip():
                     raise ValueError('请先选中需要摘录的正文')
                 data.update(quote=request.quote, body=request.body)
+                if request.pdf_anchor is not None:
+                    if row['format'] != 'pdf':
+                        raise ValueError('仅 PDF 摘录可以保存页内引文位置')
+                    data['pdf_anchor'] = request.pdf_anchor.model_dump()
             key, stamp = uid(), now()
             if kind == 'annotation' and request.request_id:
                 key = request.request_id
@@ -1130,17 +1522,26 @@ class Books:
                     if saved['book_id'] != book_id or saved['kind'] != kind or json.loads(saved['data']) != data:
                         raise ValueError('该摘录已保存且内容已变更，请重新打开后核对。')
                     return data | {'id': key, 'kind': kind, 'created_at': saved['created_at']}
+            if row['format'] != 'pdf':
+                self._check_offset(row, request)
             db.execute('INSERT INTO book_marks VALUES(?,?,?,?,?)', (key, book_id, kind, dumps(data), stamp))
             return data | {'id': key, 'kind': kind, 'created_at': stamp}
 
     def edit_annotation(self, book_id, mark_id, request):
         with self.store.transaction(request.generation) as db:
-            self.row(db, book_id)
+            row = self.row(db, book_id)
             mark = db.execute("SELECT data,created_at FROM book_marks WHERE book_id=? AND id=? AND kind='annotation'",
                               (book_id, mark_id)).fetchone()
             if not mark:
                 raise ValueError('摘录不存在，请重新打开书籍。')
-            data = json.loads(mark['data']) | {'body': request.body}
+            data = json.loads(mark['data'])
+            if isinstance(request, PdfAnchorEdit):
+                if row['format'] != 'pdf':
+                    raise ValueError('仅 PDF 摘录可以更新页内引文位置')
+                # 明确选择位置只更新锚点，保留其他窗口刚保存的笔记正文。
+                data.update(offset=request.offset, pdf_anchor=request.pdf_anchor.model_dump())
+            else:
+                data['body'] = request.body
             db.execute('UPDATE book_marks SET data=? WHERE id=?', (dumps(data), mark_id))
             return data | {'id': mark_id, 'kind': 'annotation', 'created_at': mark['created_at']}
 

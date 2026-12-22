@@ -28,6 +28,10 @@ function Assert-DeskBuildStep([string]$Name) {
 Push-Location -LiteralPath $root
 try {
     $env:PYTHONUTF8 = "1"
+    $recordFlags = @("$root/scripts/build_record.py", $stage, "begin")
+    if ($SkipFrontend -or $SkipDesktop) { $recordFlags += "--skipped" }
+    & $Python @recordFlags
+    Assert-DeskBuildStep '记录构建来源'
     if (-not $SkipFrontend) {
         Push-Location -LiteralPath (Join-Path $root 'frontend')
         try {
@@ -78,6 +82,8 @@ try {
     if (Test-Path -LiteralPath "$root/docs/third-party") {
         Copy-Item -LiteralPath "$root/docs/third-party" -Destination "$stage/third-party" -Recurse
     }
+    & $Python "$root/scripts/build_record.py" $stage finish
+    Assert-DeskBuildStep '核对程序目录'
     Write-Output "PACKAGE=$stage"
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget
