@@ -69,7 +69,7 @@ class LibrarySelectionTests(unittest.TestCase):
         self.assertFalse(self.pointer.exists())
         store = Store(self.data)
         self.assertEqual(store.generation(), Store(self.data).generation())
-        self.assertEqual(list((self.data / 'stores').iterdir()), [store.directory])
+        self.assertEqual(list((self.data.resolve() / 'stores').iterdir()), [store.directory])
         self.assertEqual(json.loads(self.pointer.read_bytes())['store'], store.directory.name)
 
     def test_first_pointer_io_error_leaves_one_recoverable_candidate(self):

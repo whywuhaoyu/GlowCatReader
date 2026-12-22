@@ -59,7 +59,7 @@ class BackupScopeTests(unittest.TestCase):
         with closing(sqlite3.connect(snapshot)) as db:
             self.assertEqual(db.execute('SELECT kind,status FROM jobs').fetchall(), [('import', 'paused')])
         self.assertIn('第2章', self.wait_for(search)[0]['quote'])
-        self.assertEqual(self.wait_for(scan)[0]['path'], str(source))
+        self.assertEqual(self.wait_for(scan)[0]['path'], str(source.resolve()))
         jobs = api.app.state.jobs
         with jobs.lock:
             jobs.previews[no_hits.split('/')[-1]].preview['finished'] -= 901
