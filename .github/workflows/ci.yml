@@ -48,7 +48,15 @@ jobs:
           $env:PYTHONPATH = "$PWD\backend"
           python -m unittest discover -s tests -v
       - name: 检查 Rust 桌面程序
-        run: cargo test --manifest-path desktop/Cargo.toml --locked --release
+        run: |
+          # 与 build.ps1 使用相同的路径映射，复用本作业已经构建的 Rust 依赖。
+          $flags = @("--remap-path-prefix=$env:USERPROFILE=USER")
+          if ($env:CARGO_HOME) { $flags += "--remap-path-prefix=$env:CARGO_HOME=CARGO" }
+          $flags += "--remap-path-prefix=$PWD=PROJECT"
+          $flags += "--remap-path-prefix=$PWD\build=BUILD"
+          $flags += "--remap-path-prefix=$env:CARGO_TARGET_DIR=TARGET"
+          $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
+          cargo test --manifest-path desktop/Cargo.toml --locked --release
       - name: 从源码构建 Windows 便携目录
         run: |
           $lines = & ./scripts/build.ps1 -Output "$PWD\build"

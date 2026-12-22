@@ -2,10 +2,12 @@
 from hashlib import sha256
 from pathlib import Path
 import sys
+import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from inkdesk.app import create_app
+from inkdesk.store import now
 
 STORIES = {
     '花影': ('柏舟', '母亲把最后一盆栀子花送给了楼下的理发师。', '从此每次经过那扇窗，我都能认出她打的结。'),
@@ -80,11 +82,22 @@ def populate(client, assets):
         project = send(endpoint, dict(generation=generation, request_id=str(uuid4()), title=title, goal=goal,
                        characters='林澄，镇上图书馆的管理员。', outline='收到明信片，调查旧车站，沿海岸线回到灯塔。'))
         for number, subtitle in enumerate(['回声', '候车室', '归途'], 1):
+            # 续写用例从最后更新的一章开始。低精度系统时钟可能让相邻两次创建共用时间戳。
+            if number == 3:
+                previous = max(c['updated_at'] for c in project['chapters'])
+                deadline = time.monotonic() + 1
+                while now() <= previous:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError('演示章节未能获得独立的更新时间')
+                    time.sleep(.002)
             body = DRAFT if number == 3 else goal + '\n\n' + subtitle + '这个词，她反复读了几次。'
             result = send(endpoint + '/' + project['id'] + '/chapters', dict(generation=generation,
                           request_id=str(uuid4()), expected_revision=project['revision'],
                           title=f'第{number}章 {subtitle}', body=body))
             project = result.get('project', result)
+        chapters = project['chapters']
+        if chapters[-1]['updated_at'] <= max(c['updated_at'] for c in chapters[:-1]):
+            raise RuntimeError('演示书库最后更新的章节不符合续写用例')
     image = Path(__file__).resolve().parents[1] / 'examples/media/storm.png'
     sheet = assets / '归岸'
     sheet.mkdir()
