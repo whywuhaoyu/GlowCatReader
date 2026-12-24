@@ -41,6 +41,7 @@
 .ink-window .library-nav .folder-browser{
   flex:none;min-width:0;margin-block:9px;padding-block:12px 11px;border-block:1px solid var(--ui-line)
 }
+#shelf-navigation .books-categories .folder-browser{margin-block:6px;padding-block:9px 8px}
 .ink-window .library-nav .folder-search{
   display:flex;align-items:center;flex-direction:row;gap:6px;height:30px;
   margin:0 3px 9px;padding:0 7px;border:1px solid transparent;border-radius:6px;
@@ -129,6 +130,8 @@
 .ink-window .books-toolbar .books-filters,.ink-window .shelf-sort,.ink-window .shelf-view-picker,
 .ink-window .shelf-modes{display:flex;align-items:center;flex-wrap:nowrap;gap:2px}
 .ink-window .shelf-view-picker{gap:7px;flex:none}
+.ink-window .books-filters>.shelf-source-select{width:118px;min-width:0}
+.ink-window .books-filters>.shelf-source-select .app-select-trigger{min-height:32px;height:32px;line-height:1.4;font-size:13px}
 .ink-window .shelf-sort{gap:0;margin-right:8px;flex:none}
 .ink-window .shelf-sort::after{content:'';width:1px;height:18px;background:var(--ui-line);margin-left:9px}
 .ink-window .shelf-sort .app-select{width:100px;min-width:0}
@@ -177,6 +180,20 @@
   .ink-window .shelf-filter>button{padding-inline:5px}
   .ink-window .books-content .books-toolbar{gap:5px}
   .ink-window .books-content .books-segments button{padding-inline:6px}
+  /* 窄书架已在侧栏列出来源，筛选弹层仍可多选。回收站保留独立的来源入口。 */
+  .ink-window .books-filters>.shelf-source-select.in-sidebar{display:none}
+}
+@container shelf (max-width:600px){
+  .ink-window .books-content .books-segments{gap:1px}
+  .ink-window .books-content .books-segments button{padding-inline:5px}
+  .ink-window .books-toolbar .shelf-filter>button.active>svg,.ink-window .books-toolbar .shelf-sort::after{display:none}
+  .ink-window .books-toolbar .shelf-sort{margin-right:2px}
+  .ink-window .books-toolbar .shelf-sort .app-select{width:82px}
+  .ink-window .books-toolbar .shelf-filter>button{padding-inline:5px}
+  .ink-window .books-toolbar .books-filters{max-width:100%;flex-wrap:wrap;row-gap:4px}
+}
+@container shelf (max-width:527px){
+  .ink-window .books-toolbar .shelf-filter>button>svg{display:none}
 }
 
 /* 书架和漫画共用目录编辑窗口，名称、排序和确认按钮位置保持一致。 */

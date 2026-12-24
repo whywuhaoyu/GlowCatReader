@@ -11,7 +11,7 @@ body{color:var(--ui-ink)}
 button:not(.review-drawer-backdrop):hover:not(:disabled){background:var(--ui-hover);border-color:var(--ui-muted)}
 input:focus,select:focus,textarea:focus{border-color:var(--ui-focus);box-shadow:0 0 0 1px var(--ui-focus)}
 button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ui-focus)!important;outline-offset:3px}
-::selection{background:var(--ui-accent);color:var(--ui-on-accent)}
+::selection{background:color-mix(in srgb,var(--ui-accent) 24%,var(--ui-control));color:var(--ui-ink)}
 input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--ui-focus)!important}
 /* 同一圆角入口，内嵌接缝不额外圆一次。 */
 :where(input:not([type=range]):not([type=checkbox]):not([type=radio]),select,textarea),.settings-surface :is(input:not([type=range]):not([type=checkbox]):not([type=radio]),select,textarea){border-radius:min(var(--radius-control),6px)!important}
@@ -90,7 +90,7 @@ input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--ui-f
 .feedback-conclusion>p{margin:0;line-height:1.7}
 .app-shell .compact-feedback .feedback-details{padding-top:8px;border-top:0;margin-top:8px}
 /* 主操作与选择统一使用可读强调色，语义色保留。 */
-body .primary:not(.danger),body .primary:not(.danger):hover,.app-header .main-nav .nav-item.active,.app-shell .topbar .mode-switch button.active,.settings-surface .settings-card button.selected,.settings-surface .settings-directory button.selected{background:var(--ui-accent)!important;border-color:var(--ui-focus)!important;color:var(--ui-on-accent)!important}
+body :where(.primary:not(.danger)),.app-header .main-nav .nav-item.active,.app-shell .topbar .mode-switch button.active,.settings-surface .settings-card button.selected,.settings-surface .settings-directory button.selected{background:var(--ui-accent);border-color:var(--ui-focus);color:var(--ui-on-accent)}
 .settings-surface .settings-card button.selected :is(small,span,strong){color:inherit}
 body .modal,body .model-manager,body .review-drawer,body .chapter-popover,body .extra-filters,body .practice-more{background:var(--ui-control);color:var(--ui-ink);border-color:var(--ui-line)}
 body :is(.modal header,.modal footer,.model-manager-header,.review-drawer header){background:var(--ui-control);color:var(--ui-ink)}

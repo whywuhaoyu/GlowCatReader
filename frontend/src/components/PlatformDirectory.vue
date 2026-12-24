@@ -44,7 +44,7 @@ const hint=(s:Platform)=>platformNotes[s.id]||'登录、地区、书架及阅读
 <template>
   <section class="ui online-page platform-list">
     <header class="online-head">
-      <h1>官方平台</h1><small>{{visible.length}} 个站点</small>
+      <h1>官方平台</h1><small role="status">{{cards.length===visible.length?visible.length:cards.length+' / '+visible.length}} 个站点</small>
       <label class="online-query"><Search/><input type="search" v-model="query" placeholder="搜索平台名称、域名或分类" aria-label="搜索平台名称或域名"></label>
       <button :aria-pressed="manage" @click="manage=!manage;group='全部';query=''">{{manage?'完成':'管理'}}</button>
       <button class="primary" @click="issue='';dialog?.showModal()"><Plus/>添加平台</button>
@@ -56,9 +56,9 @@ const hint=(s:Platform)=>platformNotes[s.id]||'登录、地区、书架及阅读
     <div class="platform-cards" ref="cardsPane">
       <article v-for="(s,i) in cards" :key="s.id" tabindex="-1" :data-platform="s.id" :class="{hidden:prefs.hidden.includes(s.id)}">
         <div class="platform-name">
-          <span class="monogram" aria-hidden="true">{{s.id==='17k'?'十':s.name[0]}}</span>
+          <span class="monogram" :data-stamp="s.id" aria-hidden="true">{{s.id==='17k'?'十':Array.from(s.name)[0]}}</span>
           <div><h3>{{s.name}}<Pin v-if="prefs.pins.includes(s.id)" :size="13"/></h3><small>{{s.host}}</small></div>
-          <button class="icon" :aria-label="'收藏 '+s.name" :aria-pressed="prefs.favorites.includes(s.id)" @click="toggleSite('favorites',s.id)"><Star :fill="prefs.favorites.includes(s.id)?'currentColor':'none'"/></button>
+          <button class="icon" :title="prefs.favorites.includes(s.id)?'移出常用':'加入常用'" :aria-label="'收藏 '+s.name" :aria-pressed="prefs.favorites.includes(s.id)" @click="toggleSite('favorites',s.id)"><Star :fill="prefs.favorites.includes(s.id)?'currentColor':'none'"/></button>
         </div>
         <template v-if="manage">
           <p>{{s.group}} {{s.language}} · {{hint(s)}}</p>
@@ -76,7 +76,11 @@ const hint=(s:Platform)=>platformNotes[s.id]||'登录、地区、书架及阅读
         </footer>
       </article>
     </div>
-    <div class="blank" v-if="!cards.length">{{group==='常用'?'点击站点右侧的星标，添加常用平台。':'当前条件下没有匹配的平台。'}}</div>
+    <div class="blank" v-if="!cards.length">
+      <template v-if="group==='常用'&&!query.trim()&&!visible.some(s=>prefs.favorites.includes(s.id))">点击站点右侧的星标，添加常用平台。</template>
+      <template v-else>当前条件下没有匹配的平台。</template>
+      <button v-if="query.trim()||group!=='全部'" @click="group='全部';query=''">查看全部平台</button>
+    </div>
     <dialog class="ui new-work" ref="dialog">
       <form class="sheet" @submit.prevent="add">
         <header class="sheet-top"><h2>添加官方平台</h2><button class="icon" type="button" aria-label="取消" @click="dialog?.close()"><X/></button></header>
@@ -105,10 +109,6 @@ const hint=(s:Platform)=>platformNotes[s.id]||'登录、地区、书架及阅读
 .platform-cards article>footer{margin-top:auto;border-top:1px solid var(--ui-line);padding-top:9px}
 .platform-cards article>footer .fallback{margin-left:auto;color:var(--ui-muted)}
 .platform-cards article>p{color:var(--ui-muted);font-size:13px;line-height:1.75}
-.monogram{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:6px;color:#773b34;background:#f3e6e4;font:bold 18px var(--font-ui)}
-article:nth-child(5n+2) .monogram{background:#f6ece2;color:#924e1a}
-article:nth-child(5n+3) .monogram{background:#e2eeef;color:#205c62}
-article:nth-child(5n+4) .monogram{background:#e4efe7;color:#205e47}
-article:nth-child(5n) .monogram{background:#eee7f3;color:#4b3566}
+.monogram{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:6px;font:bold 18px var(--font-ui)}
 @container (min-width:900px){.platform-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>

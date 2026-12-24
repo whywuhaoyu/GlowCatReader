@@ -1,10 +1,18 @@
 /* 官网、小说与漫画共用的内容区，排版继续使用阅读器原有主题。 */
-.ui.online-page,.ui.online-dialog{--online-card:color-mix(in srgb,var(--ui-control) 42%,white);--online-focus:#b8eed9;color:var(--ui-ink);font-size:14px}
+.ui.online-page,.ui.online-dialog{--online-card:color-mix(in srgb,var(--ui-control) 70%,white);--online-focus:color-mix(in srgb,var(--chosen) 87%,var(--ui-accent));color:var(--ui-ink);font-size:14px}
 :root[data-theme=dark] :is(.ui.online-page,.ui.online-dialog){--online-card:var(--ui-control);--online-focus:var(--chosen)}
+/* 以站点标识固定字印，搜索、收藏和置顶都不改变颜色。 */
+:is([data-stamp=qidian],[data-stamp=zongheng],[data-stamp=hongxiu],[data-stamp=bili],[data-stamp=jump]){--stamp:#bc554a}
+:is([data-stamp=fanqie],[data-stamp="17k"],[data-stamp=walker]){--stamp:#cd7129}
+:is([data-stamp=ciweimao],[data-stamp=linovel],[data-stamp=xxsy],[data-stamp=ccc]){--stamp:#268392}
+:is([data-stamp=sf],[data-stamp=qimao],[data-stamp=tencent],[data-stamp=webtoon]){--stamp:#2b885e}
+:is([data-stamp=dream],[data-stamp=jjwxc],[data-stamp=sfcomic],[data-stamp=gangan]){--stamp:#8158a5}
+.ui.online-page [data-stamp]{background:color-mix(in srgb,var(--stamp,var(--ui-muted)) 14%,var(--online-card));color:color-mix(in srgb,var(--stamp,var(--ui-muted)) 55%,var(--ui-ink))}
+:root[data-theme=dark] .ui.online-page [data-stamp]{background:color-mix(in srgb,var(--stamp,var(--ui-muted)) 23%,var(--online-card));color:color-mix(in srgb,var(--stamp,var(--ui-muted)) 35%,var(--ui-ink))}
 .ui.online-page{flex:1;overflow:auto;min-height:0;container-type:inline-size;padding:24px clamp(18px,2.5vw,36px);background:var(--ui-page);scrollbar-gutter:stable}
 .ui .online-head,.ui .online-filter,.ui .online-actions,.novel-nav{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .ui .online-head{margin-bottom:18px}
-.ui .online-head h1{font:600 23px/1.45 'Source Han Serif SC','SimSun',serif;margin:0 4px 0 0}
+.ui .online-head h1{font:600 23px/1.45 var(--ink-serif,'Source Han Serif SC','SimSun',serif);margin:0 4px 0 0}
 .ui .online-head>small{margin-right:auto;color:var(--ui-muted);font-size:14px}
 .ui label.online-query{position:relative;display:flex;align-items:center;min-width:155px;max-width:100%;width:260px}
 .ui .online-query svg{position:absolute;left:12px;width:16px;color:var(--ui-muted)}
@@ -18,12 +26,12 @@
 .ui .online-head label.online-actions{flex-direction:row;margin:0;font-size:14px}
 .ui .online-head label.online-actions input{width:16px;height:16px;min-height:0;accent-color:var(--ui-accent)}
 .ui .online-actions button{padding:5px 8px;font-size:13px}
-.ui .online-warning{color:#ad4f2d;overflow-wrap:anywhere;line-height:1.7}
-:root[data-theme=dark] .ui .online-warning{color:#f2ad8b}
+.ui .online-warning{color:var(--danger);overflow-wrap:anywhere;line-height:1.7}
 .ui .online-message{background:var(--ui-surface);border-radius:7px;padding:11px 14px;line-height:1.65;margin:8px 0 14px;overflow-wrap:anywhere}
 .ui .online-table{width:100%;border-collapse:collapse;font-size:14px;text-align:left}
 .ui .online-table :is(td,th){padding:12px 10px;border-bottom:1px solid var(--ui-line);overflow-wrap:anywhere;vertical-align:middle}
 .ui .online-table th{font-weight:500;color:var(--ui-muted);background:var(--ui-surface);white-space:nowrap}
+.ui .online-table tbody tr:is(:hover,:focus-within){background:color-mix(in srgb,var(--ui-hover) 65%,transparent)}
 .ui .online-table td small{display:block;margin-top:4px;line-height:1.5;overflow-wrap:anywhere}
 .ui .online-tag{display:inline-flex;align-items:center;gap:4px;border-radius:5px;font-size:12px;background:var(--chosen);color:var(--ui-accent);padding:3px 7px;white-space:nowrap}
 .ui.novel-nav{flex:none;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding:0 clamp(14px,2.4vw,36px);border-bottom:1px solid var(--ui-line)}

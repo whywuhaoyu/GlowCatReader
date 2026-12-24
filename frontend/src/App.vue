@@ -300,11 +300,11 @@ onUnmounted(()=>{
   <div class="frame ink-window">
     <nav v-show="!immersive" ref="rail" class="ui nav-rail" :class="{narrow:wide&&narrow,'force-open':temporaryRail,'temporary-rail':temporaryRail&&!activePlatform&&!immersive}" aria-label="导航">
       <div class="brand"><button ref="railButton" class="compact" :title="railExpanded?'收起侧栏':'展开侧栏'" :aria-expanded="railExpanded" :aria-label="railExpanded?'收起侧栏':'展开侧栏'" @click="toggleRail"><img :src="brandIcon" alt=""></button><b>光猫阅读</b></div>
-      <button v-for="n in tabs" :key="n.id" class="nav-link" :class="{active:n.id===tab}" :title="n.name" :aria-label="n.name" :disabled="!ready||busy||archive?.busy" @click="open(n.id)">
+      <button v-for="n in tabs" :key="n.id" class="nav-link" :class="{active:n.id===tab}" :aria-current="n.id===tab?'page':undefined" :title="n.name" :aria-label="n.name" :disabled="!ready||busy||archive?.busy" @click="open(n.id)">
         <component :is="n.icon"/><span>{{n.name}}</span>
       </button>
       <div id="shelf-navigation" v-show="(tab==='shelf'||tab==='comics')&&!reading&&useRail&&!activePlatform"/>
-      <div class="foot"><button class="nav-link" :class="{active:tab==='settings'}" aria-label="设置" :disabled="!ready||busy||archive?.busy" @click="open('settings')"><Settings2/><span>设置</span></button></div>
+      <div class="foot"><button class="nav-link" :class="{active:tab==='settings'}" :aria-current="tab==='settings'?'page':undefined" aria-label="设置" title="设置" :disabled="!ready||busy||archive?.busy" @click="open('settings')"><Settings2/><span>设置</span></button></div>
     </nav>
     <div class="content">
       <PlatformTabs :visible="ready&&!immersive&&(tab==='shelf'||tab==='comics')" :comic="tab==='comics'"/>
@@ -314,8 +314,8 @@ onUnmounted(()=>{
         <LibraryListStatus :lists="lists"/>
         <div v-if="allLoaded&&!books.length&&!comics.length&&!projects.length" class="blank ink-first">
           <BookOpen/><h1>从一本书开始</h1>
-          <p>把本地的 TXT、EPUB 或 PDF 放上书架。下次打开时，接着上次的位置读。</p>
-          <div class="row wrap"><button class="primary" @click="open('shelf')">打开书架</button><button @click="open('comics')">打开漫画书架</button><button @click="showCreation">写一部作品</button></div>
+          <p>在书架导入 TXT、EPUB 或 PDF。<br>再打开时，接着上次的地方读。</p>
+          <div class="row wrap"><button class="primary" @click="open('shelf')"><LibraryBig/>打开书架</button><button @click="open('comics')"><GalleryVerticalEnd/>打开漫画书架</button><button @click="showCreation"><PenLine/>写一部作品</button></div>
         </div>
         <RecentPage v-else-if="books.length||comics.length||projects.length" :books="books" :comics="comics" :projects="projects" @open="open"/>
       </main>

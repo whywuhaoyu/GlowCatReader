@@ -248,8 +248,8 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
     <button v-for="s in enabled" :key="s.id" class="source-row" @click="browse(s.id)">
       <strong>{{s.name}}</strong><small>{{s.note||s.host}}</small><span class="fill"></span><span>在此来源搜索漫画</span><ChevronRight/>
     </button>
-    <p v-if="!active.length" class="blank">尚未启用来源。请前往管理来源启用或导入漫画规则。</p>
-    <p v-else-if="!enabled.length" class="blank">没有符合条件的已启用来源。<button @click="ui=term=region=language=''">清空筛选条件</button></p>
+    <p v-if="!active.length&&!busy&&!message" class="blank">尚未启用来源。请前往管理来源启用或导入漫画规则。</p>
+    <p v-else-if="active.length&&!enabled.length" class="blank">没有符合条件的已启用来源。<button @click="ui=term=region=language=''">清空筛选条件</button></p>
   </template>
   <template v-else>
     <div v-if="pending.length||Object.keys(errors).length" class="load-status" role="status">
@@ -301,7 +301,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
       <div class="discover-heading"><h2>{{sites.every(s=>!s.language?.includes('中文'))?'官方漫画平台':'中文漫画平台'}}</h2><button class="online-link" @click="tab('官方阅读')">查看全部</button></div>
       <div class="site-cards">
         <button v-for="p in sites.slice(0,4)" :key="p.id" @click="run(()=>openPlatform(p))">
-          <b>{{p.name[0]}}</b><span><strong>{{p.name}}</strong><small>{{p.group}}</small></span><ChevronRight/>
+          <b :data-stamp="p.id" aria-hidden="true">{{Array.from(p.name)[0]}}</b><span><strong :title="p.name">{{p.name}}</strong><small :title="p.group">{{p.group}}</small></span><ChevronRight/>
         </button>
       </div>
     </section>
@@ -318,7 +318,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
       </div>
       <p v-if="!packs.length" class="blank">暂无匹配的整卷资源。</p>
     </section>
-    <p v-if="!searching&&!shown.length&&!pending.length&&!offered.length&&(mode==='光猫直读'||catalog&&!packs.length&&!sites.length)" class="blank">未找到符合条件的直读来源。<button class="online-link" @click="emit('manage')">导入漫画源</button></p>
+    <p v-if="!busy&&!message&&!Object.keys(errors).length&&!searching&&!shown.length&&!pending.length&&!offered.length&&(mode==='光猫直读'||catalog&&!packs.length&&!sites.length)" class="blank">未找到符合条件的直读来源。<button class="online-link" @click="emit('manage')">导入漫画源</button></p>
   </template>
   <dialog ref="previewDialog" class="ui new-work" aria-label="漫画预览">
     <div class="sheet" v-if="preview&&entry">
@@ -362,7 +362,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
 .discovery-history{margin:-8px 0 15px}
 .discovery-history button{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .discover .online-filter{padding-bottom:14px;margin-bottom:0}
-.discover .online-filter>button[aria-pressed=true]{background:var(--ui-accent);color:var(--ui-page)}
+.discover>.online-filter>button[aria-pressed=true]{background:var(--ui-accent);color:var(--ui-on-accent)}
 .discover .platform-list{padding:24px 0;overflow:visible;scrollbar-gutter:auto}
 .discover .load-status{padding-top:10px}
 .discover .load-status small{overflow-wrap:anywhere}
@@ -383,10 +383,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
 .result-text .online-actions,.result-text>button{margin-top:auto;align-self:flex-start;gap:14px}
 .site-cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
 .site-cards button{padding:11px 14px;min-width:0;text-align:left;justify-content:flex-start;background:var(--online-card);gap:10px}
-.site-cards b{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:6px;background:#fededb;color:#854d4a}
-.site-cards button:nth-child(2) b{background:#b9efdf;color:#175747}
-.site-cards button:nth-child(3) b{background:#e1e6dd;color:#4f564d}
-.site-cards button:nth-child(4) b{background:#eeeae6;color:#4f514c}
+.site-cards b{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:6px}
 .pack,.discover .source-row{border:0;border-top:1px solid var(--ui-line);border-radius:0;padding:10px 0;gap:16px;width:100%;text-align:left}
 .pack>svg{width:20px;height:20px}
 .pack:last-child{border-bottom:1px solid var(--ui-line)}

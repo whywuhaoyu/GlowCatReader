@@ -9,7 +9,7 @@ function repeatedPdf() {
   const content = ['BT /F1 14 Tf', '1 0 0 1 60 1650 Tm (THE SAME SENTENCE) Tj',
     '1 0 0 1 60 1610 Tm (North gate) Tj', '1 0 0 1 60 720 Tm (THE SAME SENTENCE) Tj',
     '1 0 0 1 60 680 Tm (South gate) Tj', '1 0 0 1 60 320 Tm (THE SAME SENTENCE) Tj',
-    '1 0 0 1 60 280 Tm (Third gate) Tj', 'ET'].join('\n')
+    '1 0 0 1 60 280 Tm (Third gate) Tj', '1 0 0 1 470 200 Tm (RIGHT COLUMN) Tj', 'ET'].join('\n')
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Count 2 /Kids [3 0 R 6 0 R] >>',
@@ -232,6 +232,106 @@ async function run() {
         await assertHit(1)
         assert.equal((await api(book)).annotations.find(x => x.body === '旧摘录').pdf_anchor, undefined)
         console.log('PDF 重复原句选取、复开、旧摘录消歧通过')
+
+        // 窄窗从左边缘查找右栏，避免仅验证文字命中，却没有把命中带入视野。
+        const toolbar = page.locator('.pdf-toolbar')
+        const pdfButton = name => toolbar.getByRole('button', { name, exact: true })
+        const idle = () => page.locator('.pdf-paper[aria-busy="false"]').waitFor()
+        await page.setViewportSize({ width: 830, height: 580 })
+        await toolbar.locator('.pdf-zoom').click()
+        await page.waitForFunction(() => {
+          const area = document.querySelector('.pdf-scroll')
+          return Math.abs(area.clientWidth - 48 - area.querySelector('.pdf-paper').clientWidth) < 3
+        })
+        for (let i = 0; i < 4; i++) await pdfButton('放大').click()
+        await idle()
+        assert.equal(await toolbar.locator('.pdf-zoom').innerText(), '140%')
+        await area.evaluate(el => { el.scrollLeft = 0 })
+        const right = page.locator('.pdf-text-layer span').filter({ hasText: 'RIGHT COLUMN' })
+        assert(await right.evaluate(el => el.getBoundingClientRect().right > el.closest('.pdf-scroll').getBoundingClientRect().right))
+        await pdfButton('查找全文').click()
+        const search = page.getByLabel('查找文档全文', { exact: true })
+        await search.fill('RIGHT COLUMN')
+        await search.press('Enter')
+        await page.locator('.pdf-search').getByText('本页 1 / 1', { exact: true }).waitFor()
+        const hit = page.locator('.pdf-highlights i').first()
+        assert(await hit.evaluate(el => {
+          const rect = el.getBoundingClientRect(), area = el.closest('.pdf-scroll'), box = area.getBoundingClientRect()
+          return area.scrollLeft > 0 && rect.left >= box.left && rect.right <= box.left + area.clientWidth &&
+            rect.top >= box.top && rect.bottom <= box.top + area.clientHeight
+        }), '搜索命中的右栏文字需要完整进入视野')
+        await search.press('Escape')
+        assert(await area.evaluate(el => el === document.activeElement))
+        const rightEdge = await area.evaluate(el => el.scrollLeft)
+        await page.keyboard.press('Alt+ArrowLeft')
+        await page.waitForFunction(() => document.querySelector('.pdf-scroll').scrollLeft < 2)
+        await idle()
+        await page.keyboard.press('Alt+ArrowRight')
+        await page.waitForFunction(x => Math.abs(document.querySelector('.pdf-scroll').scrollLeft - x) < 2, rightEdge)
+        await idle()
+        const selectRight = () => right.evaluate(el => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          getSelection().removeAllRanges()
+          getSelection().addRange(range)
+          document.dispatchEvent(new Event('selectionchange'))
+        })
+        await selectRight()
+        await button('取消选文').click()
+        assert(await page.evaluate(() => getSelection().isCollapsed))
+        await selectRight()
+        await page.locator('.book-pdf-selection').waitFor()
+        await right.evaluate(el => getSelection().collapse(el.firstChild, 0))
+        await page.locator('.book-pdf-selection').waitFor({ state: 'detached' })
+        assert(await toolbar.locator('.pdf-page-input').evaluate(el => {
+          const input = el.querySelector('input').getBoundingClientRect(), count = el.querySelector('span').getBoundingClientRect()
+          return count.left >= input.right && count.top < input.bottom
+        }), '窄窗下当前页与总页数保持在同一行')
+        await pdfButton('缩至 25%').click()
+        await idle()
+        assert.match(await page.locator('.pdf-hint').innerText(), /25%.*仍需上下滚动/)
+        await toolbar.locator('.pdf-zoom').click()
+        await idle()
+        assert.equal(await page.locator('.pdf-hint').count(), 0, '恢复宽度后不应残留最小比例提示')
+        await pdfButton('开启夜间反色').click()
+        assert.equal(await area.evaluate(el => getComputedStyle(el).colorScheme), 'dark')
+        await pdfButton('关闭夜间反色').click()
+        // 目标页未绘出时不能让侧栏沿用上次成功显示的页码。
+        await page.evaluate(() => {
+          const getContext = HTMLCanvasElement.prototype.getContext
+          HTMLCanvasElement.prototype.getContext = function (...args) {
+            if (this.getAttribute('aria-label') === '原文第 2 页') {
+              HTMLCanvasElement.prototype.getContext = getContext
+              throw new Error('模拟绘制中止')
+            }
+            return getContext.apply(this, args)
+          }
+        })
+        await pdfButton('下一页').click()
+        await page.locator('.pdf-placeholder[role=alert]').waitFor()
+        await button('展开文档目录').click()
+        await page.locator('.book-nav-tabs').getByRole('button', { name: '书签' }).click()
+        assert(await page.locator('.book-side-add').isDisabled())
+        assert.equal((await api(book)).bookmarks.length, 0)
+        await button('收起书籍导航').click()
+        await button('重试本页').click()
+        await page.locator('.pdf-no-text').waitFor()
+        await pdfButton('适合整页').click()
+        await idle()
+        assert(await area.evaluate(el => {
+          const page = el.querySelector('.pdf-paper').getBoundingClientRect(), area = el.getBoundingClientRect()
+          return page.height > 0 && page.top >= area.top && page.bottom <= area.top + el.clientHeight
+        }), '无文字层页面也可以适合整页')
+        await button('标为已读').waitFor()
+        await pdfButton('查找全文').click()
+        await page.waitForFunction(() => {
+          const el = document.querySelector('.pdf-scroll')
+          return el.scrollHeight > el.clientHeight + 2 && !document.querySelector('.book-finish-trigger')
+        })
+        await button('关闭查找').click()
+        await button('标为已读').waitFor()
+        await page.setViewportSize({ width: 1366, height: 768 })
+        console.log('PDF 高倍横向查找、选区取消、夜读与无文字层整页适配通过')
       }
     }
     if (!only || only === 'epub') {
@@ -264,6 +364,46 @@ async function run() {
       await rail('书架').click()
       await card.locator('.books-cover').click()
       await ready()
+      // 视口停在尚未载入的整幅插图时，响应到达不能把人拉回上一张。
+      await frames.nth(1).evaluate(el => el.scrollIntoView({ block: 'center' }))
+      await check(1)
+      const delayed = await frames.nth(5).evaluate(img => img.src + '&defer-test=1')
+      let release
+      const gate = new Promise(done => { release = done })
+      await page.route(delayed, async route => { await gate; await route.continue() })
+      try {
+        await frames.nth(5).evaluate((img, url) => {
+          const next = document.createElement('img')
+          const slot = img.parentElement
+          slot.style.height = '1400px'
+          next.src = url
+          img.replaceWith(next)
+          slot.scrollIntoView({ block: 'center' })
+        }, delayed)
+        await page.waitForFunction(() => {
+          const el = document.querySelector('.book-paper'), view = el.getBoundingClientRect()
+          return [...el.querySelectorAll('img')].every(img => {
+            const r = img.getBoundingClientRect()
+            return !img.naturalWidth || r.bottom <= view.top || r.top >= view.bottom
+          })
+        })
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      } finally { release() }
+      await ready()
+      await page.unroute(delayed)
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      await check(5)
+      await frames.nth(5).evaluate(el => el.parentElement.style.removeProperty('height'))
+      // 其余图片已显示时，仍需能单独重试一张加载失败的图片。
+      const failedPage = await frames.last().evaluate(img => img.src + '&retry-test=1')
+      await page.route(failedPage, route => route.fulfill({ status: 503, body: '' }))
+      await frames.last().evaluate((img, url) => { img.src = url }, failedPage)
+      const retry = button('重新加载插图')
+      await retry.waitFor()
+      await page.unroute(failedPage)
+      await retry.click()
+      await ready()
+      await retry.waitFor({ state: 'hidden' })
       for (const index of [2, 8]) {
         await frames.nth(index).evaluate(img => img.scrollIntoView({ block: 'center' }))
         await check(index)

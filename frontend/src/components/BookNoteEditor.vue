@@ -12,6 +12,7 @@ const props=defineProps<{generation:string;book:BookDetail;questionId:string;ans
 const emit=defineEmits<{cancel:[];saved:[]}>()
 const editor=ref<HTMLDialogElement>(),discard=ref<HTMLDialogElement>()
 const field=ref<HTMLInputElement>()
+const appendMode=ref<HTMLButtonElement>()
 const mode=ref<'new'|'append'>('new')
 const suffix=' · 阅读整理'
 const initialTitle=Array.from(props.book.title).slice(0,200-suffix.length).join('')+suffix
@@ -113,7 +114,7 @@ function close(){
     <main>
       <div role="group" class="note-mode" aria-label="保存方式">
         <button :aria-pressed="mode==='new'" :disabled="locked" @click="mode='new'">新建笔记</button>
-        <button :aria-pressed="mode==='append'" :disabled="locked" @click="mode='append'">追加到已有笔记</button>
+        <button ref="appendMode" :aria-pressed="mode==='append'" :disabled="locked" @click="mode='append'">追加到已有笔记</button>
       </div>
       <label v-if="mode==='new'">笔记名称
         <input ref="field" v-model="title" :readonly="locked" autocomplete="off" @input="saveError=''"/>
@@ -125,7 +126,7 @@ function close(){
         </template>
         <div v-if="readError" class="note-problem" role="alert">
           <span>{{readError}}</span>
-          <button :disabled="saving" @click="retry++">重新读取</button>
+          <button :disabled="saving" @click="appendMode?.focus({preventScroll:true});retry++">重新读取</button>
         </div>
         <p v-else-if="pending" role="status">{{target?'正在核对笔记…':'正在查找本书的笔记…'}}</p>
         <p v-else-if="!notes.length">本书还没有关联笔记。切回「新建笔记」就能保存，编辑的内容会保留。</p>

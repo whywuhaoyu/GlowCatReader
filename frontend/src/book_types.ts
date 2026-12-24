@@ -39,4 +39,4 @@ export interface ReaderSettings {
   // 单独保存滚动阅读的鼠标偏好，旧书里的键盘和分页设置仍按原值生效。
   scrollChapterBoundary:'stop'|'next'
 }
-export const defaultReaderSettings:ReaderSettings={mode:'scroll',font:'default',fontSize:22,lineHeight:1.9,width:760,theme:'follow',paperColor:'',inkColor:'',brightness:100,paperShadow:true,letterSpacing:0,paragraphSpacing:.6,indent:true,align:'default',margin:'standard',style:'original',chapterBoundary:'stop',scrollChapterBoundary:'next',arrowStep:'lines',arrowLines:3}
+export const defaultReaderSettings:ReaderSettings={mode:'scroll',font:'default',fontSize:22,lineHeight:1.9,width:760,theme:'follow',paperColor:'',inkColor:'',brightness:100,paperShadow:true,letterSpacing:0,paragraphSpacing:.4,indent:true,align:'default',margin:'standard',style:'original',chapterBoundary:'stop',scrollChapterBoundary:'next',arrowStep:'lines',arrowLines:3}

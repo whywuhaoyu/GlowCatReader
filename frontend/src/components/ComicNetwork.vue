@@ -301,7 +301,10 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
       <button v-if="u.next_unread&&u.read_count" @click="emit('read',u.comic_id,u.next_unread)">阅读下一未读话</button>
       <button @click="emit('open',u.comic_id)">查看章节</button><button v-if="u.added&&u.allow_download" :disabled="!u.enabled||busy" @click="run(()=>download(u.comic_id,undefined,true))">下载新增</button>
     </article>
-    <div v-if="!busy&&!subscriptions.length" class="empty-small">还没有收藏网络漫画，可前往「发现漫画」添加。</div>
+    <div v-if="!busy&&!error&&!subscriptions.length" class="ui blank">
+      <RefreshCw aria-hidden="true"/><h2>还没有追更的漫画</h2>
+      <p>在「发现漫画」中收藏连载，新话和检查结果会显示在这里。</p>
+    </div>
   </template>
   <template v-else-if="tab==='downloads'">
     <div class="cn-heading"><div><h1>下载管理</h1><p class="cn-location" :title="location" dir="ltr">{{location}}</p><small>离线文件占用 {{size(used)}} · 当前磁盘剩余 {{free===null?'暂不可用':size(free)}}</small></div><div class="cn-actions">
@@ -372,7 +375,17 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
     </article>
       </template>
     </section>
-    <div v-if="loaded&&!pollError&&!tasksShown.length&&!volumeResults.length" class="empty-small">暂无对应下载任务。在漫画详情中可下载整部或选择章节。</div>
+    <div v-if="loaded&&!pollError&&!tasksShown.length&&!volumeResults.length" class="ui blank">
+      <Download aria-hidden="true"/>
+      <template v-if="filter&&(tasks.length||volumes.length)">
+        <h2>当前筛选下没有任务</h2>
+        <button @click="filter=''">查看全部任务</button>
+      </template>
+      <template v-else>
+        <h2>暂无下载任务</h2>
+        <p>在支持离线阅读的漫画详情中，选择要下载的章节或整部漫画。</p>
+      </template>
+    </div>
   </template>
   <div v-else-if="sub" class="cn-actions">
     <small v-if="!sub.enabled">来源已停用，已下载的章节仍可阅读。</small>
@@ -453,7 +466,10 @@ dialog.cn-overlay::backdrop{background:rgb(0 0 0 / 28%)}
 .cn-preview h2{overflow-wrap:anywhere}
 .cn-detail{overflow:visible;padding:8px 0 0}
 .cn-heading,.cn-row,.cn-actions,.cn-check{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.cn-heading{justify-content:space-between;margin-bottom:20px}
+.cn-heading{justify-content:space-between;margin-bottom:18px}
+.cn-heading h1{margin:0;font:600 23px/1.45 var(--ink-serif,'SimSun',serif)}
+.cn>h3,.cn-group>h3{margin:20px 0 8px;font-size:16px;font-weight:600;line-height:1.5}
+.cn>.blank{min-height:clamp(240px,49vh,460px)}
 .cn-heading>div:first-child,.cn-title{flex:1;min-width:170px;overflow-wrap:anywhere}
 .cn-heading p,.cn small,.cn-form small,.cn-form p{display:block;font-size:13px;color:var(--ui-muted);line-height:1.6}
 .cn-heading p{margin:5px 0 0}
@@ -464,17 +480,17 @@ dialog.cn-overlay::backdrop{background:rgb(0 0 0 / 28%)}
 .cn .cn-check input[type=checkbox],.cn-form .cn-check input[type=checkbox]{flex:0 0 15px;width:15px;height:15px;margin:0;accent-color:var(--accent)}
 .cn-actions+.cn-feedback{margin:12px 0}
 .cn-actions{gap:7px}
-.cn-batch{margin:14px 0}
+.cn-batch{margin:8px 0 14px}
 .cn-group{margin:10px 0}
 .cn-group .cn-summary{width:100%;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;text-align:left;padding:10px 12px;background:var(--ui-surface);overflow-wrap:anywhere}
 .cn-summary span{font-weight:600;min-width:0}
 .cn-group .cn-row{padding:12px 18px}
-.cn-actions button[aria-pressed="true"]{background:var(--ui-surface);border-color:var(--accent)}
+.cn-actions button[aria-pressed="true"]{background:var(--ui-surface);color:var(--ui-accent);border-color:var(--ui-accent)}
 .cn-row{padding:15px 4px;border-bottom:1px solid var(--ui-line)}
 .cn-row>svg{width:22px;height:22px;color:var(--ui-muted);margin-right:4px}
 .cn-row img{width:48px;height:64px;border-radius:4px;object-fit:cover}
 .cn-title{display:grid;gap:4px}
-.cn-title progress{width:min(100%,480px);height:6px;accent-color:var(--accent)}
+.cn-title progress{width:min(100%,480px);height:6px;accent-color:var(--ui-accent)}
 .cn-feedback{margin:0 0 10px;color:var(--ui-ink);font-size:13px;overflow-wrap:anywhere}
 .cn-form{display:grid;gap:13px;padding:20px 24px}
 .cn-form label:not(.cn-check){display:grid;gap:4px}

@@ -9,7 +9,7 @@ const emit=defineEmits<{create:[];open:[id:string,chapter?:string]}>()
 const query=defineModel<string>('query',{required:true})
 const projectId=defineModel<string>('projectId',{required:true})
 const search=ref<HTMLInputElement>(),list=ref<HTMLElement>(),contents=ref<HTMLElement>()
-const chapterQuery=ref('')
+const chapterQuery=ref(''),chapterSearch=ref<HTMLInputElement>()
 const locations=writingLocations(props.generation)
 const totals=computed(()=>props.projects.map(work=>{
   const chapter=resumeChapter(work,locations)
@@ -46,9 +46,9 @@ function shortcut(e:KeyboardEvent){
   if(e.defaultPrevented||e.isComposing||document.querySelector('dialog[open],[aria-modal=true]'))return
   if(e.ctrlKey&&e.key.toLowerCase()==='f'&&search.value){
     e.preventDefault();search.value.focus();search.value.select()
-  }else if(e.key==='Escape'&&e.target instanceof HTMLInputElement){
+  }else if(e.key==='Escape'){
     if(e.target===search.value)query.value=''
-    else chapterQuery.value=''
+    else if(e.target===chapterSearch.value)chapterQuery.value=''
   }
 }
 onMounted(()=>{
@@ -83,7 +83,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
           <div class="work-info">
             <h3><button class="plain" :aria-pressed="selected.work.id===work.id" :title="work.title" @click="projectId=work.id">{{work.title}}</button></h3>
             <small>{{work.chapter_count}} 章 · {{words.toLocaleString()}} 字<span v-if="updated"> · {{updated}}修改</span></small>
-            <p :title="chapter?.title||work.goal">{{chapter?.title||work.goal||'尚未建立章节'}}</p>
+            <p :title="chapter?.title||work.goal"><template v-if="chapter"><span>续写</span>{{chapter.title}}</template><template v-else>{{work.goal||'尚未建立章节'}}</template></p>
           </div>
           <button :class="selected.work.id===work.id?'primary':'link'" :title="chapter?.title||work.title" @click.stop="emit('open',work.id)">
             {{chapter?'继续写作':'开始写作'}}<ArrowRight/>
@@ -91,10 +91,13 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
         </article>
       </section>
       <aside aria-label="作品目录">
-        <h3><Bookmark/>章节目录<small>{{selected.work.chapter_count}} 章</small></h3>
+        <h3><Bookmark/>章节目录
+          <small class="clip work-context" :title="selected.work.title">{{selected.work.title}}</small>
+          <small>{{selected.work.chapter_count}} 章</small>
+        </h3>
         <div v-if="selected.work.chapter_count>6" class="works-search">
-          <Search/><input v-model="chapterQuery" type="search" aria-label="查找章节" placeholder="查找章节">
-          <button v-if="chapterQuery" class="compact" aria-label="清空章节搜索" @click="chapterQuery=''"><X/></button>
+          <Search/><input ref="chapterSearch" v-model="chapterQuery" type="search" aria-label="查找章节" placeholder="查找章节">
+          <button v-if="chapterQuery" class="compact" aria-label="清空章节搜索" @click="chapterQuery='';chapterSearch?.focus()"><X/></button>
         </div>
         <section v-if="selected.work.chapter_count" ref="contents" class="works-index" aria-label="正文章节">
           <button v-for="c in chapters" :key="c.id" class="list-row" :title="c.title"
@@ -129,6 +132,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 .works-search input::-webkit-search-cancel-button{display:none}
 .works-search .compact{padding:3px}
 .ink-works :is(button,div,h3)>svg{width:16px;height:16px;flex:none}
+.ink-works .blank>svg{width:32px;height:32px;color:var(--ui-muted);stroke-width:1.5}
 .ink-library{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(252px,1fr);gap:clamp(20px,3vw,44px);padding-top:24px;min-height:0;flex:1}
 .works-list,.works-index,.works-goal{overflow:auto;min-height:0;overscroll-behavior:contain}
 .works-list{padding-right:5px}
@@ -136,20 +140,24 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 .works-list article+article{margin-top:6px}
 .works-list article:hover{background:var(--ui-surface)}
 .works-list article.chosen{background:var(--chosen)}
+.works-list article.chosen h3{color:var(--ui-accent)}
+.works-list article:focus-within{outline:1px solid var(--ui-line);outline-offset:-1px}
 .works-list article>button{padding:7px 10px;font-size:14px}
 .works-list article .link{color:var(--ui-accent)}
 .work-info{min-width:0;flex:1;line-height:1.6}
 .work-info h3 .plain{display:block;max-width:100%;white-space:nowrap;padding:0;text-align:left;overflow:hidden;text-overflow:ellipsis;font-weight:600;background:transparent}
 .work-info h3 .plain:hover{color:var(--ui-accent);background:transparent}
 .work-info p{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:9px}
+.work-info p span{font-size:13px;color:var(--ui-muted);margin-right:8px}
 .work-info small,.ink-library aside small{font-variant-numeric:tabular-nums}
 .ink-library aside{min-height:0;display:flex;flex-direction:column;gap:12px;border-left:1px solid var(--ui-line);padding-left:clamp(20px,2.3vw,36px)}
 .ink-library aside h3{display:flex;align-items:center;gap:7px;font-size:16px;flex:none}
-.ink-library aside h3 small{margin-left:auto;font-weight:400}
+.ink-library aside h3 small{flex:none;margin-left:auto;font-weight:400}
+.ink-library aside h3 .work-context{flex:1;margin-left:5px;text-align:left}
 .works-index{padding:1px 4px}
 .works-index .list-row{padding:10px 7px;width:100%;font-size:14px}
 .works-index .list-row:focus-visible{outline-offset:-2px}
-.works-index .list-row[aria-current=true]{font-weight:600;color:var(--ui-accent)}
+.works-index .list-row[aria-current=true]{font-weight:600;color:var(--ui-accent);background:color-mix(in srgb,var(--chosen) 64%,var(--ui-page))}
 .works-index .list-row small{flex:none;margin-left:auto;font-weight:400}
 .works-index p{color:var(--ui-muted);padding:12px 0}
 .works-goal{border-top:1px solid var(--ui-line);margin-top:7px;padding-top:17px;max-height:34%;flex:none}

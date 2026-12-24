@@ -1,23 +1,31 @@
 /* 产品的窗口布局。阅读器和专业工具保留独立的排版选项。 */
 :root, :root[data-theme] {
-  --ui-page:#fff;--ui-control:#fff;--ui-surface:#f4f6fb;--ui-hover:#eaf0fc;
-  --ui-ink:#192338;--ui-muted:#5e697b;--ui-line:#dbe1ec;--ui-accent:#245bea;--ui-on-accent:#fff;
-  --ui-focus:var(--ui-accent);--radius-control:7px;--radius-card:8px;--radius-pill:7px;
-  --nav-bg:#f1f4fc;--chosen:#e3ebff;--nav-size:clamp(208px,15.5vw,232px);
+  --radius-control:7px;--radius-card:8px;--radius-pill:7px;
+  --nav-size:clamp(174px,14.3vw,212px);
   --font-ui:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   --window-chrome-height:0px;--font-scale:1;
   color:var(--ui-ink);background:var(--ui-page);font-family:var(--font-ui);
 }
-:root[data-theme=dark] {
-  color-scheme:dark;--ui-page:#171a20;--ui-control:#1c2028;--ui-surface:#232832;--ui-hover:#2c3543;
-  --ui-ink:#e9edf7;--ui-muted:#a8b2c5;--ui-line:#343c49;--ui-accent:#97b6ff;--ui-on-accent:#102245;
-  --nav-bg:#1b2029;--chosen:#273753;
+/* 书页可独立于窗口切换。关联笔记用原生对话框，和书页同级，跟随当前阅读环境。 */
+:root, :root[data-theme=light], .book-reader.reader-day,
+body:has(.book-reader.reader-day) :is(.book-note-preview,.app-tooltip) {
+  color-scheme:light;--nav-bg:#f3f3ee;--ui-page:#faf9f6;--ui-control:#fdfcf9;--ui-surface:#f2f3ee;
+  --ui-ink:#232c27;--ui-muted:#59655e;--ui-line:#dde1d9;--danger:#a6352b;
+  --ui-accent:#235a49;--ui-on-accent:#fff;--ui-hover:#edf0ea;--chosen:#e2ece5;
+  --ui-focus:var(--ui-accent);
+}
+:root[data-theme=dark], .book-reader.reader-night, .book-reader.reader-pdf:has(.pdf-night),
+body:has(.book-reader.reader-night,.reader-pdf .pdf-night) :is(.book-note-preview,.app-tooltip) {
+  color-scheme:dark;--nav-bg:#1a201e;--ui-page:#191e1c;--ui-control:#1f2623;--ui-surface:#272f2b;
+  --ui-ink:#e2e7e2;--ui-muted:#b1bdb6;--ui-line:#3a4540;--danger:#ffab99;
+  --ui-accent:#9ccab6;--ui-on-accent:#172c25;--ui-hover:#2e3934;--chosen:#2b4138;
+  --ui-focus:var(--ui-accent);
 }
 html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding:0;overflow:hidden;color:var(--ui-ink);background:var(--ui-page);font:14px/1.55 var(--font-ui);font-synthesis:none}
 #app {display:flex;isolation:isolate}
 *,*::before,*::after {box-sizing:border-box}
 :where(*:not(.book-reader,.book-reader *)) {scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ui-muted) 30%,transparent) transparent}
-::selection {background:#86abfa66}
+
 .frame {display:flex;min-width:0;min-height:0;flex:1;color:var(--ui-ink);background:var(--ui-page);overflow:hidden}
 .frame .content,.tools-page {display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;overflow:hidden}
 .tools-page {position:relative}
@@ -46,7 +54,10 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 .ui .primary,.ui :is(a,button).primary {
   color:var(--ui-on-accent);background:var(--ui-accent);border:1px solid transparent;font-weight:600;
 }
-.ui :is(button,a).primary:not(:disabled):hover{background:color-mix(in srgb,var(--ui-accent) 86%,#00285c);color:var(--ui-on-accent)}
+/* 笔记、写作等专业窗口也使用同一组主操作对比色。 */
+:is(button,a).primary:not(.danger):not(:disabled):hover{background:color-mix(in srgb,var(--ui-accent) 90%,var(--ui-ink));color:var(--ui-on-accent)}
+.ui :is(button,a):enabled:active {transition-duration:.05s;background:var(--chosen)}
+:is(button,a).primary:not(.danger):enabled:active {background:color-mix(in srgb,var(--ui-accent) 78%,var(--ui-ink))}
 .ui :is(.plain,.link,.compact),button.plain.ui{background:transparent;border-color:transparent}
 .ui .link{color:var(--ui-accent);padding:4px 5px}
 .ui .plain{padding:6px 8px}
@@ -61,17 +72,17 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 .ui.clip,.ui .clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ui.grow,.ui .grow{min-width:0;flex:1}
 .ui .accent{color:var(--ui-accent)}
-.ui .error-text{color:#bc4234;white-space:pre-wrap}
+.ui .error-text{color:var(--danger);white-space:pre-wrap;overflow-wrap:anywhere}
 .ui .explanation{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;font-size:15px}
 .ui .rule {height:1px;border:0;margin:9px 0;background:var(--ui-line)}
 .ui .kicker {font-size:12px;color:var(--ui-accent);font-weight:600;line-height:1.6}
 .ui .splits {display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
 .ui.numeric,.ui .numeric{font-variant-numeric:tabular-nums}
 .ui.blank,.ui .blank{margin:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px;padding:34px;max-width:620px;min-height:240px}
-.ui .blank>svg{width:42px;height:42px;stroke-width:1.35;color:var(--ui-accent)}
-.ui .blank h2{font-size:22px;font-weight:600}
-.ui .blank p{line-height:1.8;color:var(--ui-muted);max-width:38em}
-.ui .blank button.primary{padding:9px 18px}
+:is(.ui.blank,.ui .blank)>svg{width:42px;height:42px;stroke-width:1.35;color:var(--ui-accent)}
+:is(.ui.blank,.ui .blank) h2{font-size:22px;font-weight:600}
+:is(.ui.blank,.ui .blank) p{line-height:1.8;color:var(--ui-muted);max-width:38em}
+:is(.ui.blank,.ui .blank) button.primary{padding:9px 18px}
 .nav-rail{background:var(--nav-bg);border-right:1px solid var(--ui-line);width:var(--nav-size);display:flex;flex-direction:column;min-height:0;flex:none;gap:4px;padding:0 13px 15px;overflow:auto}
 .ui.nav-rail .brand{height:55px;display:flex;align-items:center;gap:10px;padding:0 11px;margin-bottom:7px;flex:none;font-weight:650;font-size:19px;letter-spacing:1px}
 .ui.nav-rail .brand img{display:block;width:27px;height:27px;flex:none}
@@ -128,44 +139,53 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 @media(max-width:700px){.ui .splits{grid-template-columns:1fr}.ui .option-row{flex-wrap:wrap}.ui.app-bar .search-launch{width:32px;padding:6px}.ui.app-bar .search-launch span{display:none}.ui .option-row>select{width:100%}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 
-:root[data-theme=light],:root {
-  --nav-size:clamp(174px,14.3vw,212px);--nav-bg:#f4f4f1;--ui-ink:#242d29;--ui-muted:#68716c;
-  --ui-surface:#f4f5f1;--ui-page:#fcfcfa;--ui-line:#e0e3dd;--ui-control:#fcfcfa;
-  --ui-accent:#235a49;--ui-on-accent:#fff;--ui-hover:#edf0eb;--chosen:#e9eeea;
-}
-:root[data-theme=dark]{--nav-size:clamp(174px,14.3vw,212px);--ui-accent:#9ccab6;--chosen:#263c35;--ui-on-accent:#172c25;--nav-bg:#1a201e;--ui-ink:#e7ebe6;--ui-muted:#a4ada7;--ui-surface:#242b28;--ui-page:#191e1c;--ui-line:#343c37;--ui-control:#1c231f;--ui-hover:#2b3530}
+
 .ink-window .ui.nav-rail{padding-inline:12px;gap:6px}
-.ink-window .ui.nav-rail .nav-link{padding-left:16px;border-radius:5px}
+.ink-window .ui.nav-rail .nav-link{height:42px;padding-left:16px;border-radius:7px;gap:13px}
+.ink-window .ui.nav-rail .nav-link svg{width:18px;height:18px}
 .ink-window .ui.nav-rail .brand{height:76px;gap:7px;letter-spacing:1px;white-space:nowrap}
 .ink-window .ui.nav-rail .brand .compact{padding:0}
 .ink-window .ui.nav-rail .foot{padding-top:16px}
-.ink-window .ui.nav-rail .nav-link.active{font-weight:600}
+.ink-window .ui.nav-rail .nav-link.active{font-weight:600;color:var(--ui-accent);background:var(--chosen)}
 .ink-window .ui.nav-rail.narrow button{padding:0}
-.ink-window .ui:is(.ink-home,.ink-works){padding:clamp(30px,4.2vw,64px) clamp(36px,4.8vw,88px)}
+.ink-window .ui:is(.ink-home,.ink-works){padding:clamp(28px,4.2vw,62px) clamp(32px,4.8vw,88px)}
 .ink-home{display:flex;flex-direction:column}
 .ink-first{align-self:center}
-.ink-home-body{max-width:1320px;width:100%;margin:0 auto;container:home/inline-size}
+.ink-home .ink-first{gap:18px;padding:32px 24px 12vh}
+.ink-home .ink-first h1{font-size:clamp(25px,2.3vw,32px);letter-spacing:.05em}
+.ink-home .ink-first p{font-size:15px;line-height:1.85;max-width:28em;text-wrap:balance}
+.ink-home .ink-first .row{margin-top:8px;justify-content:center}
+.ink-home .ink-first button{padding:9px 16px}
+.ink-home-body{max-width:1240px;width:100%;margin:0 auto;container:home/inline-size}
+.ink-home-body.single-recent{max-width:960px;margin-block:auto;padding-block:min(3vh,32px) min(13vh,112px)}
 .ink-works h1{font-size:24px;letter-spacing:.03em}
-.ink-recency{display:flex;align-items:baseline;gap:15px}
-.ink-recency h1{font-size:21px;letter-spacing:.03em}
+.ink-recency{display:flex;align-items:baseline;gap:14px}
+.ink-recency h1{font-size:20px;letter-spacing:.05em;color:var(--ui-accent)}
 .ink-recency time{color:var(--ui-muted);font-size:13px}
-.ink-lead{display:flex;align-items:center;gap:clamp(24px,3vw,50px);padding:20px 0 32px}
-.ink-lead>div{min-width:0;flex:1;display:flex;flex-direction:column;gap:16px}
+.ink-lead{display:flex;align-items:center;gap:clamp(24px,3.2vw,48px);padding:24px 0 36px}
+.ink-lead>div{min-width:0;flex:1;display:flex;flex-direction:column;gap:clamp(14px,2.1vh,23px)}
 .ink-lead h2,.ink-lead p,.ink-window .cover-btn strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.ink-lead h2{font-size:clamp(22px,2vw,28px);line-height:1.38}
-.ink-byline{display:flex;min-height:1.55em;align-items:baseline;margin-top:5px;color:var(--ui-muted);font-size:14px}
-.ink-byline span+span,.ink-lead small+small{border-left:1px solid var(--ui-line);padding-left:14px;margin-left:14px}
-.ink-byline .clip:first-child:not(:only-child){max-width:38%}
-.ink-lead p{font:17px/1.95 var(--ink-serif);color:var(--ui-muted);-webkit-line-clamp:3;max-width:48em;white-space:pre-line}
-.ink-lead .ink-sample{height:3lh}
+.ink-lead h2{font-size:clamp(23px,2.35vw,34px);line-height:1.42;letter-spacing:.035em;text-wrap:balance;line-break:strict;max-width:28em}
+.ink-byline{display:flex;min-height:1.55em;align-items:baseline;margin-top:7px;color:var(--ui-muted);font-size:14px}
+.ink-byline span+span,.ink-lead small+small{border-left:1px solid var(--ui-line);padding-left:12px;margin-left:12px}
+.ink-byline .clip:first-child:not(:only-child){max-width:55%}
+.ink-reading-place{min-width:0;display:grid;gap:5px;max-width:44em}
+.ink-reading-place:empty{display:none}
+.ink-chapter{font-size:15px;font-weight:500;color:var(--ui-accent)}
+.ink-reading-place:not(:has(p)) .ink-chapter{font:18px/1.65 var(--ink-serif)}
+.ink-lead p{font:17px/1.8 var(--ink-serif);color:color-mix(in srgb,var(--ui-ink) 76%,var(--ui-muted));max-width:39em;white-space:pre-line;line-break:strict}
 .ink-lead footer{display:flex;align-items:center;flex-wrap:wrap;row-gap:8px;font-variant-numeric:tabular-nums}
-.ink-lead .primary{padding:8px 22px;margin-right:19px}
-.ink-recent{display:grid;gap:clamp(24px,3.6vw,58px);align-items:start;padding-top:26px;border-top:1px solid var(--ui-line)}
+.ink-lead .primary{min-height:41px;padding:8px 24px;margin-right:22px;font-size:15px}
+.ink-lead .ink-resume{display:grid;gap:6px;min-width:0}
+.ink-progress{display:block;height:3px;border-radius:2px;overflow:hidden;background:var(--ui-line)}
+.ink-progress i{display:block;height:100%;background:var(--ui-accent);border-radius:inherit}
+.ink-writing-lead{padding-block:clamp(28px,5vh,60px);max-width:48em}
+.ink-recent{display:grid;gap:clamp(24px,3.3vw,48px);align-items:start;padding-top:28px;border-top:1px solid var(--ui-line)}
 .ink-recent.has-books:has(aside){grid-template-columns:minmax(0,2.25fr) minmax(217px,1fr)}
 .ink-recent :is(section,aside){min-width:0}
 .ink-recent aside{display:grid;gap:20px;align-items:start}
 .ink-recent:not(.has-books) aside{grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr))}
-.ink-recent h3{font-size:16px;margin-bottom:10px}
+.ink-recent h3{font-size:17px;margin-bottom:10px}
 .ink-window .ui .ink-section-link{background:none;padding:0;border:0;gap:5px;min-height:28px;font-weight:600}
 .ink-window .ui .ink-section-link svg{color:var(--ui-muted);width:15px;height:15px}
 .ink-window .ui .ink-section-link:hover{color:var(--ui-accent);background:none}
@@ -180,13 +200,14 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 .ink-lead .ink-comic-cover{width:100%;box-shadow:1px 1px 0 #0001,2px 8px 16px #17261d26}
 .ink-row-books{display:grid;grid-template-columns:repeat(5,minmax(0,154px));gap:clamp(13px,1.5vw,26px);align-items:start;padding-top:6px}
 .ink-window .ui button.cover-btn,.ink-window .ui button.cover-btn:hover{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:0;width:100%;padding:0;border:0;background:none;border-radius:2px;text-align:left;white-space:normal}
-.ink-window .ui .ink-lead button.cover-btn{width:clamp(124px,min(12vw,20vh),190px)}
+.ink-window .ui .ink-lead button.cover-btn{width:clamp(128px,min(13vw,22vh),198px)}
+.ink-window .ui .single-recent .ink-lead button.cover-btn{width:clamp(148px,min(17vw,28vh),238px)}
 .ink-window .cover-btn :is(.ink-book-cover,.ink-comic-cover){transition:transform .18s}
-.ink-window .cover-btn:hover :is(.ink-book-cover,.ink-comic-cover){transform:translateY(-3px)}
-.ink-window .cover-btn strong{font-size:14px;font-weight:500;margin-top:12px;width:100%;line-height:1.5}
+.ink-window .cover-btn:is(:hover,:focus-visible) :is(.ink-book-cover,.ink-comic-cover){transform:translateY(-2px)}
+.ink-window .cover-btn strong{font-size:14px;font-weight:550;margin-top:11px;width:100%;line-height:1.5}
 .ink-window .cover-btn small{font-size:12px;margin-top:3px}
 .ink-row-books .cover-btn{container:recent-book / inline-size;min-width:0}
-.ink-row-books .reading-label{display:flex;width:100%;min-width:0;align-items:baseline}
+.ink-row-books .reading-label{display:flex;width:100%;min-width:0;align-items:baseline;font-variant-numeric:tabular-nums}
 .ink-row-books .reading-label>span:last-child{white-space:nowrap;flex:none}
 .ink-row-books .reading-label>span+span::before{content:"·";margin-inline:4px}
 @container recent-book (max-width:122px){
@@ -208,12 +229,18 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
   .ink-window .ui.ink-home{padding-top:24px;padding-bottom:22px}
   .ink-lead{padding:14px 0 22px}
   .ink-lead>div{gap:12px}
-  .ink-lead p{-webkit-line-clamp:2}
-  .ink-lead .ink-sample{height:2lh}
+  .ink-reading-place{gap:3px}
+  .ink-lead .ink-sample{-webkit-line-clamp:2;line-height:1.65}
   .ink-recent{padding-top:16px}
   .ink-recent aside{gap:14px}
   .ink-recent h3{margin-bottom:6px}
   .ink-window .ui button.ink-return{padding-block:6px}
+}
+@media(max-height:700px){
+  /* 低矮窗口无右栏时，五张书封不再随整行拉高，为书名和作者留出空间。 */
+  .ink-recent.has-books:not(:has(aside)){padding-top:10px}
+  .ink-recent:not(:has(aside)) .ink-row-books .ink-book-cover{max-width:clamp(92px,calc(50vh - 198px),154px)}
+  .ink-recent:not(:has(aside)) .cover-btn strong{margin-top:8px}
 }
 .ui.new-work{background:transparent;color:var(--ui-ink);border:0;padding:0;width:min(528px,calc(100vw - 56px));border-radius:12px;box-shadow:0 18px 70px #0002}
 .ui.model-window{border:0;background:transparent;color:var(--ui-ink);padding:0;width:min(660px,calc(100vw - 48px));max-height:none;overflow:visible}
@@ -227,8 +254,7 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 .ui.new-work label small{font-variant-numeric:tabular-nums}
 .ui.new-work .sheet-body :is(input,textarea){width:100%}
 .ui.new-work textarea{resize:vertical;max-height:35vh}
-.ui.new-work .error-text{color:#b33e31;overflow-wrap:anywhere}
-:root[data-theme=dark] .ui.new-work .error-text{color:#ff9a89}
+
 .ink-window .books-space .books-cover{padding:0;background:transparent;border:0;border-radius:1px;box-shadow:0 3px 9px #14211920;display:block}
 .ink-window .books-cover .ink-book-cover{position:absolute;inset:0;width:100%;height:100%;background:none}
 .ink-window .books-space .books-cover:before,.ink-window .books-space .books-cover:after{display:none}

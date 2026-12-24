@@ -91,6 +91,14 @@ async function test(){
       await entry.press('End')
       await page.waitForFunction(id=>document.activeElement?.closest('[data-book]')?.dataset.book===id,initial)
       assert(await cards.last().evaluate(el=>el.getBoundingClientRect().bottom<=el.closest('.books-grid,.shelf-list').getBoundingClientRect().bottom+2))
+      if(mode==='纯封面'){
+        assert.equal(await page.locator('.shelf-source-chip').count(),0,'全本地书架不重复标注本地')
+        assert(await cards.last().evaluate(row=>{
+          const cover=row.querySelector('.books-cover'),caption=row.querySelector('.shelf-cover-caption')
+          return getComputedStyle(caption).opacity==='1'&&caption.innerText===cover.title&&
+            cover.querySelector('svg.diagram').getBoundingClientRect().width>=cover.clientWidth-1
+        }),'键盘定位后应看见原尺寸封面和书名')
+      }
       await page.keyboard.press('Home')
       await page.waitForFunction(()=>document.activeElement?.closest('[data-book]')===document.querySelector('[data-book]'))
     }
@@ -168,6 +176,89 @@ async function test(){
     await page.setViewportSize({width:1280,height:720})
     await cards.first().locator('.books-cover').press('Home')
     await page.waitForFunction(()=>document.activeElement?.closest('[data-book]')===document.querySelector('[data-book]'))
+    // 以下只替换浏览器中的列表响应，不把模拟进度、来源或书名写入样本库。
+    const title='天光集',site='山海书院'
+    const local=[
+      {...books[0],title,format:'pdf',status:'reading',progress:100,chapter_count:1,state:{...books[0].state,page:1}},
+      {...books[1],title:'海边的手稿 · Paper Boat 03 '.repeat(7),author:'佚名'.repeat(35),progress:99.99},
+      {...books[2],title:'夜航',cover_url:'/api/test-missing-cover'}
+    ]
+    const remote={...books[3],id:'web-shelf-test',source_id:'ui-source',source_name:site,format:'web',
+      title,current_title:'旧版章节'.repeat(60),current_missing:true,last_opened_at:'2026-12-20T12:00:00'}
+    await page.route('**/api/books',route=>route.fulfill({json:{items:local}}))
+    await page.route('**/api/online-books',route=>route.fulfill({json:{items:[remote]}}))
+    // 只核对打开了哪个界面。模拟网书止于本地拦截的详情请求，不读取远端正文。
+    await page.route('**/api/online-books/'+remote.id,route=>route.fulfill({status:404,json:{detail:'模拟网书不含正文'}}))
+    await page.route('**/api/test-missing-cover',route=>route.fulfill({status:404,body:''}))
+    await click('设置')
+    await click('书架')
+    await result.filter({hasText:/^4 本$/}).waitFor()
+    await page.setViewportSize({width:830,height:580})
+    const row=b=>page.locator('[data-book="'+b.id+'"]')
+    await click('切换宫格')
+    assert.equal(await row(local[0]).locator('.books-item-meta span:last-child').innerText(),'末页')
+    assert.equal(await row(local[1]).locator('.books-item-meta span:last-child').innerText(),'>99%')
+    assert.equal(await row(local[1]).locator('.books-item-meta span:last-child').getAttribute('title'),'阅读进度 >99.9%')
+    await row(local[2]).scrollIntoViewIfNeeded()
+    await row(local[2]).locator('svg.diagram').waitFor()
+    const shelfSearch=page.getByLabel('搜索书架'),organize=page.getByRole('button',{name:'整理书架',exact:true})
+    await shelfSearch.fill(site)
+    await result.filter({hasText:/^1 本$/}).waitFor()
+    assert(await organize.isDisabled(),'只有网书时不进入本地批量整理')
+    await shelfSearch.fill('不存在的书名')
+    await result.filter({hasText:/^0 本$/}).waitFor()
+    assert(await organize.isDisabled())
+    await page.locator('.shelf-no-results').getByRole('button',{name:'清空搜索'}).click()
+    assert(await shelfSearch.evaluate(el=>el===document.activeElement))
+    assert(await organize.isEnabled())
+    await click('切换纯封面')
+    assert.match(await row(local[0]).locator('.shelf-source-chip').innerText(),/本地.*PDF/)
+    assert.equal(await row(local[1]).locator('.shelf-source-chip').count(),0,'混排时普通本地书也无需遮住封面')
+    assert((await row(remote).locator('.shelf-source-chip').innerText()).includes(site))
+    await click('切换列表')
+    assert(await cards.evaluateAll(rows=>{
+      const heights=rows.map(row=>row.getBoundingClientRect().height)
+      return Math.max(...heights)-Math.min(...heights)<1&&rows.every(row=>row.scrollWidth<=row.clientWidth+1)
+    }),'不同长度的书名和历史章节应保持等高且不挤出列表')
+    await click('切换表格')
+    assert(await page.locator('.shelf-list').evaluate(list=>list.scrollWidth<=list.clientWidth+1))
+    assert(await row(remote).locator('td:last-child button').isVisible())
+    const remoteName=row(remote).locator('td:nth-child(2)')
+    for(const fromLocal of [false,true]){
+      if(fromLocal)await row(local[0]).locator('td:nth-child(2)').click()
+      await remoteName.click()
+      assert(await row(remote).evaluate(el=>el===document.activeElement),'网书单击定位，不打开详情或阅读器')
+      assert.equal(await page.locator('.books-batch-toolbar').count(),0)
+    }
+    for(const action of ['double','enter']){
+      if(action==='double')await remoteName.dblclick()
+      else await row(remote).press('Enter')
+      await page.locator('.book-reader .books-alert').waitFor()
+      await page.mouse.move(480,5)
+      await click('返回书架')
+      await result.filter({hasText:/^4 本$/}).waitFor()
+    }
+    await click('整理书架')
+    await remoteName.click()
+    await page.locator('dialog.novel-detail[open]').waitFor()
+    await click('关闭书籍详情')
+    await click('完成整理')
+    await page.locator('.shelf-filter>button').click()
+    const sheet=page.locator('.filter-sheet:popover-open')
+    await sheet.getByRole('tab',{name:'来源',exact:true}).click()
+    for(const name of ['本地图书',site])await sheet.getByRole('checkbox',{name,exact:true}).click()
+    await click('完成筛选')
+    assert.equal(await page.locator('.shelf-sources [aria-pressed=true]').count(),2)
+    remote.removed=true
+    await click('设置')
+    await click('书架')
+    await result.filter({hasText:/^3 本$/}).waitFor()
+    await page.locator('.library-nav .books-category').filter({hasText:'回收站'}).click()
+    assert(await page.getByRole('button',{name:'批量选择',exact:true}).isDisabled())
+    await remoteName.click()
+    await page.locator('dialog.novel-detail[open]').waitFor()
+    await click('关闭书籍详情')
+    assert.equal(await page.locator('.book-reader').count(),0)
     assert.deepEqual(problems,[])
     console.log('SHELF selected 2001, changed 2000, failed 1, retried 1, undone 1, verified 2000')
   }finally{

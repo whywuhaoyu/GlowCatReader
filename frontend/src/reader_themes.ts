@@ -2,7 +2,7 @@ export const readerThemes = [
   { id: 'follow', label: '跟随', paper: 'var(--ui-page)', ink: 'var(--ui-ink)' },
   { id: 'paper', label: '纸色', paper: '#f7f4ed', ink: '#29251e' },
   { id: 'parchment', label: '羊皮', paper: '#ebd9bb', ink: '#413321' },
-  { id: 'green', label: '护眼', paper: '#c6e6cf', ink: '#192b20' },
+  { id: 'green', label: '浅绿', paper: '#c6e6cf', ink: '#192b20' },
   { id: 'day', label: '白天', paper: '#ffffff', ink: '#222222' },
   { id: 'dark', label: '黑夜', paper: '#232624', ink: '#e6e9e5' },
   { id: 'scroll', label: '古卷', paper: '#f4e7d3', ink: '#4a382e' },
@@ -30,6 +30,13 @@ export function toHexColor(color: string) {
   if (/^#[0-9a-f]{6}$/i.test(color)) return color.toLowerCase()
   const rgb = color.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/)
   return rgb ? '#' + rgb.slice(1).map(channel => Number(channel).toString(16).padStart(2, '0')).join('') : ''
+}
+
+// 与书页上的 CSS brightness 使用同一 sRGB 通道比例，保留用户选择的原色。
+export function dimColor(color: string, brightness: number) {
+  if (brightness >= 100) return color
+  return color.replace(/[0-9a-f]{2}/gi, channel =>
+    Math.round(parseInt(channel, 16) * brightness / 100).toString(16).padStart(2, '0'))
 }
 
 export function contrastRatio(a: string, b: string) {

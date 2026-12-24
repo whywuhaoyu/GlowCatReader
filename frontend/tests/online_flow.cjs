@@ -28,6 +28,7 @@ async function test(){
     const problems=[],calls=[],searches=[],tests=[]
     const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
     let downloads=0,checking=0,checks=0,active=0,peak=0,comicChecks=0,bookReads=0
+    let firstChapter='测试正文'
     page.setDefaultTimeout(5500)
     page.on('pageerror',e=>problems.push(e.message))
     await page.route('**/*',async route=>{
@@ -65,7 +66,8 @@ async function test(){
       if(path.includes('/chapters/')){
         const i=Number(path.split('/').at(-1)),target=path.includes('web-main')?book:other
         bookReads++
-        return send({id:target.chapters[i].id,index:i,title:target.chapters[i].title,html:'<p>测试正文</p>',text:'测试正文'})
+        const text=target===book&&i===0?firstChapter:'测试正文'
+        return send({id:target.chapters[i].id,index:i,title:target.chapters[i].title,html:'<p>'+text+'</p>',text})
       }
       if(path.endsWith('/open')||path.endsWith('/state'))return send({ok:true})
       if(path.endsWith('/finish')){
@@ -196,6 +198,26 @@ async function test(){
     assert.equal(bookReads,1)
     await page.mouse.move(525,4);await click('返回书架')
     console.log('BENCH 016 046 060 086 107 passed')
+    // 在另一章查阅时原站删改了正文。返回时先匹配原句，不能用查阅历史再覆盖校正过的位置。
+    await page.locator('.book-reader').waitFor({state:'hidden'})
+    firstChapter='甲'.repeat(540)+'旧城里，船只靠岸了。夕阳越过十二级台阶，落在孩子的手边。'+'乙'.repeat(180)
+    book.state.offset=550
+    await page.reload();await nav('书架');await novel('我的追更');await click('继续阅读')
+    const paper=page.locator('.book-paper')
+    await text('旧城里')
+    for(const expected of [50,0]){
+      await page.mouse.move(450,4);await click('目录',page.locator('.book-reader-toolbar'))
+      await page.locator('.book-chapter-list button').filter({hasText:'更新章'}).click()
+      await paper.getByText('测试正文').waitFor()
+      if(await button('收起书籍导航').isVisible())await click('收起书籍导航')
+      firstChapter=expected?firstChapter.slice(500):'原句已删去。'
+      const saved=page.waitForRequest(r=>r.url().endsWith('/web-main/state')&&r.postDataJSON().chapter===0)
+      await paper.focus();await page.keyboard.press('Alt+ArrowLeft')
+      assert.equal((await saved).postDataJSON().offset,expected)
+      assert(!await page.evaluate(()=>Object.entries(localStorage).some(([k,v])=>k.startsWith('inkdesk.reader.return.')&&v.includes('旧城里'))))
+    }
+    await page.mouse.move(525,4);await click('返回书架')
+    console.log('网络小说原句回跳及越界恢复通过')
     await nav('漫画');await comic('发现漫画');await click('已启用来源')
     await field('筛选已启用来源').fill('site0.example.org');await click('筛选已启用来源')
     assert.equal(await page.locator('.source-row').count(),1)

@@ -26,7 +26,7 @@ export class ApiError extends Error {
 export async function api<T=any>(path:string, body?:unknown,signal?:AbortSignal):Promise<T>{
   let response:Response
   try{response=await fetch('/api'+path,body===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal})}
-  catch(error){if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError(error instanceof Error?error.message:'无法连接本机服务',null,false)}
+  catch(error){if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError('未收到本机服务的响应。',null,false)}
   let data:any
   try{data=await response.json()}
   catch(error){if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError('未收到完整结果，请核对当前资料状态。',response.status,false)}

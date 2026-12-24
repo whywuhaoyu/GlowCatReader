@@ -70,7 +70,8 @@ async function test() {
     page.on('request', request => {
       if (request.method() === 'POST' && request.url().endsWith(path + '/state')) writes++
     })
-    for (const endpoint of [path, '/books/fonts', '/books/settings?**', '/books/settings', path + '/chapters/7']) {
+    // 字体列表单独失败时仍能打开正文，回退与重读由 reader_reliability.cjs 验证。
+    for (const endpoint of [path, '/books/settings?**', '/books/settings', path + '/chapters/7']) {
       const pattern = '**/api' + endpoint
       const fail = route => route.fulfill({ status: 503, json: { detail: '模拟读取中断' } })
       await page.route(pattern, fail)

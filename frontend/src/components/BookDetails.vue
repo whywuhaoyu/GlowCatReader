@@ -6,7 +6,7 @@ import type {Book, BookAnnotation, BookDetail, BookGroup, BookMark} from '../boo
 import {categoryOptions, type Category, type MaterialItem} from '../material_types'
 import {bookSummaries, formatBytes, groupNames, timeRead, type BookSummary} from '../book_extras'
 import {date} from '../types'
-import {normalize, recentTime} from '../book_shelf'
+import {bookProgressText, normalize, recentTime} from '../book_shelf'
 import Cover from './Cover.vue'
 
 type Tab='info'|'sessions'|'bookmarks'|'notes'
@@ -21,7 +21,10 @@ const category=computed(()=>categoryOptions(props.categories).find(item=>item.id
 const sessions=computed(()=>detail.value?.sessions.filter(row=>row.duration_seconds>0)||[])
 const readingStatus={want:'想读',reading:'在读',read:'已读'}
 const lastRead=computed(()=>recentTime(props.book))
-const location=computed(()=>props.book.format==='pdf'?'第 '+props.book.state.page+' 页':chapterLabel(props.book.state.chapter))
+const location=computed(()=>props.book.format==='pdf'
+  ?'第 '+Math.max(1,props.book.state.page)+' 页 / 共 '+props.book.chapter_count+' 页'
+  :chapterLabel(props.book.state.chapter))
+const progress=computed(()=>bookProgressText(props.book,true))
 const section=ref<HTMLElement>(),filterField=ref<HTMLInputElement>()
 const keywords=ref({bookmarks:'',notes:''})
 const criterion=computed(()=>tab.value==='bookmarks'||tab.value==='notes'?tab.value:null)
@@ -61,10 +64,12 @@ function shortcuts(event:KeyboardEvent){
 watch(query,()=>{if(section.value)section.value.scrollTop=0})
 const name=ref<HTMLElement>(),author=ref<HTMLElement>()
 const longTitle=ref(false),longAuthor=ref(false)
-const measure=new ResizeObserver(()=>{
+function measureTitle(){
   if(name.value)longTitle.value=name.value.scrollHeight>name.value.clientHeight+1
   if(author.value)longAuthor.value=author.value.scrollWidth>author.value.clientWidth+1
-})
+}
+const measure=new ResizeObserver(measureTitle)
+watch([()=>props.book.title,()=>props.book.author],measureTitle,{flush:'post'})
 onMounted(()=>{
   dialog.value?.showModal()
   if(name.value)measure.observe(name.value)
@@ -113,8 +118,8 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
           <p ref="author" :title="book.author">{{book.author||'作者未知'}}</p>
           <div class="detail-progress">
             <span>{{readingStatus[book.status]}}</span>
-            <progress max="100" :value="book.progress" aria-label="阅读进度"/>
-            <span>{{book.progress.toFixed(1)}}%</span>
+            <progress max="100" :value="book.progress" aria-label="阅读进度" :aria-valuetext="progress"/>
+            <span>{{progress}}</span>
           </div>
           <small :title="lastRead?location:''">{{lastRead?location:'尚未打开'}}</small>
         </div>
@@ -134,7 +139,7 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
         <p v-if="loading" role="status">正在读取书籍信息…</p>
         <div v-else-if="issues.length" role="alert">
           <p v-for="issue in new Set(issues)" :key="issue">{{issue}}</p>
-          <button @click="retry++">重新读取</button>
+          <button @click="section?.focus({preventScroll:true});retry++">重新读取</button>
         </div>
         <dl v-if="tab==='info'">
           <template v-if="longTitle"><dt>书名</dt><dd>{{book.title}}</dd></template>
@@ -143,7 +148,7 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
           <dt>分组</dt><dd>{{groupNames(book,groups)}}</dd>
           <dt>格式</dt><dd>{{book.format.toUpperCase()}} · {{summary?.chapter_count??book.chapter_count}} {{book.format==='pdf'?'页':'章'}}<template v-if="summary"> · {{formatBytes(summary.size_bytes)}}</template></dd>
           <dt>原文件名</dt><dd>{{summary?.filename||'—'}}</dd>
-          <dt>导入时间</dt><dd>{{date(book.created_at,'compact')}}</dd>
+          <dt class="detail-break">导入时间</dt><dd>{{date(book.created_at,'compact')}}</dd>
           <dt>最近阅读</dt><dd>{{lastRead?date(lastRead,'compact'):'尚未打开'}}</dd>
           <dt>累计阅读</dt><dd>{{timeRead(summary?.duration_seconds??book.duration_seconds)}}</dd>
           <dt>阅读标记</dt><dd>{{detail?.bookmarks.length??summary?.bookmark_count??'—'}} 个书签 · {{detail?.annotations.length??summary?.annotation_count??'—'}} 条摘录</dd>
@@ -158,7 +163,7 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
           <div v-for="item in sessions" :key="item.id" class="detail-session"><time>{{date(item.started_at,'compact')}}</time><strong>{{timeRead(item.duration_seconds)}}</strong></div>
           <p v-if="detail&&!sessions.length">还没有阅读记录。</p>
         </template>
-        <p v-else-if="term&&!hits" class="detail-empty">没有匹配的{{tab==='bookmarks'?'书签':'摘录或笔记'}}。
+        <p v-else-if="!loading&&!issues.length&&term&&!hits" class="detail-empty">没有匹配的{{tab==='bookmarks'?'书签':'摘录或笔记'}}。
           <button @click="clearQuery">清空查找</button>
         </p>
         <template v-else-if="tab==='bookmarks'">
@@ -199,38 +204,42 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
 <style scoped>
 .shelf-detail {
   color:var(--ui-ink);background:var(--ui-control);padding:0;border:0;
-  width:min(460px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;
-  margin:0 0 0 auto;box-shadow:-8px 0 28px #0002;overflow:hidden;
+  width:min(clamp(448px,34vw,524px),100vw);max-width:100vw;height:100dvh;max-height:100dvh;
+  margin:0 0 0 auto;box-shadow:-8px 0 32px #111e181f;overflow:hidden;
   font:inherit;overflow-wrap:anywhere
 }
-.shelf-detail::backdrop {background:rgb(0 0 0 / 18%)}
-article {display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden;font-size:14px;--gutter:24px}
+.shelf-detail::backdrop {background:rgb(13 25 20 / 22%)}
+article {
+  display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden;
+  font-size:calc(14px * var(--font-scale,1));--gutter:clamp(24px,2vw,32px)
+}
 header,footer,nav,.detail-top,.detail-stats,.detail-session,.detail-progress,.detail-link,.detail-search,.detail-search .detail-field {
   display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none
 }
-header,footer {padding:12px var(--gutter)}
+header,footer {padding:14px var(--gutter)}
+button:focus-visible,section:focus-visible {outline:2px solid var(--ui-focus);outline-offset:-2px}
 header button,nav button,.detail-link,.detail-search button {border:0;background:transparent;color:var(--ui-muted)}
 header button,.detail-search button{display:grid;place-items:center;width:30px;height:30px;flex:none;padding:0}
 header button:hover,.detail-search button:hover {background:var(--ui-surface);color:var(--ui-ink)}
 svg {width:16px;height:16px;flex:none}
 h2,h3,h4,p,dl,dd {margin:0}
-h2 {font-size:15px;line-height:1.5}
-h3 {line-height:1.42;font-size:18px}
+h2 {font-size:1em;line-height:1.5;color:var(--ui-muted);font-weight:500}
+h3 {font:600 calc(21px * var(--font-scale,1))/1.4 var(--ink-serif);letter-spacing:.02em}
 p,small,dt {color:var(--ui-muted);line-height:1.6}
-small {display:block;font-size:12px}
-.detail-top {padding:6px var(--gutter) 14px;gap:19px;justify-content:flex-start}
+small {display:block;font-size:.88em}
+.detail-top {padding:8px var(--gutter) 24px;gap:22px;justify-content:flex-start}
 .detail-top>div {flex:1;min-width:0}
 .detail-top :is(p,small),.detail-link small {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.detail-top p {font-size:13px;margin-top:4px}
+.detail-top p {font-size:.94em;margin-top:5px}
 .detail-top h3,.detail-link strong,.quote {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .detail-top :is(h3,p,small),dd {user-select:text}
-.detail-top .detail-cover {width:82px;border-radius:3px}
-.detail-progress {gap:10px;font-size:12px;font-variant-numeric:tabular-nums;margin:12px 0 2px}
+.detail-top .detail-cover {width:96px;border-radius:4px}
+.detail-progress {gap:10px;font-size:.9em;font-variant-numeric:tabular-nums;margin:16px 0 4px;color:var(--ui-accent)}
 progress {flex:1;min-width:0;height:4px;border:0;appearance:none;border-radius:4px;overflow:hidden}
 progress::-webkit-progress-bar {background:var(--ui-line)}
 progress::-webkit-progress-value {background:var(--ui-accent)}
-nav {gap:18px;border-bottom:1px solid var(--ui-line);padding-inline:var(--gutter);justify-content:flex-start}
-nav button {font-size:14px;white-space:nowrap;padding:0 2px;height:40px;border-radius:0;position:relative}
+nav {gap:12px;border-bottom:1px solid var(--ui-line);padding-inline:var(--gutter);justify-content:space-between}
+nav button {font-size:1em;white-space:nowrap;padding:0 2px;height:42px;border-radius:0;position:relative}
 nav button:hover,nav button[aria-pressed=true] {background:none;color:var(--ui-accent)}
 nav button[aria-pressed=true] {font-weight:600}
 nav button[aria-pressed=true]::after {content:"";height:2px;background:currentColor;position:absolute;inset:auto 0 -1px}
@@ -238,33 +247,37 @@ nav button[aria-pressed=true]::after {content:"";height:2px;background:currentCo
 .detail-search .detail-field {flex:1;min-width:0;border-radius:7px;gap:8px;padding:1px 3px 1px 10px;background:var(--ui-surface);border:1px solid var(--ui-line)}
 .detail-search .detail-field:focus-within {border-color:var(--ui-accent)}
 .detail-search input {flex:1;min-width:0;height:30px;min-height:0;font:inherit;font-size:13px;background:transparent;color:var(--ui-ink);padding:0;border:0;box-shadow:none;outline:none}
-section {flex:1;min-height:0;overflow:auto;padding:18px var(--gutter);overscroll-behavior:contain;scrollbar-width:thin}
+section {flex:1;min-height:0;overflow:auto;padding:22px var(--gutter);overscroll-behavior:contain;scrollbar-width:thin}
 .detail-search+section {padding-top:4px}
 section>p,[role=alert] {margin-block:0 12px}
 .detail-empty {font-size:13px;margin-top:16px}
 .detail-empty button {color:var(--ui-accent);padding:2px 0;border:0;background:none}
-dl {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:14px 22px;line-height:1.65}
-dt {font-size:13px}
-h4 {color:var(--ui-muted);font-size:12px;margin-top:8px;font-weight:500}
+dl {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:14px 24px;line-height:1.65;align-items:baseline}
+dt {font-size:.94em}
+dd {font-variant-numeric:tabular-nums}
+.detail-break,.detail-break+dd {padding-top:8px}
+h4 {color:var(--ui-accent);font-size:.92em;margin-top:10px;font-weight:600}
 .detail-stats {align-items:stretch;padding:14px 10px;background:var(--ui-surface);border-radius:var(--radius-control);margin-bottom:14px}
 .detail-stats>div {flex:1;text-align:center}
 .detail-stats strong {display:block;margin-top:5px}
 .detail-session,.detail-link {padding:12px 0;border-bottom:1px solid var(--ui-line);border-radius:0}
-.detail-link {width:100%;font-size:14px;text-align:left;white-space:normal;line-height:1.6;color:var(--ui-ink)}
+.detail-link {width:100%;font-size:1em;text-align:left;white-space:normal;line-height:1.65;color:var(--ui-ink)}
+.detail-link .quote {color:var(--ui-muted);padding-left:11px;border-left:2px solid var(--ui-line)}
 .detail-link>span {min-width:0;overflow-wrap:anywhere;white-space:pre-line}
 .detail-link svg {color:var(--ui-muted)}
 .detail-link strong {font-weight:600}
 .detail-link small,.detail-link strong+.quote {margin-top:4px}
-.detail-link:hover {background:var(--ui-surface)}
+.detail-link:is(:hover,:focus-visible) {background:var(--ui-surface)}
+.detail-link:is(:hover,:focus-visible) svg {color:var(--ui-accent)}
 .detail-link+h4 {margin-top:20px}
 footer {border-top:1px solid var(--ui-line)}
-footer button {display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1}
+footer button {display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:1;min-height:38px}
 @media (max-height:680px) {
   article {--gutter:20px}
   header,footer {padding-block:8px}
   .detail-top {padding-block:2px 8px;gap:16px}
-  .detail-top .detail-cover {width:62px}
-  .detail-top h3 {font-size:16px;-webkit-line-clamp:1}
+  .detail-top .detail-cover {width:66px}
+  .detail-top h3 {font-size:calc(17px * var(--font-scale,1));-webkit-line-clamp:1}
   .detail-top p {margin-top:2px}
   .detail-progress {margin-top:6px}
   nav button {height:36px}

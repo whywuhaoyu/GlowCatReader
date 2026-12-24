@@ -18,6 +18,19 @@ export function progressText(value:number){
   if(value>99&&value<100)return '>99%'
   return Math.round(value)+'%'
 }
+// PDF 进度记录的是当前页号，打开末页不等于读者已确认读完。
+function pendingPdfEnd(book:Book){
+  return book.format==='pdf'&&book.status!=='read'&&book.progress>=100
+}
+export function bookProgressText(book:Book,detailed=false){
+  if(pendingPdfEnd(book))return '末页'
+  return detailed?preciseProgress(book.progress):progressText(book.progress)
+}
+export function preciseProgress(value:number){
+  if(value>0&&value<.1)return '<0.1%'
+  if(value>99.9&&value<100)return '>99.9%'
+  return value.toFixed(1)+'%'
+}
 export const displayDate=(s:string)=>s?new Date(s).toLocaleDateString('zh-CN'):'未读'
 export const duration=(s:number)=>s>=3600?Math.floor(s/3600)+' 时 '+Math.floor(s%3600/60)+' 分':s>=60?Math.floor(s/60)+' 分':s+' 秒'
 export type Shelf='all'|'reading'|'added'|'duplicates'|'trash'|'imported'|'favorite'|'later'|'paused'
@@ -86,11 +99,11 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
     status:{label:'阅读状态',options:statusOptions,get:b=>[b.status]},
     format:{label:'文件格式',options:['txt','epub','pdf','web'].map(value=>({value,label:value==='web'?'网络小说':value.toUpperCase()})),get:b=>[b.format]},
     source:{label:'来源',options:[{value:'local',label:'本地图书'},{value:'web',label:'网络书源'},{value:'offline',label:'已下载'},{value:'fresh',label:'有新章节'},
-      ...Array.from(new Map([...books.value,...trashBooks.value].filter(b=>b.source_id).map(b=>[b.source_id!,b.source_name!]))).map(([value,label])=>({value,label}))],
+      ...Array.from(new Map([...books.value,...trashBooks.value].filter(b=>b.source_id).map(b=>[b.source_id!,b.source_name||'网络书源']))).map(([value,label])=>({value,label}))],
       get:b=>b.source_id?['web',b.source_id,...(b.downloaded?['offline']:[]),...(b.fresh?['fresh']:[])]:['local']},
     category:{label:'书籍分类',options:categoryOptions.value,get:b=>b.category_id?ancestors(b.category_id).map(c=>c.id):['']},
     group:{label:'书籍分组',options:[{value:'',label:'未分组'},...groups.value.map(g=>({value:g.id,label:g.name}))],get:b=>b.group_ids.length?b.group_ids:['']},
-    progress:{label:'阅读进度',options:['未开始','未读完','已完成'].map(label=>({value:label,label})),get:b=>[b.progress>=100?'已完成':b.progress>0?'未读完':'未开始']},
+    progress:{label:'阅读进度',options:['未开始','未读完','已完成'].map(label=>({value:label,label})),get:b=>[b.progress>=100&&!pendingPdfEnd(b)?'已完成':b.progress>0?'未读完':'未开始']},
     author:{label:'作者信息',options:['有作者','作者未知'].map(label=>({value:label,label})),get:b=>[b.author&&b.author!=='作者未知'?'有作者':'作者未知']},
     cover:{label:'书籍封面',options:['自定义','默认'].map(label=>({value:label,label})),get:b=>[b.cover_url?'自定义':'默认']},
     created:{label:'导入时间',options:dates,get:b=>timeBands(b.created_at)},

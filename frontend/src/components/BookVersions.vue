@@ -6,7 +6,7 @@ import type {Book,BookGroup} from '../book_types'
 import {categoryOptions, type Category} from '../material_types'
 import {bookSummaries, duplicateSets, formatBytes, groupNames, timeRead, type BookSummary} from '../book_extras'
 import {date} from '../types'
-import {progressText,recentTime} from '../book_shelf'
+import {bookProgressText,recentTime} from '../book_shelf'
 
 const props=defineProps<{books:Book[];visibleIds:string[];located:string;generation:string;groups:BookGroup[];categories:Category[]}>()
 const emit=defineEmits<{clear:[];open:[id:string];edit:[book:Book];remove:[books:Book[]];locate:[id:string]}>()
@@ -23,6 +23,7 @@ function groupTitle(group:Book[]){
   return group.reduce((name,book)=>book.title.length<name.length?book.title:name,group[0].title)
 }
 const paths=computed(()=>new Map(categoryOptions(props.categories).map(row=>[row.id,row.path])))
+const list=ref<HTMLElement>()
 const stats=ref<Record<string,BookSummary>>({}),pending=ref(false),error=ref(''),retry=ref(0)
 const ids=computed(()=>sets.value.flat().map(book=>book.id))
 const companions=computed(()=>ids.value.length-props.visibleIds.length)
@@ -48,14 +49,14 @@ defineExpose({sourceFile:(id:string)=>stats.value[id]?.filename})
 </script>
 
 <template>
-  <section class="shelf-versions" aria-label="疑似重复书籍">
+  <section ref="list" tabindex="-1" class="shelf-versions" aria-label="疑似重复书籍">
     <header v-if="sets.length" class="versions-heading">
       <h2>相似书名 · {{sets.length}} 组</h2>
       <span v-if="companions">匹配 {{visibleIds.length}} 本，另列 {{companions}} 本同组版本供对照</span>
       <span v-else>可按原文件、阅读进度和标记核对版本</span>
       <span v-if="pending" role="status">正在读取各版本的资料…</span>
     </header>
-    <p v-if="error" class="versions-error" role="alert">{{error}} <button @click="retry++">重试</button></p>
+    <p v-if="error" class="versions-error" role="alert">{{error}} <button @click="list?.focus({preventScroll:true});retry++">重试</button></p>
     <div v-if="!sets.length" class="version-empty" role="status">
       <Copy/>
       <h2>{{allSets.length?'没有符合条件的重复书籍':'没有发现相似书名'}}</h2>
@@ -75,7 +76,7 @@ defineExpose({sourceFile:(id:string)=>stats.value[id]?.filename})
           <p :title="stats[book.id]?.filename">原文件　{{stats[book.id]?.filename||'—'}}</p>
         </div>
         <div class="version-reading">
-          <p><strong>{{book.status==='read'?'已读':book.progress?progressText(book.progress):recentTime(book)?'刚开始':'未读'}}</strong><span v-if="book.duration_seconds"> · {{timeRead(book.duration_seconds)}}</span></p>
+          <p><strong>{{book.status==='read'?'已读':book.progress?bookProgressText(book):recentTime(book)?'刚开始':'未读'}}</strong><span v-if="book.duration_seconds"> · {{timeRead(book.duration_seconds)}}</span></p>
           <p v-if="stats[book.id]">{{stats[book.id].bookmark_count}} 个书签 · {{stats[book.id].annotation_count}} 条摘录</p>
           <p v-else>阅读标记　—</p>
           <p>{{recentTime(book)?'最近 '+date(recentTime(book),'compact'):'无阅读记录'}}</p>
@@ -93,7 +94,7 @@ defineExpose({sourceFile:(id:string)=>stats.value[id]?.filename})
             <dt>作者</dt><dd>{{book.author||'作者未知'}}</dd>
             <dt>原文件</dt><dd>{{stats[book.id]?.filename||'—'}}</dd>
             <dt>导入时间</dt><dd>{{date(book.created_at,'compact')}}</dd>
-            <dt>阅读进度</dt><dd>{{book.progress.toFixed(1)}}% · {{timeRead(book.duration_seconds)}}</dd>
+            <dt>阅读进度</dt><dd>{{bookProgressText(book,true)}} · {{timeRead(book.duration_seconds)}}</dd>
             <dt>分类</dt><dd>{{paths.get(book.category_id||'')||'未分类'}}</dd>
             <dt>分组</dt><dd>{{groupNames(book,groups)}}</dd>
         </dl>

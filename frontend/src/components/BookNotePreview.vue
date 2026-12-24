@@ -39,7 +39,7 @@ watch([()=>props.id,retry],async ([id],_,cleanup)=>{
         <button aria-label="关闭关联笔记" @click="emit('close')"><X/></button>
       </header>
       <section v-if="note" tabindex="0" aria-label="笔记内容">{{note.body||'这篇笔记暂无正文。'}}</section>
-      <section v-else-if="problem" role="alert">{{problem}}<button @click="retry++">重新读取</button></section>
+      <section v-else-if="problem" role="alert">{{problem}}<button @click="dialog?.focus({preventScroll:true});retry++">重新读取</button></section>
       <section v-else role="status">正在打开笔记…</section>
     </div>
   </dialog>
@@ -55,7 +55,7 @@ watch([()=>props.id,retry],async ([id],_,cleanup)=>{
 .book-note-preview>div{display:flex;flex-direction:column;max-height:calc(100dvh - 68px)}
 header{padding:18px 20px 16px 24px;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;border-bottom:1px solid var(--ui-line)}
 header>div{min-width:0}
-h2{font-size:18px;line-height:1.5;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;user-select:text}
+h2{color:inherit;font-size:18px;line-height:1.5;margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;user-select:text}
 small{display:block;color:var(--ui-muted);font-size:12px;margin-top:4px}
 header button{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:0;background:transparent;color:var(--ui-muted)}
 header button:hover{background:var(--ui-surface);color:var(--ui-ink)}

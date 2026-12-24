@@ -14,8 +14,9 @@ function requestSourceLeave(next:()=>void){
   if(ruleImport.value)ruleImport.value.requestSourceLeave(next)
   else next()
 }
+const searchInput=ref<HTMLInputElement>()
 const generation=ref(''),rows=ref<Source[]>([]),chosen=ref<string[]>([])
-const busy=ref(false),importing=ref(false),testing=ref(false),query=ref(''),term=ref('')
+const ready=ref(false),busy=ref(false),importing=ref(false),testing=ref(false),query=ref(''),term=ref('')
 const error=ref(''),message=ref(''),filter=ref('全部状态')
 const auth=ref<HTMLDialogElement>(),pending=ref<Source>()
 const filters=['全部状态','已启用','未启用','可阅读','检测失败','未检测'].map(value=>({value,label:value}))
@@ -73,12 +74,22 @@ function toggleAll(){
   chosen.value=checked.value?chosen.value.filter(id=>!ids.includes(id)):Array.from(new Set([...chosen.value,...ids]))
 }
 async function refresh(){
-  if(!generation.value)generation.value=(await api('/bootstrap')).generation
-  rows.value=await api<Source[]>(props.comic?base:sourceBase(false))
+  ready.value=false;error.value=''
+  try{
+    if(!generation.value)generation.value=(await api('/bootstrap')).generation
+    rows.value=await api<Source[]>(props.comic?base:sourceBase(false))
+    const available=new Set(rows.value.map(s=>s.id))
+    chosen.value=chosen.value.filter(id=>available.has(id))
+    ready.value=true
+  }catch(e){error.value=friendlyError(e)}
 }
 function finish(msg=''){
   importing.value=false
-  void run(async()=>{await refresh();message.value=msg;if(msg)emit('changed')})
+  void run(async()=>{
+    message.value=msg
+    if(msg)emit('changed')
+    await refresh()
+  })
 }
 async function change(ids:string[],data:{enabled?:boolean;allow_download?:boolean}){
   if(!props.comic&&data.enabled===false&&!await impact.value?.confirm(ids))return
@@ -134,12 +145,12 @@ defineExpose({refresh,requestSourceLeave})
   <RuleImport v-if="importing" ref="ruleImport" :generation="generation" :comic="!!comic" @back="finish"/>
   <section v-else class="ui online-page source-manager">
     <header class="online-head"><h1>{{comic?'漫画源管理':'书源管理'}}</h1>
-      <small>已启用 {{rows.filter(s=>s.enabled).length}} / {{rows.length}}</small>
-      <label class="online-query"><Search/><input type="search" v-model="query" placeholder="搜索来源或域名" aria-label="搜索来源或域名"></label>
-      <button v-if="comic" @click="emit('edit')" :disabled="busy"><Plus/>添加来源</button>
-      <button class="primary" :disabled="busy||!generation" @click="importing=true"><Upload/>批量导入</button>
+      <small><template v-if="ready">已启用 {{rows.filter(s=>s.enabled).length}} / {{rows.length}}</template></small>
+      <label class="online-query"><Search/><input ref="searchInput" type="search" v-model="query" placeholder="搜索来源或域名" aria-label="搜索来源或域名"></label>
+      <button v-if="comic" @click="emit('edit')" :disabled="busy||!ready"><Plus/>添加来源</button>
+      <button class="primary" :disabled="busy||!ready||!generation" @click="importing=true"><Upload/>批量导入</button>
     </header>
-    <div class="online-filter">
+    <div v-if="ready" class="online-filter">
       <AppSelect v-model="filter" :options="filters" label="来源状态"/>
       <input v-model="term" :disabled="busy" class="test-query" maxlength="160" aria-label="检测关键词" placeholder="检测关键词（选填）">
       <button :disabled="!testing&&(busy||!selected.length)" @click="testing?stop=true:batch('test')"><CheckCheck/>{{testing?'停止检测':'检测选中项'}}</button>
@@ -148,9 +159,13 @@ defineExpose({refresh,requestSourceLeave})
       <button :disabled="busy||!exportable.length" title="选中导入的公开规则后导出，不含凭据" @click="batch('export')"><Download/>导出规则</button>
       <small v-if="chosen.length">已选 {{chosen.length}}<template v-if="hidden">，其中 {{hidden}} 项不在当前列表</template></small>
     </div>
-    <p v-if="message||error" class="online-message" :class="{'online-warning':error}" role="status">{{error||message}}</p>
-    <table class="online-table">
-      <thead><tr><th><input type="checkbox" :disabled="!visible.length||busy" :checked="checked" aria-label="选择当前显示的全部来源" @change="toggleAll"></th>
+    <p v-if="message" class="online-message" role="status">{{message}}</p>
+    <p v-if="error" class="online-message online-warning" role="alert">
+      {{error}} <button v-if="!ready" :disabled="busy" @click="searchInput?.focus({preventScroll:true});run(refresh)">仅刷新列表</button>
+    </p>
+    <p v-else-if="!ready" role="status" class="online-message">正在读取来源…</p>
+    <table v-if="ready" class="online-table">
+      <thead><tr><th><input type="checkbox" :disabled="!visible.length||busy" :checked="checked" :indeterminate="!!shownSelection.length&&!checked" aria-label="选择当前显示的全部来源" @change="toggleAll"></th>
         <th>来源名称</th><th>检测结果</th><th>离线阅读</th><th>管理</th>
       </tr></thead>
       <tbody>
@@ -167,7 +182,7 @@ defineExpose({refresh,requestSourceLeave})
             <button v-else class="online-link" :disabled="busy" @click="downloadPermission(s)">{{s.allow_download===false?'确认授权':'关闭离线'}}</button></td>
           <td><div class="online-actions">
             <button :disabled="busy" @click="run(()=>test([s]))">检测</button>
-            <button :disabled="busy" :class="{primary:!s.enabled}" :aria-pressed="s.enabled" @click="run(()=>change([s.id],{enabled:!s.enabled}))">{{s.enabled?'停用':'启用'}}</button>
+            <button :disabled="busy" class="source-toggle" :aria-pressed="s.enabled" @click="run(()=>change([s.id],{enabled:!s.enabled}))">{{s.enabled?'停用':'启用'}}</button>
             <button v-if="comic&&!s.builtin&&s.kind!=='legado'" :disabled="busy" @click="emit('edit',s)">编辑</button>
             <button v-if="comic&&!s.builtin&&s.kind!=='legado'" :disabled="busy" @click="emit('edit',{...s,id:'',enabled:false,name:s.name+' 副本'})">复制</button>
             <button class="icon" aria-label="上移来源" :disabled="busy||!i||visible.length!==rows.length" @click="run(()=>move(s,-1))"><ArrowUp/></button>
@@ -176,7 +191,10 @@ defineExpose({refresh,requestSourceLeave})
         </tr>
       </tbody>
     </table>
-    <div v-if="!visible.length&&!busy" class="blank">没有符合条件的来源。</div>
+    <div v-if="ready&&!visible.length&&!busy" class="blank">
+      没有符合条件的来源。
+      <button v-if="query||filter!=='全部状态'" @click="query='';filter='全部状态'">查看全部来源</button>
+    </div>
     <p class="source-help">检测会访问所选站点并尝试读取首章。停用后停止联网和追更，保留已下载的内容。{{comic?'手动添加支持 OPDS、WebDAV、静态站点和文件直链。':'当前支持阅读 3 的常用静态文本规则。'}}</p>
     <FollowImpact v-if="!comic" ref="impact"/>
     <dialog class="ui new-work" ref="review" aria-label="核对已选来源">
@@ -208,6 +226,12 @@ defineExpose({refresh,requestSourceLeave})
 .source-manager .online-filter{gap:5px}
 .source-manager .online-filter button:not(:disabled){border:1px solid var(--ui-line)}
 .source-manager .online-table{table-layout:fixed}
+.ui.source-manager{padding-top:0;scroll-padding-top:52px}
+.source-manager>.online-head{padding-top:24px}
+.source-manager .online-table th{position:sticky;top:0;z-index:1;box-shadow:inset 0 -1px var(--ui-line)}
+.source-manager .online-actions .source-toggle[aria-pressed=false]{color:var(--ui-accent);background:var(--chosen);border-color:transparent;font-weight:600}
+.source-manager .online-actions .source-toggle[aria-pressed=false]:not(:disabled):hover{background:var(--online-focus)}
+.source-manager .online-warning button{margin-left:8px}
 .source-manager th:first-child{width:42px}
 .source-manager th:nth-child(4){width:100px}
 .source-manager th:last-child{width:230px}
