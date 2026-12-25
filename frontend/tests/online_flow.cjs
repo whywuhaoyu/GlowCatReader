@@ -19,7 +19,7 @@ const book={
   annotations:[{chapter:1,quote:'旧章摘录',body:'旧章笔记',id:'note-1',offset:0}],bookmarks:[]
 }
 const other={...book,id:'web-other',source_id:'site-1',source_name:'乙站',current_title:'潮汐',removed:true,
-  chapter_count:4,chapters:['见山','故里','潮汐','故里'].map((s,i)=>chapter(i,s)),
+  chapter_count:4,progress:50,chapters:['见山','故里','潮汐','故里'].map((s,i)=>chapter(i,s,false,i===2)),
   state:{...book.state,chapter:2,offset:2}}
 async function test(){
   const browser=await chromium.launch({channel:'msedge',headless:true})
@@ -28,7 +28,16 @@ async function test(){
     const problems=[],calls=[],searches=[],tests=[]
     const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
     let downloads=0,checking=0,checks=0,active=0,peak=0,comicChecks=0,bookReads=0
-    let firstChapter='测试正文'
+    let detailFailure=false,listUnavailable=false
+    let holdRestoredList=false,restoredListWaiting=false,releaseRestoredList
+    const restoredListGate=new Promise(resolve=>{releaseRestoredList=resolve})
+    let queueEnabled=false,previewOnly=false
+    const actions=[]
+    const queue=['done','failed','running','paused'].map((status,i)=>({chapter_id:'ch-'+i,book_id:'web-other',source_name:'乙站',
+      title:'样书',chapter:'第'+(i+1)+'章 '+['见山','故里','潮汐','故里'][i],status,can_retry:true,error:status==='failed'?'模拟连接中断':''}))
+    let failOnce=true,finishSecond
+    const pendingReply=new Promise(resolve=>{finishSecond=resolve})
+    let firstChapter='测试正文',insertBefore=false
     page.setDefaultTimeout(5500)
     page.on('pageerror',e=>problems.push(e.message))
     await page.route('**/*',async route=>{
@@ -44,46 +53,67 @@ async function test(){
       if(['/books','/books/trash','/books/groups','/books/fonts'].includes(path))return send({items:[]})
       if(path==='/books/settings')return send({settings:{},global_settings:{}})
       if(path==='/books/categories'||path==='/workbench/writing/projects')return send([])
-      if(path==='/comics')return send({items:[],folders:{category:[],group_name:[]}})
+      if(path==='/comics')return send({items:previewOnly?[{id:'comic-web',title:'远方的图册',author:'测试',source:'network',
+        tags:'',count:1,read_count:0,current_title:null,created_at:'2026-12-01',progress:{}}]:[],folders:{category:[],group_name:[]}})
       if(path==='/online-books'){
+        if(holdRestoredList){restoredListWaiting=true;await restoredListGate}
+        if(listUnavailable)return send({detail:'书架列表不可用'},503)
         if(checking===2){checking=0;return send({detail:'无法刷新'},503)}
-        return send({items:[book,other],scheduled:false})
+        const items=previewOnly?[book,other].map(v=>({...v,cover_url:'/api/test-network-cover'})):[book,other]
+        return send({items,scheduled:false})
       }
+      if(listUnavailable&&['/online-books/web-main','/online-books/web-other'].includes(path))return send({detail:'网书详情暂不可用'},503)
       if(path==='/online-books/web-main')return send(book)
+      if(path==='/online-books/web-other'&&detailFailure){detailFailure=false;return send({detail:'模拟详情读取失败'},503)}
       if(path==='/online-books/web-other')return send(other)
-      if(path==='/online-books/web-other/visibility'){other.removed=false;return send({ok:true})}
+      if(path==='/online-books/web-other/visibility'){
+        other.removed=false;other.follow=false;detailFailure=true;holdRestoredList=true
+        return send({ok:true})
+      }
       if(path==='/online-books/updates/check'){
         checks++;await delay(180)
         if(checks===1)return send({detail:'当前检查被拒绝'},400)
+        book.checked='2026-12-11T08:10:00Z'
         checking=2;return send({added:1,errors:['乙站 · 目录错误']})
       }
+      if(path==='/online-books/downloads/action'){
+        actions.push([body.book_id,body.chapter_id,body.action])
+        queue.find(t=>t.chapter_id===body.chapter_id).status=body.action==='pause'?'paused':'waiting'
+        return send({changed:1})
+      }
       if(path==='/online-books/downloads'){
+        if(queueEnabled)return send(queue)
         downloads++;active++;peak=Math.max(active,peak)
         if(downloads===2)await delay(1750)
         active--
         return downloads===1?send({detail:'队列暂不可用'},503):send([])
       }
+      if(path==='/online-books/web-main/search')return send({items:[{chapter_id:'chapter-1',offset:0,quote:'测试正文'}]})
       if(path.includes('/chapters/')){
         const i=Number(path.split('/').at(-1)),target=path.includes('web-main')?book:other
         bookReads++
-        const text=target===book&&i===0?firstChapter:'测试正文'
+        const text=target===book&&target.chapters[i].id==='chapter-0'?firstChapter:'测试正文'
         return send({id:target.chapters[i].id,index:i,title:target.chapters[i].title,html:'<p>'+text+'</p>',text})
       }
       if(path.endsWith('/open')||path.endsWith('/state'))return send({ok:true})
       if(path.endsWith('/finish')){
         assert.equal(body.catalog_id,book.catalog_id)
         book.catalog_id='2'.repeat(64)
-        book.chapters.splice(1,0,{...chapter(1,'更新章'),id:'new'})
+        book.chapters.splice(insertBefore?0:1,0,{...chapter(1,'更新章'),id:'new'})
         book.chapters.forEach((ch,i)=>{ch.index=i})
-        book.chapter_count=2
+        book.chapter_count=insertBefore?3:2
         return send({detail:{code:'catalog_changed',message:'目录已变化'}},409)
       }
       if(path==='/novel-sources'||path==='/comics/sources/rules')return send(sources)
       if(path==='/novel-sources/search'){
         searches.push(body)
+        if(body.source==='site-1'&&body.query==='仅失败站'&&failOnce){failOnce=false;return send({detail:'模拟书源故障'},503)}
+        if(body.source==='site-1'&&body.query==='半途打开')await pendingReply
         const target=body.source==='site-0'?book:other
-        return send([{source:body.source,source_name:target.source_name,title:book.title,author:book.author,
-          url:body.source,book_id:target.id,removed:!!target.removed}])
+        const item={source:body.source,source_name:target.source_name,title:book.title,author:book.author,
+          url:body.source,book_id:target.id,removed:!!target.removed}
+        if(body.query==='同源不同版本')return send(target===book?[item,{...item,url:item.url+'-2',book_id:null}]:[])
+        return send([item])
       }
       if(path.endsWith('/rules/preview'))return send([0,1].map(index=>({index,name:'示例'+index,rule:{name:'规则'+index,url:'https://source'+index+'.example.org'},error:''})))
       if(path.endsWith('/rules/test')||path.endsWith('/rules/try')){
@@ -101,11 +131,11 @@ async function test(){
     const click=(name,root)=>button(name,root).click()
     const field=name=>page.getByLabel(name,{exact:true}).first()
     const text=s=>page.getByText(s,{exact:false}).first().waitFor()
-    const nav=n=>click(n,page.locator('.nav-rail'))
+    const nav=n=>click(n,page.locator('.folio-masthead'))
     const novel=n=>click(n,page.locator('.novel-nav'))
     const comic=n=>click(n,page.locator('.cm-top'))
     await page.goto(origin)
-    await nav('书架');await novel('书源管理');await click('批量导入');await click('粘贴文本')
+    await nav('找书');await novel('书源管理');await click('批量导入');await click('粘贴文本')
     const editor=field('规则 JSON')
     await editor.fill('[{},{}]')
     for(const key of ['Control+1','Control+Alt+1','Control+Shift+1'])await editor.press(key)
@@ -143,8 +173,29 @@ async function test(){
     await novel('发现小说');await field('搜索网络小说').fill('甲')
     await click('搜索',page.locator('.novels'));await click(/2 个来源/)
     await text('回收站 · 查看')
-    await click('回收站 · 查看');await click('恢复到书架');await click('关闭书籍详情')
-    assert.equal(await page.getByRole('button',{name:'已入架 · 查看'}).count(),2)
+    await click('回收站 · 查看')
+    try{
+      await click('恢复到书架')
+      await text('操作已完成，详情刷新失败')
+      assert.equal(await button('恢复到书架').count(),0)
+      await button('加入追更').waitFor()
+      await click('仅刷新详情')
+      await page.getByText('操作已完成，详情刷新失败',{exact:false}).waitFor({state:'hidden'})
+      assert.equal(calls.filter(s=>s==='/online-books/web-other/visibility').length,1)
+      await click('关闭书籍详情')
+      assert(restoredListWaiting,'恢复后的书架列表应仍在等待返回')
+      assert.equal(await page.getByRole('button',{name:'已入架 · 查看'}).count(),2)
+      const restored=page.locator('.novel-results .novel-row').filter({hasText:'乙站'})
+      assert.equal(await restored.getByText('追更中').count(),0)
+      assert.equal(await page.locator('.novel-results .novel-row').filter({hasText:'甲站'}).getByText('追更中').count(),1)
+      await click('继续阅读',restored)
+      await page.locator('.book-paper .book-chapter-text').waitFor()
+      assert(calls.includes('/online-books/web-other/chapters/2'),'应直接打开刚恢复的乙站版本并沿用原进度')
+    }finally{holdRestoredList=false;releaseRestoredList()}
+    await page.mouse.move(525,4);await click('返回找书')
+    await field('搜索网络小说').waitFor()
+    const readsAfterRestore=bookReads
+    assert.equal(readsAfterRestore,1)
     await field('搜索网络小说').fill('乙');await click('搜索新关键词');await text('2 个来源')
     assert(searches.every(s=>s.page===1))
     await click('下一页');await text('第 2 页')
@@ -163,12 +214,15 @@ async function test(){
     const count=downloads
     await delay(1750);assert.equal(downloads,count)
     console.log('BENCH 071 078 083 084 passed')
-    await click('目录');await text('此内置书源仅支持在线阅读。');await text('旧章笔记')
+    await click('目录');await text('已下载的章节仍可阅读，新章节暂不支持下载。');await text('旧章笔记')
     await click('查看其他来源');await click('已入架 · 查看');await click('换源续读')
-    await text('请选择续读位置');await click('沿用原书位置');await text('新来源有 2 个同名章节')
+    await text('请选择续读位置')
+    await text('目录第 2 项，前一章 见山');await text('目录第 4 项，前一章 潮汐')
+    assert.equal(await page.locator('.novel-toc button').filter({hasText:'潮汐'}).filter({hasText:'已下载'}).count(),1)
+    await click('沿用原书位置');await text('新来源有 2 个同名章节')
     await field('查找章节').fill('故里')
     await text('目录第 2 项，前一章 见山');await text('目录第 4 项，前一章 潮汐')
-    assert.equal(bookReads,0)
+    assert.equal(bookReads,readsAfterRestore)
     await click('关闭书籍详情')
     await novel('我的追更');await click('继续阅读')
     await page.locator('.book-chapter').waitFor()
@@ -195,14 +249,14 @@ async function test(){
     console.log('BENCH 112 scale checks passed')
     await page.mouse.move(525,4);await click('标为已读');await click('确认读完')
     await text('目录已更新');await text('更新章')
-    assert.equal(bookReads,1)
-    await page.mouse.move(525,4);await click('返回书架')
+    assert.equal(bookReads,readsAfterRestore+1)
+    await page.mouse.move(525,4);await click('返回追更')
     console.log('BENCH 016 046 060 086 107 passed')
     // 在另一章查阅时原站删改了正文。返回时先匹配原句，不能用查阅历史再覆盖校正过的位置。
     await page.locator('.book-reader').waitFor({state:'hidden'})
     firstChapter='甲'.repeat(540)+'旧城里，船只靠岸了。夕阳越过十二级台阶，落在孩子的手边。'+'乙'.repeat(180)
     book.state.offset=550
-    await page.reload();await nav('书架');await novel('我的追更');await click('继续阅读')
+    await page.reload();await nav('找书');await novel('我的追更');await click('继续阅读')
     const paper=page.locator('.book-paper')
     await text('旧城里')
     for(const expected of [50,0]){
@@ -216,8 +270,120 @@ async function test(){
       assert.equal((await saved).postDataJSON().offset,expected)
       assert(!await page.evaluate(()=>Object.entries(localStorage).some(([k,v])=>k.startsWith('inkdesk.reader.return.')&&v.includes('旧城里'))))
     }
-    await page.mouse.move(525,4);await click('返回书架')
+    await page.mouse.move(525,4);await click('返回追更')
     console.log('网络小说原句回跳及越界恢复通过')
+    await novel('发现小说')
+    const keyword=field('搜索网络小说'),results=page.locator('.novel-results')
+    await keyword.fill('跨页查阅')
+    await keyword.press('Enter')
+    await text('2 个来源')
+    await click('下一页');await text('第 2 页')
+    await click(/2 个来源/)
+    await field('筛选作者').fill('作者甲')
+    const requestsBefore=searches.length
+    await click('继续阅读',results)
+    await paper.locator('.book-chapter-text').waitFor()
+    await page.mouse.move(525,4);await click('返回找书')
+    await text('第 2 页')
+    assert.equal(await keyword.inputValue(),'跨页查阅')
+    assert.equal(await field('筛选作者').inputValue(),'作者甲')
+    assert.equal(await results.locator('article:visible').count(),2)
+    assert.equal(searches.length,requestsBefore,'返回不重发网络请求')
+    await keyword.fill('同源不同版本');await keyword.press('Enter')
+    await text('2 个版本 · 1 个来源')
+    // 书架列表失败的降级路径，快开网书失败也要在当前页面提示，且可原地重新打开。
+    listUnavailable=true
+    await nav('最近');await nav('找书')
+    await keyword.fill('重试打开')
+    await keyword.press('Enter')
+    await text('2 个来源')
+    await click('继续阅读',results)
+    await page.locator('.books-alert').filter({hasText:'网书详情暂不可用'}).waitFor()
+    assert.equal(await keyword.inputValue(),'重试打开')
+    listUnavailable=false
+    await click('继续阅读',results)
+    await paper.locator('.book-chapter-text').waitFor()
+    await page.mouse.move(525,4);await click('返回找书')
+    await keyword.waitFor()
+    assert.equal(await page.locator('.books-alert').count(),0)
+    console.log('跨版本查阅、查找返回、书架降级及详情重读通过')
+    // 来源失败时仅重试该站。部分结果在阅读返回后仍在，未完成的来源需手动继续。
+    await keyword.fill('仅失败站')
+    await keyword.press('Enter')
+    await button('重试失败来源').waitFor()
+    const sent=searches.length
+    await click('重试失败来源')
+    await text('2 个来源')
+    assert.equal(searches.length,sent+1)
+    assert.equal(searches.at(-1).source,'site-1')
+    await keyword.fill('半途打开')
+    await keyword.press('Enter')
+    await page.locator('.novel-pending').waitFor()
+    await click('继续阅读',results)
+    await paper.locator('.book-chapter-text').waitFor()
+    const reqs=searches.length
+    finishSecond()
+    await page.mouse.move(525,4);await click('返回找书')
+    await button('继续搜索').waitFor()
+    assert.equal(searches.length,reqs)
+    await click('继续搜索')
+    await text('2 个来源')
+    assert.equal(searches.length,reqs+1)
+    assert.equal(searches.at(-1).source,'site-1')
+    // 重试、暂停和继续应始终针对同一章节。
+    queueEnabled=true
+    await novel('下载管理')
+    await click('章节明细')
+    const jobs=page.locator('.novel-jobs')
+    await click('重试',jobs)
+    const row=jobs.locator('article').filter({hasText:'第2章'})
+    await row.getByText('等待中').waitFor()
+    await click('暂停',row);await row.getByText('已暂停').waitFor()
+    await click('继续',row);await row.getByText('等待中').waitFor()
+    assert.deepEqual(actions,[['web-other','ch-1','retry'],['web-other','ch-1','pause'],['web-other','ch-1','resume']])
+    queueEnabled=false
+    // 两个同名站点不能丢掉版本身份，查看详情后恢复原有样本。
+    other.source_name=sources[1].name='甲站'
+    await novel('发现小说')
+    await keyword.fill('重名副本');await keyword.press('Enter')
+    await click(/2 个来源/)
+    await results.getByText('甲站 · site-0',{exact:true}).waitFor()
+    await results.getByText('甲站 · site-1',{exact:true}).waitFor()
+    await page.locator('.novel-row').filter({hasText:'site-1'}).getByRole('button',{name:'已入架 · 查看'}).click()
+    await page.locator('dialog[open]').getByText('甲站 · site-1',{exact:false}).first().waitFor()
+    await click('关闭书籍详情')
+    await nav('最近')
+    await page.locator('.ink-byline').getByText(/甲站 · site-/).waitFor()
+    await page.locator('.reading-queue').getByText(/甲站 · site-/).waitFor()
+    await nav('书架')
+    const twin=page.locator('[data-book="web-other"]')
+    await twin.locator('.shelf-detail-trigger').click()
+    await page.locator('dialog[open]').getByText('甲站 · site-1',{exact:false}).first().waitFor()
+    await click('关闭书籍详情')
+    // Ctrl+K 从书架查找不会为预览向漫画站或网书站取图。
+    previewOnly=true
+    await page.keyboard.press('Control+k')
+    const hits=page.locator('#found-books')
+    await hits.locator('.hit-copy').getByText('远方的图册',{exact:true}).waitFor()
+    for(const name of ['甲站 · site-0','甲站 · site-1'])await hits.getByText(name,{exact:false}).waitFor()
+    assert.equal(await hits.locator('img').count(),0)
+    const findBook=page.getByRole('combobox',{name:'搜索藏书',exact:true})
+    const imeActive=await findBook.getAttribute('aria-activedescendant')
+    for(const key of ['ArrowDown','ArrowUp','Enter']){
+      assert(await findBook.evaluate((el,key)=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,isComposing:true})),key))
+      assert.equal(await findBook.getAttribute('aria-activedescendant'),imeActive)
+    }
+    await findBook.fill('site-1')
+    assert.equal(await hits.locator('[role=option]').count(),1)
+    await page.keyboard.press('Escape')
+    // 首页也只使用本地封面，在读的网络书和网络漫画不应触发取图。
+    await nav('最近')
+    const recent=page.locator('.ink-home')
+    await recent.getByText('远方的图册',{exact:true}).first().waitFor()
+    assert.equal(await recent.locator('img[src*="test-network-cover"],img[src*="/comics/cover/"]').count(),0)
+    previewOnly=false
+    other.source_name=sources[1].name='乙站'
+    console.log('部分搜索重试、中断恢复、分章下载和同名来源区分通过')
     await nav('漫画');await comic('发现漫画');await click('已启用来源')
     await field('筛选已启用来源').fill('site0.example.org');await click('筛选已启用来源')
     assert.equal(await page.locator('.source-row').count(),1)
@@ -249,6 +415,34 @@ async function test(){
     await click('1 站点');await click('JSON 接口');await click('2 搜索')
     assert.equal(await search.inputValue(),'/json?key={query}')
     await click('取消',popup)
+    const discard=page.getByRole('dialog',{name:'放弃未保存的漫画源设置？'})
+    await click('继续编辑',discard)
+    assert.equal(await search.inputValue(),'/json?key={query}')
+    await page.keyboard.press('Escape')
+    await click('放弃修改',discard)
+    await popup.waitFor({state:'hidden'})
+    await click('添加来源')
+    assert.equal(await popup.getByLabel('名称',{exact:true}).inputValue(),'')
+    await click('取消',popup)
+    await popup.waitFor({state:'hidden'})
+    // 查找时沿用原书的章节身份。原站在它之前插入新章，旧序号不能再作为返回位置。
+    insertBefore=true
+    book.chapters=[chapter(0,'故里',false,true),chapter(1,'船已开走',false,true)]
+    book.state.chapter=book.state.offset=0
+    book.downloaded=book.chapter_count=2
+    firstChapter='在山腰，四处无人。'
+    await page.reload();await nav('找书');await novel('我的追更');await click('继续阅读')
+    const original=page.locator('.book-chapter-text').getByText(firstChapter)
+    await original.waitFor()
+    await page.keyboard.press('Control+f')
+    const inside=field('搜索书中内容')
+    await inside.fill('测试正文');await inside.press('Enter')
+    await page.locator('.book-result-list button').first().click()
+    await page.locator('.book-chapter-text').getByText('测试正文').waitFor()
+    await page.mouse.move(525,260);await page.mouse.move(525,4)
+    await click('标为已读');await click('确认读完')
+    await text('目录已更新');await text('更新章')
+    await page.keyboard.press('Control+f');await click('回到查找前');await original.waitFor()
     assert.deepEqual(problems,[])
     console.log('BENCH 079 081 082 085 passed')
   }finally{await browser.close()}

@@ -1,6 +1,6 @@
 [package]
 name = "glowcatreader"
-version = "0.2.2"
+version = "0.2.3"
 description = "光猫阅读"
 edition = "2021"
 build = "build.rs"

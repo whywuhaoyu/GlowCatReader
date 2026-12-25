@@ -23,15 +23,15 @@ async function test() {
     const button = name => page.getByRole('button', { name, exact: typeof name === 'string' }).first()
     const click = name => button(name).click()
     const field = name => page.getByLabel(name, { exact: true }).first()
-    const ready = () => page.waitForSelector('.nav-rail button:not(:disabled)')
+    const ready = () => page.waitForSelector('.folio-masthead button:not(:disabled)')
     const reload = async () => { await page.reload(); await ready() }
     await page.goto(origin)
     await ready()
     assert.equal(await page.title(), '光猫阅读')
-    assert.equal(await page.locator('.nav-rail .brand b').innerText(), '光猫阅读')
-    await page.locator('.nav-rail .brand img').evaluate(icon => icon.decode())
+    assert.equal(await page.locator('.folio-masthead .folio-nameplate b').innerText(), '光猫阅读')
+    await page.locator('.folio-masthead .folio-nameplate img').evaluate(icon => icon.decode())
     const lead = page.locator('.ink-lead')
-    assert.equal(await lead.locator('h2').innerText(), '雾港来信')
+    assert.equal(await lead.locator('h1').innerText(), '雾港来信')
     const readingLabels = page.locator('.ink-row-books .reading-label')
     await readingLabels.first().waitFor()
     for (const width of [831, 1020, 1022, 1160, 1280]) {
@@ -45,18 +45,19 @@ async function test() {
     }
     await click('继续阅读')
     await page.locator('.book-chapter').waitFor()
-    const edgeOptions = {engine:'Edge headless',theme:'浅色'}
+    const edgeOptions = {engine:'Edge headless',theme:'浅色',shadow:false}
     const lightEdge = await checkPageEdge(page, edgeOptions)
-    assert.equal(lightEdge.width, 848)
+    assert.equal(lightEdge.configured, 740)
+    assert.equal(lightEdge.width, 740 + 2 * 44)
     await rejectBrokenEdges(page, edgeOptions)
-    assert.equal(await page.locator('.book-chapter h1').innerText(), '第7章 灯塔')
+    assert.equal((await page.locator('.book-chapter h1').textContent()).replace(/\s/g,''), '第7章灯塔')
     await page.locator('.book-paper').first().click()
     await click('下一章')
     await page.getByText(/第8章 返航/).first().waitFor()
     await page.mouse.move(480, 5)
     await click('排版')
     const edgeToggle = page.getByRole('checkbox', { name: '书页阴影' })
-    assert(await edgeToggle.isChecked())
+    assert(!await edgeToggle.isChecked())
     await click('黑夜')
     const nightEdge = await checkPageEdge(page, {...edgeOptions,theme:'黑夜'})
     assert.notEqual(nightEdge.expectedColor, lightEdge.expectedColor)
@@ -67,11 +68,11 @@ async function test() {
       const style = getComputedStyle(node)
       return [rect.left, rect.top, rect.right, rect.bottom, style.backgroundColor, style.position]
     })
-    assert.deepEqual(paper, [0, 0, 1366, 768, 'rgb(35, 38, 36)', 'fixed'])
+    assert.deepEqual(paper, [0, 0, 1366, 768, 'rgb(32, 35, 34)', 'fixed'])
     await page.setViewportSize({ width: 1280, height: 720 })
-    await edgeToggle.uncheck()
-    await checkPageEdge(page, {...edgeOptions,theme:'黑夜',shadow:false})
     await edgeToggle.check()
+    await checkPageEdge(page, {...edgeOptions,theme:'黑夜',shadow:true})
+    await edgeToggle.uncheck()
     await checkPageEdge(page, {...edgeOptions,theme:'黑夜'})
     await click('收起排版')
     await page.mouse.move(480, 5)
@@ -91,8 +92,8 @@ async function test() {
     await cover.hover()
     assert.equal(await firstBook.locator('.books-quick-edit').evaluate(el => getComputedStyle(el).opacity), '1')
     assert.equal((await titleButton.boundingBox()).width, widthBefore)
-    assert(await titleButton.evaluate(el =>
-      el.parentElement.clientHeight >= 2 * parseFloat(getComputedStyle(el).lineHeight) - 1))
+    assert(await titleButton.evaluate(el => el.title && getComputedStyle(el).textOverflow === 'ellipsis' &&
+      el.clientHeight < 2 * parseFloat(getComputedStyle(el).lineHeight)))
 
     // 键盘定位和批量选择相互独立，书架返回后继续操作同一本书。
     await cover.press('ArrowRight')
@@ -142,6 +143,7 @@ async function test() {
     assert.equal(await cover.getAttribute('title'), originalTitle)
 
     const more = firstBook.locator('.books-edit')
+    await firstBook.hover()
     await more.click()
     assert.equal(await more.getAttribute('aria-expanded'), 'true')
     await more.click()
@@ -165,7 +167,8 @@ async function test() {
     await shelf.nth(1).locator('.books-cover').click()
     assert.equal(await shelf.locator('input:checked').count(), 2)
     assert.equal(await page.locator('.shelf-ribbon').count(), 0)
-    assert.deepEqual(await grid.boundingBox(), gridBefore)
+    assert((await grid.boundingBox()).width <= gridBefore.width)
+    assert(await page.locator('.books-batch-toolbar').isVisible())
 
     // 右键作用于选区，但行内的更多操作只管理对应的一本。
     await cover.click({ button: 'right' })
@@ -206,6 +209,9 @@ async function test() {
       await text.filter({ hasText: '船已靠岸' }).waitFor()
       assert.equal(await text.textContent(), body)
       assert.equal(await text.locator('em').count(), 0)
+      const originLink = page.locator('dialog.book-note-preview .note-origin')
+      assert.equal(await originLink.locator('blockquote').textContent(), annotation.quote)
+      assert(await originLink.getByRole('button', { name: /^查看原文/ }).isVisible())
       await page.keyboard.press('Escape')
       assert(await target.evaluate(focused))
       assert.equal(await input.inputValue(), '《码头》')
@@ -253,7 +259,7 @@ async function test() {
     await page.keyboard.press('Escape')
     assert.equal(await page.locator('.books-batch-toolbar').count(), 0)
 
-    // 目录位于桌面导航时，分类编辑仍在书架内容区显示。新建操作只写入隔离示例库。
+    // 书架按需展开分类与分组。新建操作只写入隔离示例库。
     const folder = name => page.locator('.library-nav .books-category').filter({
       has: page.getByText(name, { exact: true }),
     })
@@ -271,6 +277,7 @@ async function test() {
       }
       await input.focus()
     }
+    if (!await button('新建分类').isVisible()) await click('分类与分组')
     await click('新建分类')
     await checkEditor('分类名称')
     await field('分类名称').fill('旅行随笔')
@@ -499,7 +506,7 @@ async function test() {
     await page.locator('.cm-grid').waitFor()
     await click('最近')
     await button('继续看漫画').waitFor()
-    assert.equal(await lead.locator('h2').innerText(), '归岸')
+    assert.equal(await lead.locator('h1').innerText(), '归岸')
     assert.match(await lead.innerText(), /第 1 页/)
     assert.equal(await page.getByRole('button', { name: /^归岸/ }).count(), 1)
     await reload()
@@ -509,6 +516,7 @@ async function test() {
     await click('返回漫画空间')
     await page.locator('.cm-grid').waitFor()
     await click('漫画')
+    if (await button('展开漫画分类').isVisible()) await click('展开漫画分类')
     await click('新建漫画分组')
     await checkEditor('名称')
     assert(await button('保存').isDisabled())
@@ -545,8 +553,14 @@ async function test() {
     const comicRow = page.locator('.cm-grid.list article').first()
     const readMeter = comicRow.locator('.cm-read-meter')
     await page.setViewportSize({ width: 830, height: 580 })
-    // 缩到窄窗口后，等漫画目录从主导航移回漫画区，再测量勾选前的位置。
-    await page.locator('.cm-layout > .library-nav:not(.shelf-dock)').waitFor()
+    // 窄窗默认收起分类。展开后仍能使用文件夹，收起后再测量勾选前的位置。
+    await button('展开漫画分类').waitFor()
+    const comicFolders = page.locator('.cm-layout > #cm-organizer')
+    assert(!await comicFolders.isVisible())
+    await click('展开漫画分类')
+    await comicFolders.waitFor()
+    await click('收起漫画分类')
+    await comicFolders.waitFor({ state: 'hidden' })
     await comicRow.locator('.cm-current small').waitFor()
     assert.match(await comicRow.locator('.cm-current small').innerText(), /^第 \d+ 页$/)
     assert.match(await readMeter.locator('.cm-meter-label').innerText(), /已读 \d+ \/ \d+ 话/)
@@ -600,6 +614,7 @@ async function test() {
     assert(Math.abs(meterAfter.width - meterBefore.width) < 2)
     assert(await comicRow.evaluate(row => getComputedStyle(row).backgroundColor !== 'rgba(0, 0, 0, 0)'))
     await page.setViewportSize({ width: 1280, height: 720 })
+    await comicFolders.waitFor()
     const batch = await page.locator('.cm-batch').boundingBox()
     assert(batch.y > 0 && batch.y + batch.height <= page.viewportSize().height + 1)
     const comicBar = page.locator('.cm-batch')
@@ -667,7 +682,7 @@ async function test() {
     assert(await title.evaluate(focused))
     await title.fill('山后的灯火')
     await page.keyboard.press('Control+3')
-    assert.equal(await page.locator('.nav-rail .active').innerText(), '写作')
+    assert.equal(await page.locator('.folio-masthead [aria-current=page]').innerText(), '写作')
     await create.getByLabel('创作想法', { exact: true }).fill('长'.repeat(2001))
     assert(await button('创建作品').isDisabled())
     await page.keyboard.press('Escape')
@@ -693,12 +708,35 @@ async function test() {
     assert.equal(await field('当前章节名称').inputValue(), '第1章 回声')
     assert.equal(await manuscript.evaluate(n => n.selectionStart), 8)
     await click('返回上一页')
+    await page.waitForFunction(async () => {
+      const prefs = await (await fetch('/api/preferences')).json()
+      return prefs.items['inkdesk.writing.location']?.caret === 8
+    })
+    const position = (await (await page.request.get(origin + '/api/preferences')).json()).items['inkdesk.writing.location']
+    assert.deepEqual(Object.keys(position).sort(), ['caret', 'chapter', 'history', 'project', 'scroll'])
+    assert(position.history.every(item => Object.keys(item).sort().join() === 'caret,chapter,project,scroll'))
     assert.equal(await page.locator('.ink-library article.chosen h3').innerText(), '海边旧事')
     await click('最近')
     await page.locator('.ink-home .ink-return').filter({ hasText: '风走过的地方' }).click()
     const chapter = field('本章正文')
     const original = await chapter.inputValue()
     assert(original.includes('潮线'))
+    // 长稿的换行应以原生输入框为准。若光标在视口外，第一次方向键会强制跳动。
+    const prose = Array.from({ length: 280 }, (_, i) => '第' + (i + 1) + '次经过同一座桥，我都能在左手边看见一盏灯，颜色与岸上的灯不大一样。轮船换了一条航线，停了两回，这才辨清是谁站在渡口。').join('\n\n')
+    const caret = prose.indexOf('第209次') + 8
+    await chapter.fill(prose)
+    await chapter.evaluate((n, pos) => n.setSelectionRange(pos, pos), caret)
+    await chapter.press('ArrowLeft')
+    await chapter.press('ArrowRight')
+    await click('专注写作')
+    await page.locator('.writing-studio.is-focused').waitFor()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))))
+    const top = await chapter.evaluate(n => n.scrollTop)
+    assert.equal(await chapter.evaluate(n => n.selectionStart), caret)
+    await chapter.press('ArrowRight')
+    assert(Math.abs(await chapter.evaluate(n => n.scrollTop) - top) < 90, '专注模式重排后，光标应仍在视口内')
+    await chapter.press('Escape')
+    await button('专注写作').waitFor()
     const draft = original + '\n她把车票折起来，放进信封。'
     await chapter.fill(draft)
     // 真实提交后丢弃应答。核对应使用原回执，浏览器不额外保留整章。
@@ -733,6 +771,13 @@ async function test() {
     await reload()
     await click('设置')
     await click('外观')
+    const themeSelect=page.getByLabel('窗口外观',{exact:true})
+    const darkTheme=page.getByRole('radio',{name:'深色',exact:true})
+    await darkTheme.check()
+    assert.equal(await themeSelect.inputValue(),'dark')
+    await themeSelect.selectOption('light')
+    assert.equal(await darkTheme.isChecked(),false)
+    await click('查看阅读与来源')
     const manageComics = button('管理漫画')
     assert.equal(await manageComics.locator('svg[aria-hidden=true]').count(), 1)
     assert.equal(await manageComics.locator('arrowright').count(), 0)
@@ -740,6 +785,7 @@ async function test() {
     await page.locator('.cm-grid').waitFor()
     await click('设置')
     await click('外观')
+    await click('阅读与来源')
     assert.equal(await manageComics.locator('svg').count(), 1)
     await click('阅读与写作助手')
     await click('在线模型')
@@ -775,7 +821,7 @@ async function test() {
     await button('继续看漫画').waitFor({ timeout: 30000 })
     await page.locator('.toastline').filter({ hasText: '网络来源已暂停' }).waitFor()
     await click('关闭提示')
-    assert.equal(await lead.locator('h2').innerText(), '归岸')
+    assert.equal(await lead.locator('h1').innerText(), '归岸')
     await click(/^雾港来信/)
     await page.getByText(/第8章 返航/).first().waitFor()
     await checkPageEdge(page, {...edgeOptions,theme:'黑夜'})
@@ -790,6 +836,7 @@ async function test() {
     })
     await page.mouse.move(425, 4)
     await click('返回书架')
+    if (!await page.locator('.library-nav').isVisible()) await click('分类与分组')
     await page.locator('.books-category').filter({ hasText: '重复书籍' }).click()
     const versions = page.locator('.shelf-versions')
     await field('搜索书架').fill('精校版')
@@ -814,6 +861,7 @@ async function test() {
     assert.equal(await field('搜索书架').inputValue(), '')
 
     // 官网目录与静态预检应该完全离线。测试不访问网站，也不使用登录会话。
+    await click('找书')
     const novels = page.locator('.novel-nav')
     await novels.getByRole('button', { name: '官方平台' }).click()
     const directory = page.locator('.platform-cards article')
@@ -821,6 +869,7 @@ async function test() {
     assert.equal(await directory.count(), 12)
     await field('搜索平台名称或域名').fill('qidian.com')
     await button('浏览器打开 起点中文网').waitFor()
+    assert.equal(await page.locator('.platform-cards h2').innerText(), '搜索结果')
     assert.equal(await directory.count(), 1)
     await field('搜索平台名称或域名').fill('')
     await click('管理')
@@ -850,9 +899,12 @@ async function test() {
       assert.equal(await preview.locator('.online-warning').count(), 2)
       assert.match(await preview.innerText(), /已存在/)
       await click('导入选中项')
-      const site = page.locator('.source-manager tbody tr').filter({ hasText: sample.bookSourceName })
-      await site.getByRole('button', { name: '启用', exact: true }).waitFor()
-      await site.getByRole('button', { name: '确认授权', exact: true }).waitFor()
+      const rowsWith = name => page.locator(useFile ? '.source-index > div' : '.source-manager tbody tr').filter({ hasText: name })
+      const site = rowsWith(sample.bookSourceName)
+      if (useFile) await site.getByRole('button').click()
+      const actions = useFile ? page.locator('.source-profile').filter({ hasText: sample.bookSourceName }) : site
+      await actions.getByRole('button', { name: useFile ? '启用此来源' : '启用', exact: true }).waitFor()
+      await actions.getByRole('button', { name: '确认授权', exact: true }).waitFor()
       const duplicate = async (name, action) => {
         await click('批量导入')
         await click('粘贴文本')
@@ -863,7 +915,6 @@ async function test() {
       }
       await duplicate('同址副本乙', '另存')
       await click('导入选中项')
-      const rowsWith = name => page.locator('.source-manager tbody tr').filter({ hasText: name })
       await rowsWith('同址副本乙').waitFor()
       await duplicate('仅更新乙', '更新')
       assert(await button('导入选中项').isDisabled())
@@ -875,7 +926,7 @@ async function test() {
       assert.equal(await site.count(), 1)
     }
     await verifyImport(novelRule, comicRule, false)
-    await page.locator('.nav-rail').getByRole('button', { name: '漫画', exact: true }).click()
+    await page.locator('.folio-masthead').getByRole('button', { name: '漫画', exact: true }).click()
     const comics = page.locator('.cm-top')
     await comics.getByRole('button', { name: '发现漫画' }).click()
     await click('官方阅读')

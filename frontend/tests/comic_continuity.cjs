@@ -33,7 +33,7 @@ async function run() {
     const button = name => page.getByRole('button', { name, exact: true }).first()
     const go = async () => {
       await page.goto(origin)
-      await page.locator('.nav-rail').getByRole('button', { name: '漫画', exact: true }).click()
+      await page.locator('.folio-masthead').getByRole('button', { name: '漫画', exact: true }).click()
       await page.locator('.cm-top').waitFor()
     }
     const close = async () => {
@@ -107,6 +107,15 @@ async function run() {
       assert.deepEqual(marker, [group * 40, chapter * 60, number * 30, 255])
     }
 
+    const holdImageLoad = key => page.evaluate(key => {
+      function hold(event) {
+        const image = event.target
+        if (!(image instanceof HTMLImageElement) || image.dataset.page !== key) return
+        event.stopImmediatePropagation()
+        document.removeEventListener('load', hold, true)
+      }
+      document.addEventListener('load', hold, true)
+    }, key)
     const progressPath = '**/api/comics/progress'
     for (const group of [1, 2, 3]) {
       const { id, open, detail } = await fixture(group)
@@ -161,6 +170,7 @@ async function run() {
         await image(group, 2, n)
       }
       if (group === 1) {
+        assert.equal(await button('返回原处').count(), 0, '普通翻页不建立查阅记录')
         await page.mouse.move(650, 5)
         await button('书签').click()
         await page.getByLabel('书签备注', { exact: true }).fill('保留灯塔的记号')
@@ -178,10 +188,124 @@ async function run() {
       await open()
       await image(group, 2, 4)
       await close()
+
+      if (group === 1) {
+        // 从主封面选话，命中已在读的同一话必须恢复到原页。
+        const lead = page.locator('.cm-grid .cm-lead')
+        const chooseChapter = lead.getByRole('button', { name: '选话', exact: true })
+        await chooseChapter.press('Enter')
+        const chapterSearch = page.locator('.cd-search input')
+        await chapterSearch.fill('２')
+        assert.equal(await page.locator('.cd-chapters > button').count(), 1)
+        await chapterSearch.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+        assert(await chapterSearch.isVisible())
+        await chapterSearch.press('Enter')
+        await image(1, 2, 4)
+        assert.equal(await page.locator('.cr-pages').innerText(), '4 / 7 页')
+        const quickMode = page.getByLabel('切换阅读模式', { exact: true })
+        await quickMode.selectOption('single')
+        await button('阅读设置').click()
+        assert.equal(await button('单页').getAttribute('aria-pressed'), 'true')
+        await button('关闭阅读设置').click()
+        await page.keyboard.press('Control+g')
+        const input = page.getByLabel('输入页码', { exact: true })
+        await input.fill('8')
+        await input.press('Enter')
+        await page.getByText('请输入 1 至 7 之间的页码', { exact: true }).waitFor()
+        await input.press('Escape')
+        assert.equal(await page.locator('.cr-pages').innerText(), '4 / 7 页')
+        await button('跳转到指定页').click()
+        await input.fill('６')
+        await input.press('Enter')
+        await image(1, 2, 6)
+        const revisit = button('返回原处')
+        await revisit.click()
+        await image(1, 2, 4)
+        assert.equal(await revisit.count(), 0, '返回点仅使用一次')
+        await quickMode.selectOption('spread')
+        await button('目录').click()
+        await button('本话缩略图').click()
+        await button('跳至第 6 页').click()
+        await image(1, 2, 6)
+        await page.keyboard.press('Alt+ArrowLeft')
+        await image(1, 2, 4)
+        await quickMode.selectOption('single')
+        await image(1, 2, 4)
+        // 命中过预载的第 6 页，像素已显示，但 load 通知还未到组件时立刻跨话查阅。
+        await holdImageLoad('1-5')
+        await page.keyboard.press('Control+g')
+        await input.fill('6')
+        await input.press('Enter')
+        await image(1, 2, 6)
+        assert.equal(await page.locator('.cr-image[data-key="1-5"] .cr-placeholder').count(), 1)
+        await page.keyboard.press('Control+f')
+        const search = page.locator('.cr-search input')
+        await search.fill('＃３')
+        assert.equal(await page.locator('.cr-episodes > button').count(), 1)
+        await search.press('Enter')
+        await image(1, 3, 1)
+        assert(await page.locator('.cr-viewport').evaluate(el => el === document.activeElement), '选话后应将键盘焦点交回漫画画面')
+        await page.keyboard.press('ArrowRight')
+        await image(1, 3, 2)
+        await page.keyboard.press('Alt+ArrowLeft')
+        await image(1, 2, 6)
+        await page.mouse.move(600, 5)
+        await button('书签').click()
+        await page.locator('.cr-mark-row button:first-child').click()
+        await image(1, 2, 4)
+        await revisit.click()
+        await image(1, 2, 6)
+        await button('书签').click()
+        await button('添加书签').click()
+        const noNote = page.locator('.cr-mark-row').filter({ hasText: '第 6 页' })
+        const remove = noNote.getByRole('button', { name: '移除书签' })
+        await remove.click()
+        const confirm = page.getByRole('dialog', { name: '移除书签？', exact: true })
+        await confirm.waitFor()
+        await page.keyboard.press('Escape')
+        assert.equal((await detail()).bookmarks.length, 2, '取消删除后无备注书签仍保留')
+        await remove.click()
+        await confirm.getByRole('button', { name: '确认移除' }).click()
+        await noNote.waitFor({ state: 'detached' })
+        assert.equal((await detail()).bookmarks[0].note, '保留灯塔的记号')
+        await page.keyboard.press('Control+f')
+        await search.fill('#3')
+        await search.press('Enter')
+        await image(1, 3, 1)
+        await page.mouse.move(600, 5)
+        await button('返回漫画空间').click()
+        await chapterSearch.waitFor()
+        await button('返回漫画空间').click()
+        await lead.waitFor()
+        await page.waitForFunction(() => document.activeElement === document.querySelector('.cm-lead .cm-choose') && document.activeElement !== document.body)
+        assert(await chooseChapter.evaluate(el => el === document.activeElement), '键盘进入详情再返回应保留选话按钮焦点')
+        const jumped = await detail()
+        assert.deepEqual([jumped.progress.chapter_id, jumped.progress.page], [jumped.chapters[2].id, 0])
+      }
     }
     const strip = await fixture(4, true)
     await strip.open()
     await image(4, 1, 1)
+    const stripTop = () => page.waitForFunction(() => Math.abs(document.querySelector('.cr-viewport').scrollTop - 560) < 2)
+    await page.locator('.cr-viewport').evaluate(async el => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      el.scrollTop = 560
+    })
+    await stripTop()
+    // 立即跳页，不能依赖 scroll 事件或防抖保存先到达。
+    await page.keyboard.press('Control+g')
+    const pageNumber = page.getByLabel('输入页码', { exact: true })
+    await pageNumber.fill('3')
+    await pageNumber.press('Enter')
+    await image(4, 1, 3)
+    await page.keyboard.press('Alt+ArrowLeft')
+    await stripTop()
+    await close()
+    assert((await strip.detail()).progress.offset > 0, '记录返回处的条漫图内位置')
+    await strip.open()
+    await image(4, 1, 1)
+    await stripTop()
+    assert.equal(await button('返回原处').count(), 0, '查阅返回点不跨会话保留')
     for (const n of [2, 3, 4]) {
       await page.keyboard.press('ArrowRight')
       await image(4, 1, n)
@@ -274,6 +398,15 @@ async function run() {
     const anchor = await center()
     await enlarge.click()
     assert(Math.abs(await center() - anchor) < 0.01, '继续放大时不能把横向连续画面重置到顶部')
+    const left = await viewport.evaluate(el => el.scrollLeft)
+    await page.keyboard.press('Control+g')
+    await pageNumber.fill('5')
+    await pageNumber.press('Enter')
+    await image(5, 2, 5)
+    await page.keyboard.press('Alt+ArrowLeft')
+    await image(5, 2, 1)
+    assert(Math.abs(await viewport.evaluate(el => el.scrollLeft) - left) < 2, '横向连续查阅后返回同一水平位置')
+    assert(Math.abs(await center() - anchor) < 0.01, '横向连续查阅后仍能看见放大的图内位置')
     await close()
 
     // 回到曾读过、但已卸载的图片时，缓存的尺寸不能当成本次载入成功。
@@ -310,14 +443,92 @@ async function run() {
       assert.equal((await historic.detail()).progress.page, 4, '不能保存未读到的历史页')
     } finally { release() }
     await retryImage.waitFor()
+    assert.equal(await button('返回原处').count(), 1, '目标图失败时仍能回到上一张可读图')
     await close()
     assert.equal((await historic.detail()).progress.page, 4)
     await page.unroute(historicImage)
+
+    // 返回时第 6 页和第 5 页先后在写入，期间读到第 4 页，最后一笔也要按实际画面保存。
+    const start = await historic.detail()
+    const writes = []
+    let releaseSave, releaseFollowing
+    const saving = new Promise(done => { releaseSave = done })
+    const following = new Promise(done => { releaseFollowing = done })
+    const holdSave = async route => {
+      const body = route.request().postDataJSON()
+      if (body.id === historic.id) {
+        writes.push(body)
+        if (body.page === 5) await saving
+        if (body.page === 4 && writes.some(row => row.page === 5)) await following
+      }
+      await route.continue()
+    }
+    await page.route(progressPath, holdSave)
+    await historic.open()
+    await image(6, 1, 5)
+    const sixth = page.waitForRequest(r => r.url().endsWith('/api/comics/progress') &&
+      r.postDataJSON().id === historic.id && r.postDataJSON().page === 5)
+    try {
+      await page.keyboard.press('ArrowRight')
+      await image(6, 1, 6)
+      await page.mouse.move(350, 4)
+      await button('返回漫画空间').click()
+      await sixth
+      await page.keyboard.press('ArrowLeft')
+      await image(6, 1, 5)
+      const another = page.waitForRequest(r => r.url().endsWith('/api/comics/progress') &&
+        r.postDataJSON().id === historic.id && r.postDataJSON().page === 4)
+      releaseSave()
+      await another
+      await page.keyboard.press('ArrowLeft')
+      await image(6, 1, 4)
+    } finally { releaseSave(); releaseFollowing() }
+    await page.locator('.cm-grid').waitFor()
+    await page.unroute(progressPath, holdSave)
+    const returned = await historic.detail()
+    assert.equal(returned.progress.page, 3, '退出等待期间连续翻页，按最后看到的画页续读')
+    assert.deepEqual(writes.slice(-3).map(row => row.page), [5, 4, 3])
+    assert.equal(new Set(writes.map(row => row.request_id)).size, writes.length)
+    assert.equal(returned.seconds - start.seconds, writes.reduce((sum, row) => sum + row.seconds, 0))
+
+    // 缓存图已真实呈现，组件的 load 处理尚未执行。返回原处立即退出仍要记住已显示的画页。
+    await historic.open()
+    await image(6, 1, 4)
+    await page.keyboard.press('ArrowRight')
+    await image(6, 1, 5)
+    const second = page.waitForResponse(r => r.url().endsWith('/api/comics/progress') &&
+      r.request().postDataJSON().id === historic.id && r.request().postDataJSON().page === 1)
+    await selectPage(2)
+    await image(6, 1, 2)
+    assert((await second).ok())
+    assert.equal((await historic.detail()).progress.page, 1)
+    await holdImageLoad('0-4')
+    await page.keyboard.press('Alt+ArrowLeft')
+    await image(6, 1, 5)
+    assert.equal(await page.locator('.cr-image[data-key="0-4"] .cr-placeholder').count(), 1)
+    await close()
+    const resumed = await historic.detail()
+    assert.equal(resumed.progress.page, 4, '已显示的返回页不应被未到达的 load 回调丢掉')
+    assert.equal(resumed.chapters[0].is_read, 0)
     await historic.open()
     await image(6, 1, 5)
     await close()
+
+    // 最近阅读排序会改变封面位置。鼠标返回仍应停留在进入阅读前浏览的那一屏。
+    const shelf = page.locator('.cm-main')
+    const lastCover = shelf.locator('.cm-grid .cm-cover').last()
+    await shelf.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await lastCover.scrollIntoViewIfNeeded()
+    const beforeReading = await shelf.evaluate(el => el.scrollTop)
+    assert(beforeReading > 0)
+    await lastCover.click()
+    await page.waitForFunction(() => [...document.querySelectorAll('.cr-image img')].some(img => img.complete && img.naturalWidth))
+    const reloaded = page.waitForResponse(r => r.url().endsWith('/api/comics'))
+    await close()
+    await (await reloaded).finished()
+    await page.waitForFunction(y => Math.abs(document.querySelector('.cm-main').scrollTop - y) < 3, beforeReading)
     assert.deepEqual(errors, [])
-    console.log('漫画真实导入、跨话及历史页续读、故障重试、末图边界、书签、窄窗键盘与缩放通过')
+    console.log('漫画真实导入、选话、跳页、查阅返回与图内恢复、画面模式、跨话续读、故障重试、末图边界、书签移除确认、窄窗键盘与缩放通过')
   } finally {
     await browser.close()
   }

@@ -34,8 +34,27 @@
 .ui .online-table tbody tr:is(:hover,:focus-within){background:color-mix(in srgb,var(--ui-hover) 65%,transparent)}
 .ui .online-table td small{display:block;margin-top:4px;line-height:1.5;overflow-wrap:anywhere}
 .ui .online-tag{display:inline-flex;align-items:center;gap:4px;border-radius:5px;font-size:12px;background:var(--chosen);color:var(--ui-accent);padding:3px 7px;white-space:nowrap}
-.ui.novel-nav{flex:none;gap:8px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding:0 clamp(14px,2.4vw,36px);border-bottom:1px solid var(--ui-line)}
-.ui.novel-nav button{height:53px;font-size:14px;padding:0 11px;background:none;border:none;border-radius:0;border-bottom:2px solid transparent}
-.ui.novel-nav button[aria-current=page]{color:var(--ui-accent);border-bottom-color:var(--ui-accent);font-weight:600}
+.tools-page>.novel-nav+.online-page{padding-inline:clamp(24px,4vw,88px)}
+.tools-page>.novel-nav~:is(.novels,.platform-list){padding-inline:var(--folio-gutter);padding-top:clamp(17px,3.3vh,34px)}
+.ui.novel-nav{
+  flex:none;gap:clamp(16px,2.3vw,40px);flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;
+  margin-inline:max(var(--folio-gutter),calc((100% - var(--folio-measure)) / 2));border-bottom:1px solid var(--ui-line)
+}
+.ink-window .ui.novel-nav button{
+  height:var(--folio-bar);font-size:15px;padding:0 2px;background:none;border:none;border-radius:0;
+  border-bottom:2px solid transparent;color:var(--ui-muted);white-space:nowrap
+}
+.ink-window .ui.novel-nav button:last-child{
+  margin-left:auto;gap:7px;font-size:14px;height:35px;padding:0 12px;border:1px solid var(--ui-line);border-radius:var(--radius-control)
+}
+.ink-window .ui.novel-nav button:enabled:hover{color:var(--ui-ink);background:none}
+.ink-window .ui.novel-nav button:last-child:enabled:hover{background:var(--ui-hover);border-color:var(--ui-line)}
+.ui.novel-nav button:focus-visible{outline-offset:-3px}
+.ink-window .ui.novel-nav button[aria-current=page]{color:var(--ui-accent);border-bottom-color:var(--ui-accent);font-weight:600}
+.ink-window .ui.novel-nav button:last-child[aria-current=page]{border-color:var(--ui-accent);background:var(--chosen)}
 .tools-page>.novel-nav~.books-space{height:auto;flex:1;min-height:0}
-@media(max-width:920px){.ui.novel-nav{gap:3px}.ui.novel-nav button{padding:0 8px;height:46px}}
+@media(max-width:920px){
+  .ui.novel-nav{gap:clamp(6px,1.8vw,15px)}
+  .ink-window .ui.novel-nav button{padding:0 4px;height:48px;font-size:14px}
+  .ink-window .ui.novel-nav button:last-child{padding-inline:9px;height:32px}
+}

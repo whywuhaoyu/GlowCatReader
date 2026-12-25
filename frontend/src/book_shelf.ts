@@ -5,6 +5,25 @@ import type {Category} from './material_types'
 import type {Book,BookGroup} from './book_types'
 import {duplicateSets} from './book_extras'
 
+// 按书源 ID 去重，同名副本保留可区分的短标识，搜索、筛选和换源共用同一规则。
+export function sourceLabels(books:Pick<Book,'source_id'|'source_name'>[],sources:{id:string;name:string}[]=[]){
+  const names=new Map<string,string>()
+  for(const b of books)if(b.source_id)names.set(b.source_id,b.source_name||'网络书源')
+  for(const s of sources)names.set(s.id,s.name)
+  const byName=new Map<string,string[]>()
+  for(const [id,name] of names){
+    const ids=byName.get(name)||[]
+    ids.push(id);byName.set(name,ids)
+  }
+  for(const [name,ids] of byName){
+    if(ids.length<2)continue
+    let length=8
+    while(new Set(ids.map(id=>id.slice(0,length))).size<ids.length)length++
+    for(const id of ids)names.set(id,name+' · '+id.slice(0,length))
+  }
+  return names
+}
+
 export const statusOptions=[{value:'want',label:'想读'},{value:'reading',label:'在读'},{value:'read',label:'已读'}]
 export const sorts=[
   {value:'recent',label:'最近阅读'},{value:'created',label:'导入时间'},{value:'title',label:'书名'},
@@ -12,6 +31,23 @@ export const sorts=[
   {value:'chapter',label:'章节数'},{value:'category',label:'分类'},{value:'group',label:'分组'},{value:'format',label:'格式'},{value:'source',label:'来源'}
 ]
 export const normalize=(text:string)=>text.toLocaleLowerCase().replace(/[\s《》]/g,'')
+// 以整架图书的导入顺序编号，筛选、排序或虚拟滚动都不会让同一版本突然换号。
+export function localEditionLabels(books:readonly Book[]):Map<string,string>{
+  const same=new Map<string,Book[]>(),labels=new Map<string,string>()
+  for(const book of books){
+    if(book.source_id||book.format==='web')continue
+    const key=JSON.stringify([normalize(book.title),normalize(book.author),book.format])
+    const group=same.get(key)
+    if(group)group.push(book)
+    else same.set(key,[book])
+  }
+  for(const group of same.values()){
+    if(group.length<2)continue
+    group.sort((a,b)=>a.created_at.localeCompare(b.created_at)||a.id.localeCompare(b.id))
+    group.forEach((book,i)=>labels.set(book.id,'版本 '+(i+1)))
+  }
+  return labels
+}
 export const recentTime=(b:Book)=>b.last_opened_at>b.state.updated_at?b.last_opened_at:b.state.updated_at||b.last_opened_at||''
 export function progressText(value:number){
   if(value>0&&value<1)return '<1%'
@@ -48,6 +84,14 @@ function timeBands(stamp:string){
   const date=new Date(stamp).getTime(),today=new Date()
   return dates.filter(({value})=>date>=new Date(today.getFullYear(),today.getMonth(),today.getDate()+1-Number(value)).getTime()).map(o=>o.value)
 }
+type Flag='pin'|'favorite'|'later'|'paused'
+export function readShelfFlags():Record<string,Flag[]>{
+  try{
+    const stored=JSON.parse(localStorage.getItem('inkdesk.shelf.markers')||'{}')
+    if(stored&&typeof stored==='object')return Object.fromEntries(Object.entries(stored).filter(([,v])=>Array.isArray(v))) as Record<string,Flag[]>
+  }catch{}
+  return {}
+}
 /** 根据书架范围和组合筛选条件生成书目，视图与排序偏好保存在本机。
  * @param books 在架书籍
  * @param trashBooks 回收站书籍
@@ -59,14 +103,11 @@ function timeBands(stamp:string){
  */
 export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref<Category[]>,groups:Ref<BookGroup[]>){
   const shelf=ref<Shelf>('all'),showTrash=computed(()=>shelf.value==='trash'),imported=ref<string[]>([])
+  const importedIds=computed(()=>new Set(imported.value))
   const selectedCategory=ref('all'),selectedGroup=ref('all'),direct=ref(false),search=ref(''),filters=ref<Record<string,string[]>>({})
-  const sort=preference('sort',sorts.map(o=>o.value)),direction=preference('direction',['desc','asc']),strip=preference('strip',['open','closed'])
-  type Flag='pin'|'favorite'|'later'|'paused'
-  const flags=ref<Record<string,Flag[]>>({})
-  try{
-    const stored=JSON.parse(localStorage.getItem('inkdesk.shelf.markers')||'{}')
-    if(stored&&typeof stored==='object')flags.value=Object.fromEntries(Object.entries(stored).filter(([,v])=>Array.isArray(v))) as Record<string,Flag[]>
-  }catch{}
+  const sort=preference('sort',sorts.map(o=>o.value)),direction=preference('direction',['desc','asc'])
+  const sortKey=computed(()=>sort.value==='recent'&&shelf.value==='added'?'created':sort.value)
+  const flags=ref(readShelfFlags())
   const marked=(b:Book,key:Flag)=>flags.value[b.id]?.includes(key)??false
   function toggleFlag(book:Book,key:Flag){
     const current=flags.value[book.id]||[]
@@ -95,11 +136,13 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
     for(const b of books.value)for(const id of b.category_id?ancestors(b.category_id).map(c=>c.id):['unclassified'])counts.set(id,(counts.get(id)||0)+1)
     return counts
   })
+  const sourceNames=computed(()=>sourceLabels([...books.value,...trashBooks.value]))
+  const editions=computed(()=>localEditionLabels(showTrash.value?trashBooks.value:books.value))
   const fields=computed<Record<string,Filter>>(()=>({
     status:{label:'阅读状态',options:statusOptions,get:b=>[b.status]},
     format:{label:'文件格式',options:['txt','epub','pdf','web'].map(value=>({value,label:value==='web'?'网络小说':value.toUpperCase()})),get:b=>[b.format]},
     source:{label:'来源',options:[{value:'local',label:'本地图书'},{value:'web',label:'网络书源'},{value:'offline',label:'已下载'},{value:'fresh',label:'有新章节'},
-      ...Array.from(new Map([...books.value,...trashBooks.value].filter(b=>b.source_id).map(b=>[b.source_id!,b.source_name||'网络书源']))).map(([value,label])=>({value,label}))],
+      ...Array.from(sourceNames.value,([value,label])=>({value,label}))],
       get:b=>b.source_id?['web',b.source_id,...(b.downloaded?['offline']:[]),...(b.fresh?['fresh']:[])]:['local']},
     category:{label:'书籍分类',options:categoryOptions.value,get:b=>b.category_id?ancestors(b.category_id).map(c=>c.id):['']},
     group:{label:'书籍分组',options:[{value:'',label:'未分组'},...groups.value.map(g=>({value:g.id,label:g.name}))],get:b=>b.group_ids.length?b.group_ids:['']},
@@ -116,17 +159,17 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
   const activeGroup=computed(()=>groups.value.find(g=>g.id===selectedGroup.value))
   const visible=computed(()=>{
     const q=normalize(search.value),cat=selectedCategory.value,group=selectedGroup.value
-    const source=showTrash.value?trashBooks.value:shelf.value==='reading'?recent.value:shelf.value==='added'?added.value:shelf.value==='duplicates'?duplicates.value:shelf.value==='imported'?books.value.filter(b=>imported.value.includes(b.id)):books.value
+    const source=showTrash.value?trashBooks.value:shelf.value==='reading'?recent.value:shelf.value==='added'?added.value:shelf.value==='duplicates'?duplicates.value:shelf.value==='imported'?books.value.filter(b=>importedIds.value.has(b.id)):books.value
     const checks=Object.entries(filters.value).filter(([,v])=>v.length)
     const list=source.filter(b=>{
       const tag=shelf.value
       if((tag==='favorite'||tag==='later'||tag==='paused')&&!marked(b,tag))return false
       if(cat!=='all'&&!(cat==='unclassified'?!b.category_id:direct.value?b.category_id===cat:ancestors(b.category_id).some(c=>c.id===cat)))return false
       if(group!=='all'&&!(group==='ungrouped'?!b.group_ids.length:b.group_ids.includes(group)))return false
-      if(q&&![b.title,b.author,b.format,b.source_name||'本地图书',categoryName(b.category_id),groupNames(b)].some(t=>normalize(t).includes(q)))return false
+      if(q&&![b.title,b.author,b.format,editions.value.get(b.id)||'',sourceNames.value.get(b.source_id||'')||'本地图书',categoryName(b.category_id),groupNames(b)].some(t=>normalize(t).includes(q)))return false
       return checks.every(([key,options])=>fields.value[key].get(b).some(v=>options.includes(v)))
     })
-    const key=sort.value==='recent'&&shelf.value==='added'?'created':sort.value
+    const key=sortKey.value
     const value=(b:Book)=>key==='source'?b.source_name||'本地图书':key==='duration'?b.duration_seconds:key==='created'?b.created_at:key==='chapter'?b.chapter_count:key==='category'?categoryName(b.category_id):key==='group'?groupNames(b):key==='recent'?(showTrash.value?b.removed_at||'':recentTime(b)):b[key as 'title'|'author'|'format'|'progress']
     const collator=new Intl.Collator('zh-CN',{numeric:true})
     return list.sort((a,b)=>{
@@ -136,9 +179,9 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
     })
   })
   function setSort(key:string){
-    direction.value=key===sort.value?(direction.value==='asc'?'desc':'asc'):['title','author','format','category','group','source'].includes(key)?'asc':'desc'
+    direction.value=key===sortKey.value?(direction.value==='asc'?'desc':'asc'):['title','author','format','category','group','source'].includes(key)?'asc':'desc'
     sort.value=key
   }
   function resetFilters(){filters.value={};search.value='';direct.value=false}
-  return {marked,toggleFlag,shelf,showTrash,imported,selectedCategory,selectedGroup,direct,search,filters,sort,direction,strip,ancestors,categoryName,categoryOptions,groupNames,categoryCounts,fields,chips,recent,added,duplicates,activeGroup,visible,setSort,resetFilters}
+  return {sourceNames,editions,sortKey,marked,toggleFlag,shelf,showTrash,imported,selectedCategory,selectedGroup,direct,search,filters,sort,direction,ancestors,categoryName,categoryOptions,groupNames,categoryCounts,fields,chips,recent,added,duplicates,activeGroup,visible,setSort,resetFilters}
 }

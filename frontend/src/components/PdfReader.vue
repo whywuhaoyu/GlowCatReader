@@ -1,34 +1,76 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,shallowRef,watch} from 'vue'
-import {ChevronLeft,ChevronRight,FileSearch,List,LoaderCircle,Minus,Moon,Plus,Scan,Search,Sun,X} from 'lucide-vue-next'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileSearch, FileText, List, LoaderCircle, Maximize, Minimize, Minus, Moon, MoveHorizontal, PanelLeft, Plus, Search, Sun, X } from 'lucide-vue-next'
+import PdfPageNavigator from './PdfPageNavigator.vue'
+import '../reader-pdf.css'
+import {syncPreference} from '../preferences_sync'
 import type {PDFDocumentLoadingTask,RenderTask,TextLayer} from 'pdfjs-dist'
+import type { BookSelection } from '../book_types'
 import {loadPdf,LocalPdfResources,matchQuote,pdfText,quoteLocation,quoteOffsets,quoteRange,selectedLocation,
   type PdfDocument,type PdfAnchor,type PdfLocation,type ReaderPosition,type ReaderSelection} from '../pdf_reader'
 
 // 横向中心只进入查阅历史。书库的页码、缩放与纵向进度格式保持不变。
-type PdfView=ReaderPosition&{centerX?:number}
-const props=withDefaults(defineProps<{url:string;title:string;initialState:ReaderPosition;initialAnnotation?:Mark&{quote:string};bookDirectoryOpen?:boolean}>(),{bookDirectoryOpen:undefined})
-const emit=defineEmits<{state:[value:ReaderPosition];selection:[value:ReaderSelection|null];availability:[value:boolean];readable:[value:boolean];endVisible:[value:boolean];ready:[pages:number];lookup:[origin:PdfView];anchor:[id:string,value:PdfLocation];'reveal-quote':[];'toggle-book-directory':[]}>()
+type FitMode='width'|'page'|'custom'
+type PdfView=ReaderPosition&{centerX?:number;fitMode?:FitMode}
+const props=withDefaults(defineProps<{url:string;title:string;viewTarget?:HTMLElement;initialState:ReaderPosition;initialAnnotation?:Mark&{quote:string};bookDirectoryOpen?:boolean;selected?:BookSelection|null;fullscreen?:boolean}>(),{bookDirectoryOpen:undefined})
+const emit=defineEmits<{state:[value:ReaderPosition];selection:[value:ReaderSelection|null];availability:[value:boolean];readable:[value:boolean];endVisible:[value:boolean];ready:[pages:number];lookup:[origin:PdfView];anchor:[id:string,value:PdfLocation];'reveal-quote':[];'toggle-book-directory':[];'toggle-fullscreen':[event:MouseEvent]}>()
 const host=ref<HTMLElement>(),scrollArea=ref<HTMLElement>(),canvasHost=ref<HTMLElement>(),textLayer=ref<HTMLElement>(),paper=ref<HTMLElement>()
 const doc=shallowRef<PdfDocument|null>(null),page=ref(1),pageInput=ref(1),zoom=ref(1),baseWidth=ref(640),paintedWidth=ref(640),height=ref(900)
 const loading=ref(true),painting=ref(false),error=ref(''),hint=ref(''),hasText=ref(false),directory=ref(false),searchOpen=ref(false),query=ref(''),searching=ref(false)
-const nightFilter=ref(false),availableHeight=ref(0)
+const nightFilter=ref(false),availableHeight=ref(0),panelWidth=ref(0)
+const railChoice=ref<boolean|null>(null),wideWindow=ref(window.innerWidth>=1100)
+const viewInHeader=computed(()=>!!props.viewTarget&&wideWindow.value)
+const showThumbnails=computed(()=>count.value>1&&!directory.value&&!props.bookDirectoryOpen&&panelWidth.value>=540&&(railChoice.value??panelWidth.value>=1120))
+const zoomInput=ref(100),fitMode=ref<FitMode>('width')
+const pageField=ref<HTMLInputElement>(),selectionLow=ref(false)
 const fitLimitNotice='此页过长，缩至最小比例 25% 后仍需上下滚动。'
-const fitZoom=computed(()=>{
-  if(!availableHeight.value)return 1
-  // 页边距共 48 px，留 2 px 消化画布取整。缩放相对可用宽度，保持原有 25% 至 400% 存储范围。
-  const width=Math.floor((availableHeight.value-50)*paintedWidth.value/height.value)
-  return Math.min(1,Math.floor(width*100/baseWidth.value)/100)
-})
+function wholePageScale(width:number,naturalHeight:number){
+  if(!availableHeight.value||!naturalHeight)return 1
+  // 纸面上下各 24 px，留 2 px 消化画布取整。缩放仍按版面可用宽度计算。
+  const limit=Math.floor((availableHeight.value-50)*width/naturalHeight)
+  return Math.min(1,Math.floor(limit*100/baseWidth.value)/100)
+}
+const fitZoom=computed(()=>wholePageScale(paintedWidth.value,height.value))
+function toggleThumbnails(){
+  railChoice.value=!showThumbnails.value
+  directory.value=false
+  if(props.bookDirectoryOpen)emit('toggle-book-directory')
+}
+function selectField(event:FocusEvent){(event.currentTarget as HTMLInputElement).select()}
+function returnToPage(){scrollArea.value?.focus({preventScroll:true})}
 try{nightFilter.value=localStorage.getItem('inkdesk.pdf.night')==='true'}catch{}
 function toggleNightFilter(){
   nightFilter.value=!nightFilter.value
   try{localStorage.setItem('inkdesk.pdf.night',String(nightFilter.value))}catch{}
+  syncPreference('inkdesk.pdf.night',nightFilter.value)
 }
+let lastWheel=-Infinity,turnedByWheel=false
 function onScrollWheel(event:WheelEvent){
-  if(!event.ctrlKey||!doc.value)return
+  const area=scrollArea.value
+  if(!area||!doc.value||event.defaultPrevented||!event.deltaY)return
+  const now=performance.now(),fresh=now-lastWheel>260
+  lastWheel=now
+  if(event.ctrlKey){
+    event.preventDefault()
+    changeZoom(zoom.value+(event.deltaY<0?0.1:-0.1))
+    return
+  }
+  if(event.shiftKey||event.altKey||event.metaKey||event.buttons||Math.abs(event.deltaX)>=Math.abs(event.deltaY)||
+    area.scrollWidth>area.clientWidth+1&&Math.abs(event.deltaX)>.5)return
+  // 到达边缘的这次手势只读完当前页，下一次独立滚动才翻页。换页后的惯性不得卷走新页开头。
+  if(fresh)turnedByWheel=false
+  if(turnedByWheel||painting.value){event.preventDefault();return}
+  if(!fresh||!positionReady||restoring||error.value||props.selected||searching.value||choice.value)return
+  if(document.activeElement?.closest('input,textarea,select,[contenteditable=true],.book-reader-sidebar,.book-reader-assistant'))return
+  const selected=window.getSelection()
+  if(selected&&!selected.isCollapsed&&paper.value?.contains(selected.anchorNode))return
+  const back=event.deltaY<0,next=page.value+(back?-1:1)
+  const edge=back?area.scrollTop<=.5:area.scrollTop+area.clientHeight>=area.scrollHeight-1
+  if(!edge||next<1||next>count.value)return
   event.preventDefault()
-  changeZoom(zoom.value+(event.deltaY<0?0.1:-0.1))
+  turnedByWheel=true
+  returnToPage()
+  void goTo(next,undefined,undefined,back)
 }
 const outline=ref<{title:string;page:number;depth:number}[]>([]),highlights=ref<{left:number;top:number;width:number;height:number}[]>([])
 const count=computed(()=>doc.value?.numPages||0),pageWidth=computed(()=>Math.round(baseWidth.value*zoom.value))
@@ -36,10 +78,11 @@ let documentSequence=0,renderSequence=0,searchSequence=0,disposed=false,loadTask
 let observer:ResizeObserver|undefined,resizeTimer:ReturnType<typeof setTimeout>|undefined,scrollFrame=0,restoring=false,positionReady=false
 type Mark={id:string;offset:number;pdf_anchor?:PdfAnchor}
 type Target={quote:string;occurrence?:number;mark?:Mark}
-let pendingPosition:Pick<ReaderPosition,'scroll'|'pdf_y'>={scroll:0}
+let pendingPosition:Pick<ReaderPosition,'scroll'|'pdf_y'>&{end?:boolean}={scroll:0}
 let centerX:number|undefined
+let clippedX:{scroll:number;center:number}|undefined
 let pendingQuote:Target|undefined,activeQuote:Target|undefined,highlightTimer:ReturnType<typeof setTimeout>|undefined
-let drawing:Promise<void>|undefined,navigation=0
+let drawing:Promise<void>|undefined,navigation=0,firstSheet=false
 let clipped:{scroll:number;y:number}|undefined,viewportHeight=0
 const choiceDialog=ref<HTMLDialogElement>(),remember=ref(false),choiceStart=ref(0)
 const choice=shallowRef<{target:Target;text:string;term:string;offsets:number[];display:string}>()
@@ -56,7 +99,7 @@ const candidates=computed(()=>{
       after:item.display.slice(indices[end-1]+1,indices[end+after.length])}
   })
 })
-const lastShown=shallowRef<ReaderPosition|null>(null),searchBox=ref<HTMLInputElement>()
+const lastShown=shallowRef<PdfView|null>(null),searchBox=ref<HTMLInputElement>()
 const match=ref<{page:number;index:number;count:number}|null>(null)
 function errorText(e:unknown){
   const err=e as {name?:string;status?:number;message?:string}
@@ -76,24 +119,36 @@ function pagePosition(){
   viewportHeight=area?.clientHeight??0
   return {page:page.value,zoom:zoom.value,scroll,pdf_y:clipped?.y??Math.min(1,Math.max(0,scroll/height.value))}
 }
+function horizontalCenter(area=scrollArea.value){
+  if(!area||!paintedWidth.value)return
+  const visibleWidth=area.clientWidth-48
+  // 边栏先改变视口，旧画布可能已被浏览器横向限位。此时只用变更前最后一次可见的中心。
+  if(Math.abs(visibleWidth-baseWidth.value)>2)return lastShown.value?.centerX
+  if(clippedX&&Math.abs(clippedX.scroll-area.scrollLeft)<=.5)return clippedX.center
+  clippedX=undefined
+  return paintedWidth.value<=visibleWidth?0.5:(area.scrollLeft+visibleWidth/2)/paintedWidth.value
+}
 function publishPosition(){
   if(!positionReady||restoring||loading.value||painting.value||error.value||!doc.value)return
   const current=pagePosition(),last=lastShown.value,area=scrollArea.value
+  const visibleCenter=horizontalCenter(area)
   // 查找栏和窗口高度可改变末屏是否可见，即使书库中的位置无需更新。
   emit('endVisible',!!area&&current.page===count.value&&current.scroll+area.clientHeight>=area.scrollHeight-2)
-  if(last&&last.page===current.page&&last.zoom===current.zoom&&last.scroll===current.scroll&&last.pdf_y===current.pdf_y)return
-  lastShown.value=current
-  emit('state',{...current})
+  // 横移和适配模式只在当前窗口恢复，不改变书库中的进度字段。
+  const moved=!last||last.page!==current.page||last.zoom!==current.zoom||last.scroll!==current.scroll||last.pdf_y!==current.pdf_y
+  if(moved||last.centerX!==visibleCenter||last.fitMode!==fitMode.value)
+    lastShown.value={...current,centerX:visibleCenter,fitMode:fitMode.value}
+  if(moved)emit('state',current)
 }
 function viewPosition():PdfView{
   if(!positionReady)return lastShown.value??props.initialState
-  const area=scrollArea.value,sheet=paper.value?.getBoundingClientRect()
-  const centerX=area&&sheet?.width?(area.getBoundingClientRect().left+area.clientWidth/2-sheet.left)/sheet.width:undefined
-  return {...pagePosition(),centerX}
+  return {...pagePosition(),centerX:horizontalCenter(),fitMode:fitMode.value}
 }
 function preservePosition(){
   if(!positionReady)return
-  const position=viewPosition()
+  publishPosition()
+  const position=lastShown.value
+  if(!position)return
   pendingPosition=position
   centerX=position.centerX
 }
@@ -102,11 +157,15 @@ function restorePosition(){
   if(!area)return
   restoring=true
   const y=pendingPosition.pdf_y
-  const pixels=y===undefined?pendingPosition.scroll:y*height.value
+  const pixels=pendingPosition.end?area.scrollHeight:y===undefined?pendingPosition.scroll:y*height.value
   area.scrollTop=pixels
+  clippedX=undefined
   if(centerX!==undefined&&paper.value){
     const sheet=paper.value.getBoundingClientRect()
-    area.scrollLeft+=sheet.left+sheet.width*centerX-area.getBoundingClientRect().left-area.clientWidth/2
+    const x=area.scrollLeft+sheet.left+sheet.width*centerX-area.getBoundingClientRect().left-area.clientWidth/2
+    area.scrollLeft=x
+    // 窄窗右侧可能因滚动条被限位。用户还未横移时，复原宽度应恢复原中心。
+    if(Math.abs(x-area.scrollLeft)>.5)clippedX={scroll:area.scrollLeft,center:centerX}
     centerX=undefined
   }
   viewportHeight=area.clientHeight
@@ -114,11 +173,23 @@ function restorePosition(){
   clipped=y!==undefined&&pixels>area.scrollTop+1?{scroll:area.scrollTop,y}:undefined
   restoring=false
 }
-function scrolled(){cancelAnimationFrame(scrollFrame);scrollFrame=requestAnimationFrame(publishPosition)}
+function placeSelection(){
+  const range=window.getSelection(),area=scrollArea.value
+  if(!range?.rangeCount||range.isCollapsed||!area||!textLayer.value?.contains(range.anchorNode))return
+  const rect=range.getRangeAt(0).getBoundingClientRect()
+  selectionLow.value=rect.bottom>area.getBoundingClientRect().bottom-84
+}
+function scrolled(){
+  cancelAnimationFrame(scrollFrame)
+  scrollFrame=requestAnimationFrame(()=>{publishPosition();placeSelection()})
+}
+let redrawingSelection:BookSelection|undefined
 function selectionChanged(){
+  // 替换文字层会让浏览器短暂折叠原选区。只在同一页的重绘期间忽略该事件。
+  if(redrawingSelection&&!positionReady)return
   const selection=window.getSelection()
   if(!selection||selection.isCollapsed){
-    if(!selection?.anchorNode||paper.value?.contains(selection.anchorNode))emit('selection',null)
+    if(!selection?.anchorNode||scrollArea.value?.contains(selection.anchorNode))emit('selection',null)
     return
   }
   const anchorInside=!!textLayer.value?.contains(selection.anchorNode),focusInside=!!textLayer.value?.contains(selection.focusNode)
@@ -130,9 +201,43 @@ function selectionChanged(){
   if(!positionReady||!textLayer.value||!selection.rangeCount)return
   const location=selectedLocation(textLayer.value,selection.getRangeAt(0),quote)
   if(!location){hint.value='无法核实选文位置，请在当前页重新选择。';emit('selection',null);return}
-  hint.value='';emit('selection',{page:page.value,quote,...location})
+  placeSelection()
+  hint.value=''
+  const selected=props.selected
+  if(selected&&selected.chapter===page.value-1&&selected.offset===location.offset&&selected.quote===quote)return
+  emit('selection',{page:page.value,quote,...location})
 }
-function clearSelection(){window.getSelection()?.removeAllRanges();emit('selection',null)}
+function clearSelection(){
+  redrawingSelection=undefined
+  const selection=window.getSelection()
+  if(selection?.anchorNode&&scrollArea.value?.contains(selection.anchorNode))selection.removeAllRanges()
+  emit('selection',null)
+}
+function startPageGesture(event:PointerEvent){
+  if(event.button!==0)return
+  if(redrawingSelection||props.selected&&!textLayer.value?.contains(event.target as Node))clearSelection()
+}
+function holdSelection(){
+  const picked=props.selected,native=window.getSelection()
+  const live=native&&!native.isCollapsed&&textLayer.value?.contains(native.anchorNode)&&textLayer.value.contains(native.focusNode)
+  if(picked&&picked.chapter===page.value-1&&!pendingQuote&&(live||picked===redrawingSelection)){
+    redrawingSelection=picked
+  }else clearSelection()
+}
+function restoreSelection(){
+  const picked=redrawingSelection
+  redrawingSelection=undefined
+  // 用户取消、保存、换页、改选了其他原文时，旧选区都不能再出现。
+  if(!picked||props.selected!==picked||picked.chapter!==page.value-1)return
+  const container=textLayer.value,native=window.getSelection(),term=pdfText(picked.quote)
+  if(!container||!native||!term||!pdfText(container.textContent||'').startsWith(term,picked.offset)){
+    clearSelection();return
+  }
+  if(!native.isCollapsed&&!container.contains(native.anchorNode))return
+  const range=quoteRange(container,picked.offset,term.length,false)
+  if(!range){clearSelection();return}
+  native.removeAllRanges();native.addRange(range);placeSelection()
+}
 function clearHighlight(){clearTimeout(highlightTimer);highlights.value=[];activeQuote=undefined}
 function paint(){
   drawing=paintPage()
@@ -141,7 +246,8 @@ function paint(){
 async function paintPage(){
   if(!doc.value||!canvasHost.value||!textLayer.value)return
   // 仅成功绘制的页可以覆盖上一次可读位置。
-  positionReady=false;emit('readable',false);clearSelection()
+  holdSelection()
+  positionReady=false;emit('readable',false)
   const sequence=++renderSequence,current=doc.value
   const previous=renderTask;previous?.cancel();layer?.cancel();renderTask=null;layer=null
   if(previous)await previous.promise.catch(()=>{})
@@ -150,7 +256,23 @@ async function paintPage(){
   try{
     const [pdfjs,source]=await Promise.all([loadPdf(),current.getPage(page.value)])
     if(sequence!==renderSequence||disposed)return
-    const natural=source.getViewport({scale:1}),scale=pageWidth.value/natural.width,viewport=source.getViewport({scale})
+    const natural=source.getViewport({scale:1})
+    // 新导入的竖版文档先按纸张尺寸展示。已有进度和手动缩放仍使用书库的原有宽度比例。
+    if(firstSheet){
+      firstSheet=false
+      if(baseWidth.value>930&&natural.height>=natural.width){
+        const pointsToPixels=96/72,ideal=Math.max(720,natural.width*pointsToPixels)
+        const scale=Math.round(ideal/baseWidth.value*100)/100
+        if(scale<1){fitMode.value='custom';zoom.value=Math.max(.25,scale)}
+      }
+    }
+    if(fitMode.value==='page'){
+      const fit=wholePageScale(natural.width,natural.height)
+      zoom.value=Math.max(.25,fit)
+      if(fit<.25)hint.value=fitLimitNotice
+      else if(hint.value===fitLimitNotice)hint.value=''
+    }
+    const scale=pageWidth.value/natural.width,viewport=source.getViewport({scale})
     // 保留上一次完整画面，等新页绘制成功后一起替换，避免缩放中白屏闪烁。
     const target=document.createElement('canvas')
     target.setAttribute('aria-label','原文第 '+page.value+' 页')
@@ -186,24 +308,37 @@ async function paintPage(){
     if(sequence!==renderSequence||disposed)return
     restorePosition()
     positionReady=true;emit('readable',true)
+    if(!lastShown.value&&document.activeElement===document.body)returnToPage()
+    restoreSelection()
     const quote=pendingQuote
     pendingQuote=undefined
     if(quote)highlightQuote(quote)
     else if(activeQuote)highlightQuote(activeQuote,false)
-  }catch(e){if(sequence===renderSequence&&!disposed&&(e as Error)?.name!=='RenderingCancelledException')error.value='这一页未能显示：'+errorText(e)}
-  finally{if(sequence===renderSequence){painting.value=false;publishPosition()}}
+  }catch(e){
+    if(sequence===renderSequence&&!disposed&&(e as Error)?.name!=='RenderingCancelledException'){
+      clearSelection()
+      error.value='这一页未能显示：'+errorText(e)
+    }
+  }finally{if(sequence===renderSequence){painting.value=false;publishPosition()}}
 }
 async function load(){
   const sequence=++documentSequence;++renderSequence;++searchSequence
-  emit('readable',false);centerX=undefined
+  emit('readable',false);centerX=undefined;clipped=undefined
+  lastWheel=-Infinity;turnedByWheel=false
+  panelWidth.value=host.value?.clientWidth??0;railChoice.value=null
+  directory.value=false;searchOpen.value=false;selectionLow.value=false
   lastShown.value=null;pendingQuote=props.initialAnnotation?{quote:props.initialAnnotation.quote,mark:props.initialAnnotation}:undefined;clearHighlight();cancelChoice();match.value=null;searching.value=false;positionReady=false
   renderTask?.cancel();layer?.cancel()
   // 同一文件重绘时保留旧帧，换文档时不得短暂显示上一本书的内容。
   canvasHost.value?.replaceChildren();textLayer.value?.replaceChildren()
+  doc.value=null;outline.value=[];loading.value=true;positionReady=false;error.value='';hint.value='';clearSelection()
   if(loadTask)await loadTask.destroy().catch(()=>{})
   if(sequence!==documentSequence||disposed)return
-  doc.value=null;outline.value=[];loading.value=true;positionReady=false;error.value='';hint.value='';clearSelection()
   page.value=Math.max(1,props.initialState.page||1);pageInput.value=page.value;zoom.value=Math.max(.25,Math.min(4,props.initialState.zoom||1));pendingPosition={scroll:Math.max(0,props.initialState.scroll||0),pdf_y:props.initialState.pdf_y}
+  fitMode.value=zoom.value===1?'width':'custom'
+  firstSheet=props.initialState.updated_at===''&&page.value===1&&zoom.value===1&&
+    pendingPosition.scroll===0&&pendingPosition.pdf_y===undefined&&!props.initialAnnotation
+  zoomInput.value=Math.round(zoom.value*100)
   try{
     const pdfjs=await loadPdf();if(sequence!==documentSequence||disposed)return
     const url=new URL(props.url,window.location.origin)
@@ -221,7 +356,14 @@ async function load(){
       const collect=async(rows:NonNullable<typeof raw>,depth:number)=>{
         for(const row of rows){
           if(sequence!==documentSequence||disposed)return
-          if(row.dest){const dest=typeof row.dest==='string'?await result.getDestination(row.dest):row.dest;if(dest){const at=typeof dest[0]==='number'?dest[0]:await result.getPageIndex(dest[0]);items.push({title:row.title,page:at+1,depth})}}
+          // 单个失效目标不应带走其他章节和子目录。
+          if(row.dest)try{
+            const dest=typeof row.dest==='string'?await result.getDestination(row.dest):row.dest
+            if(dest){
+              const at=typeof dest[0]==='number'?dest[0]:await result.getPageIndex(dest[0])
+              if(Number.isInteger(at)&&at>=0&&at<result.numPages)items.push({title:row.title,page:at+1,depth})
+            }
+          }catch{ /* 继续解析同层及子目录 */ }
           if(row.items.length)await collect(row.items,depth+1)
         }
       }
@@ -230,50 +372,88 @@ async function load(){
     }catch{if(sequence===documentSequence)outline.value=[]}
   }catch(e){if(sequence===documentSequence&&!disposed){error.value=(e as Error)?.name==='PasswordException'?'此 PDF 受密码保护，请先导入可阅读的副本。':'文档未能载入：'+errorText(e);loading.value=false}}
 }
+function viewportHeightForFit(){
+  // “已到最小比例”只在放不下时出现。计算其消失后的可用高度，避免提示自身阻碍恢复。
+  const limitHeight=hint.value===fitLimitNotice?host.value?.querySelector<HTMLElement>('.pdf-hint')?.offsetHeight??0:0
+  return (scrollArea.value?.clientHeight??0)+limitHeight
+}
 function measure(){
-  availableHeight.value=scrollArea.value?.clientHeight??0
+  availableHeight.value=viewportHeightForFit()
   const width=Math.max(240,Math.floor((scrollArea.value?.clientWidth||host.value?.clientWidth||680)-48))
   if(Math.abs(width-baseWidth.value)>2){preservePosition();baseWidth.value=width;return true}return false
 }
 function resize(){
+  wideWindow.value=window.innerWidth>=1100
+  panelWidth.value=host.value?.clientWidth??0
   clearTimeout(resizeTimer)
   resizeTimer=setTimeout(()=>{
-    if(measure())void paint()
-    else if(positionReady){
+    const previousHeight=availableHeight.value
+    const widthChanged=measure()
+    if(!doc.value||loading.value||error.value)return
+    // 页栏、搜索和窗口共同决定可用视口。仅「适合整页」跟随高度，手动百分比保持不变。
+    const fitHeight=fitMode.value==='page'&&previousHeight!==availableHeight.value
+    const refit=fitHeight&&(Math.max(.25,fitZoom.value)!==zoom.value||hint.value===fitLimitNotice&&fitZoom.value>=.25)
+    if(widthChanged||refit){
+      if(!widthChanged)preservePosition()
+      void paint()
+    }else if(positionReady){
       if(clipped){preservePosition();restorePosition()}
       publishPosition()
     }
   },120)
 }
-function changeZoom(value:number){
+function changeZoom(value:number,mode:typeof fitMode.value='custom'){
+  if(!Number.isFinite(value)||!doc.value||loading.value||error.value)return
+  firstSheet=false
   if(hint.value===fitLimitNotice)hint.value=''
   const next=Math.max(.25,Math.min(4,Math.round(value*100)/100))
-  if(next===zoom.value)return
-  preservePosition()
+  if(next!==zoom.value)preservePosition()
+  fitMode.value=mode
+  zoomInput.value=Math.round(next*100)
+  if(next===zoom.value){publishPosition();return}
   zoom.value=next
   void paint()
 }
+function applyZoomInput(){
+  const value=Number(zoomInput.value)
+  if(!Number.isFinite(value)||value<25||value>400){
+    zoomInput.value=Math.round(zoom.value*100)
+    hint.value='缩放比例可输入 25 到 400 之间的数值。'
+    return
+  }
+  hint.value=''
+  changeZoom(value/100)
+}
 function fitPage(){
   if(!scrollArea.value||!positionReady)return
-  availableHeight.value=scrollArea.value.clientHeight
+  availableHeight.value=viewportHeightForFit()
   const fit=fitZoom.value
-  changeZoom(fit)
+  changeZoom(fit,'page')
   if(fit<.25)hint.value=fitLimitNotice
 }
-async function goTo(value:number,target?:Target,restore?:PdfView){
+async function goTo(value:number,target?:Target,restore?:PdfView,fromBottom=false){
   if(!doc.value||!Number.isFinite(value))return false
+  firstSheet=false
   const action=++navigation
   const next=Math.max(1,Math.min(count.value,Math.floor(value)))
   if(target?.occurrence===undefined){++searchSequence;searching.value=false;match.value=null}
   clearHighlight();cancelChoice();hint.value=''
+  if(props.selected||redrawingSelection)clearSelection()
   if(next===page.value&&positionReady&&!restore){
     if(target)highlightQuote(target)
     publishPosition()
     return true
   }
+  // 滚动可能先于下一帧的 scroll 回调，切页前取最后一幅成功绘制的页面。
+  publishPosition()
   centerX=Number.isFinite(restore?.centerX)?restore?.centerX:undefined
-  if(restore)zoom.value=restore.zoom
-  page.value=next;pageInput.value=next;pendingPosition=restore??{scroll:0};pendingQuote=target
+  if(restore){
+    zoom.value=restore.zoom
+    // 旧查阅记录只保存数值。新版查阅历史保留适应模式，书库进度仍用原来的格式。
+    fitMode.value=restore.fitMode==='page'||restore.fitMode==='custom'?restore.fitMode:
+      zoom.value===1?'width':'custom'
+  }
+  page.value=next;pageInput.value=next;pendingPosition=restore??{scroll:0,end:fromBottom};pendingQuote=target
   let task=paint()
   while(action===navigation&&!disposed){
     await task
@@ -281,6 +461,15 @@ async function goTo(value:number,target?:Target,restore?:PdfView){
     task=drawing
   }
   return action===navigation&&positionReady&&page.value===next
+}
+async function turnPage(delta:1|-1){
+  if(await goTo(page.value+delta))returnToPage()
+}
+async function visitPage(value:number){
+  const origin=positionReady?viewPosition():lastShown.value
+  if(!await goTo(value))return
+  if(origin&&origin.page!==page.value)emit('lookup',origin)
+  returnToPage()
 }
 function openSearch(){searchOpen.value=true;void nextTick(()=>{searchBox.value?.focus();searchBox.value?.select()})}
 function resetSearch(){
@@ -292,28 +481,49 @@ function closeSearch(){
   searchOpen.value=false;resetSearch()
   scrollArea.value?.focus({preventScroll:true})
 }
+function searchFormKey(event:KeyboardEvent){
+  if(event.isComposing||event.keyCode===229)return
+  if(event.key==='Escape'){
+    event.preventDefault();event.stopPropagation();closeSearch()
+  }else if(event.target===searchBox.value&&event.shiftKey&&event.key==='Enter'){
+    event.preventDefault();void search(-1)
+  }
+}
 function searchKey(event:KeyboardEvent){
   if(event.defaultPrevented||event.isComposing||event.keyCode===229||host.value?.closest('[inert]')||
     document.querySelector('dialog[open],[aria-modal="true"],:popover-open'))return
   const target=event.target instanceof HTMLElement?event.target:null
   if(target?.closest('.book-reader-sidebar,.book-reader-assistant,[role="dialog"],[role="listbox"]'))return
   const inInput=!!target?.closest('input,textarea,select,[contenteditable=true]')
-  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'&&(!inInput||target===searchBox.value)){
+  const control=event.ctrlKey||event.metaKey
+  if(control&&event.key.toLowerCase()==='f'&&(!inInput||target===searchBox.value)){
     event.preventDefault();openSearch()
+  }else if(control&&event.key.toLowerCase()==='g'&&!inInput&&doc.value){
+    event.preventDefault();pageField.value?.focus();pageField.value?.select()
+  }else if(control&&!inInput&&['+','=','-','0'].includes(event.key)&&doc.value){
+    event.preventDefault()
+    if(event.key==='0')changeZoom(1,'width')
+    else changeZoom(zoom.value+(event.key==='-'?-.1:.1))
+  }else if(event.key==='F3'&&!control&&!event.altKey&&searchOpen.value&&query.value.trim()){
+    event.preventDefault();void search(event.shiftKey?-1:1)
   }else if(event.key==='Escape'&&searchOpen.value){event.preventDefault();closeSearch()}
   else if(event.key==='Escape'&&paper.value?.contains(window.getSelection()?.anchorNode??null)&&!window.getSelection()?.isCollapsed){
     event.preventDefault();clearSelection()
   }
-  else if(!inInput&&(!target?.closest('button')||target.closest('.pdf-toolbar'))&&doc.value&&
+  else if(!inInput&&(!target?.closest('button')||target.closest('.pdf-toolbar,.pdf-view-tools'))&&doc.value&&
     !loading.value&&!painting.value&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.shiftKey){
-    if((event.key==='ArrowLeft'||event.key==='PageUp')&&page.value>1){event.preventDefault();void goTo(page.value-1)}
-    else if((event.key==='ArrowRight'||event.key==='PageDown')&&page.value<count.value){event.preventDefault();void goTo(page.value+1)}
+    if((event.key==='ArrowLeft'||event.key==='PageUp')&&page.value>1){event.preventDefault();void turnPage(-1)}
+    else if((event.key==='ArrowRight'||event.key==='PageDown')&&page.value<count.value){event.preventDefault();void turnPage(1)}
   }
 }
 function jumpInput(){
   const value=Number(pageInput.value)
-  if(Number.isInteger(value)&&value>0&&value!==page.value)void goTo(value)
   pageInput.value=page.value
+  if(!Number.isInteger(value)||value<1||value>count.value){
+    hint.value='页码范围为 1 到 '+count.value+'，请输入有效页码。'
+    return
+  }
+  if(value!==page.value)void visitPage(value)
 }
 function cancelChoice(){
   choiceDialog.value?.close()
@@ -357,7 +567,7 @@ function highlightQuote(target:Target,jump=true){
   highlights.value=Array.from(range.getClientRects()).filter(r=>r.width>0&&r.height>0).map(r=>({left:r.left-rect.left,top:r.top-rect.top,width:r.width,height:r.height}))
   if(!highlights.value.length)return false
   if(jump){
-    clipped=undefined
+    clipped=undefined;clippedX=undefined
     if(area){
       const first=highlights.value[0]
       area.scrollTop=Math.max(0,first.top-80)
@@ -368,7 +578,8 @@ function highlightQuote(target:Target,jump=true){
       }
     }
     activeQuote=target
-    clearTimeout(highlightTimer);highlightTimer=setTimeout(clearHighlight,6000)
+    clearTimeout(highlightTimer)
+    if(!search)highlightTimer=setTimeout(clearHighlight,6000)
     hint.value=search?'':'已标出完整匹配的原文。'
   }
   return true
@@ -381,7 +592,9 @@ async function search(direction:0|1|-1=0){
   try{
     for(let step=0;step<current.numPages+(previous?1:0);step++){
       const at=(start-1+current.numPages+(direction||1)*step)%current.numPages+1
-      const source=await current.getPage(at),content=await source.getTextContent()
+      const source=await current.getPage(at)
+      if(sequence!==searchSequence||disposed)return
+      const content=await source.getTextContent()
       if(sequence!==searchSequence||disposed)return
       const value=pdfText(content.items.map(item=>'str' in item?item.str:'').join(''),true)
       const total=quoteOffsets(value,needle,true).length
@@ -391,7 +604,8 @@ async function search(direction:0|1|-1=0){
       if(sequence!==searchSequence||disposed)return
       if(ok){
         match.value={page:at,index,count:total}
-        if(origin)emit('lookup',origin)
+        // 连续查看同一搜索词的各处结果时，只记查找前的原处，一次 Alt+← 即可回到原文。
+        if(origin&&!previous)emit('lookup',origin)
         if(hint.value.startsWith('已定位'))hint.value='已找到匹配页，请对照原文查看。'
       }else hint.value=''
       return
@@ -401,43 +615,90 @@ async function search(direction:0|1|-1=0){
 }
 watch(()=>props.url,()=>{void load()})
 watch(query,resetSearch)
-watch(directory,()=>{void nextTick(resize)})
+watch(zoom,value=>{zoomInput.value=Math.round(value*100)})
+watch([directory,showThumbnails],()=>{void nextTick(resize)})
 onMounted(()=>{window.addEventListener('keydown',searchKey);observer=new ResizeObserver(resize);if(host.value)observer.observe(host.value);if(scrollArea.value)observer.observe(scrollArea.value);document.addEventListener('selectionchange',selectionChanged);void load()})
 onUnmounted(()=>{window.removeEventListener('keydown',searchKey);disposed=true;++documentSequence;++renderSequence;++searchSequence;observer?.disconnect();clearTimeout(resizeTimer);clearTimeout(highlightTimer);cancelAnimationFrame(scrollFrame);document.removeEventListener('selectionchange',selectionChanged);renderTask?.cancel();layer?.cancel();void loadTask?.destroy().catch(()=>{})})
 defineExpose({goTo,outline,publishPosition,position:viewPosition})
 </script>
 
 <template>
-  <section ref="host" class="pdf-reader" :class="{'pdf-night':nightFilter}" :aria-label="title+'阅读器'">
-    <div class="pdf-toolbar">
-      <button class="icon" :aria-pressed="bookDirectoryOpen??directory" aria-label="展开文档目录" data-tooltip="文档目录" :disabled="!doc" @click="bookDirectoryOpen===undefined ? directory=!directory : emit('toggle-book-directory')"><List/></button>
-      <span class="pdf-toolbar-divider"/>
-      <button class="icon" aria-label="上一页" data-tooltip="上一页" :disabled="page<=1||loading||painting" @click="goTo(page-1)"><ChevronLeft/></button>
-      <div class="pdf-page-input"><input v-model.number="pageInput" type="number" min="1" :max="count" aria-label="当前页码" :disabled="!doc" @change="jumpInput" @keydown.enter="jumpInput"/><span>/ {{count||'—'}}</span></div>
-      <button class="icon" aria-label="下一页" data-tooltip="下一页" :disabled="page>=count||loading||painting" @click="goTo(page+1)"><ChevronRight/></button>
-      <span class="pdf-toolbar-divider"/>
-      <button class="icon" aria-label="缩小" data-tooltip="缩小" :disabled="!doc||zoom<=.25" @click="changeZoom(zoom-.1)"><Minus/></button>
-      <button class="pdf-zoom" :aria-label="'适合宽度，当前缩放 '+Math.round(zoom*100)+'%'" data-tooltip="适合宽度" :disabled="!doc" @click="changeZoom(1)">{{Math.round(zoom*100)}}%</button>
-      <button class="icon" aria-label="放大" data-tooltip="放大 (Ctrl+滚轮)" :disabled="!doc||zoom>=4" @click="changeZoom(zoom+.1)"><Plus/></button>
-      <button class="icon pdf-fit" :aria-label="fitZoom<.25?'缩至 25%':'适合整页'" :data-tooltip="fitZoom<.25?'本页过长，缩至 25% 后仍需滚动':'适合整页'" :disabled="!doc||loading||painting||!!error" @click="fitPage"><Scan/></button>
-      <span class="pdf-toolbar-divider"/>
-      <button class="icon" :aria-pressed="nightFilter" :aria-label="nightFilter?'关闭夜间反色':'开启夜间反色'" data-tooltip="切换夜间反色" :disabled="!doc" @click="toggleNightFilter"><Sun v-if="nightFilter"/><Moon v-else/></button>
+  <section ref="host" class="pdf-reader" :class="{'pdf-night':nightFilter,'pdf-selection-low':selectionLow,'pdf-with-thumbs':showThumbnails}" :aria-label="title+'阅读器'">
+    <div class="pdf-toolbar" :class="{'pdf-compact-bar':viewInHeader}" role="toolbar" aria-label="PDF 阅读工具">
+      <div class="pdf-tool-group pdf-navigation" role="group" aria-label="页面导航">
+        <button v-if="bookDirectoryOpen===undefined" class="icon" :aria-pressed="directory" aria-label="展开文档目录"
+          data-tooltip="文档目录" :disabled="!doc" @click="directory=!directory"><List/></button>
+        <button v-if="count>1&&panelWidth>=540" class="pdf-thumb-toggle" aria-label="缩略图" :aria-pressed="showThumbnails"
+          :data-tooltip="showThumbnails?'收起页面缩略图':'查看页面缩略图'" @click="toggleThumbnails">
+          <PanelLeft/><span>缩略图</span>
+        </button>
+        <span v-if="count>1&&panelWidth>=540" class="pdf-toolbar-divider" aria-hidden="true"/>
+        <button class="icon" aria-label="上一页" data-tooltip="上一页（Page Up 或页首再次上滚）" :disabled="page<=1||loading||painting" @click="turnPage(-1)"><ChevronLeft/></button>
+        <div class="pdf-page-input">
+          <input ref="pageField" v-model.number="pageInput" type="number" min="1" :max="count" aria-label="当前页码" aria-keyshortcuts="Control+g"
+            data-tooltip="输入页码后回车 (Ctrl+G)" :disabled="!doc" @focus="selectField" @change="jumpInput"
+            @keydown.enter.prevent="returnToPage" @keydown.esc.prevent.stop="pageInput=page;nextTick(returnToPage)"/>
+          <span>/ {{count||'—'}}</span>
+        </div>
+        <button class="icon" aria-label="下一页" data-tooltip="下一页（Page Down 或页尾再次下滚）" :disabled="page>=count||loading||painting" @click="turnPage(1)"><ChevronRight/></button>
+      </div>
+      <div class="pdf-tool-group pdf-scaling" role="group" aria-label="缩放与适配">
+        <button class="icon" aria-label="缩小" data-tooltip="缩小 (Ctrl+−)" :disabled="!doc||!!error||zoom<=.25" @click="changeZoom(zoom-.1)"><Minus/></button>
+        <div class="pdf-zoom" data-tooltip="输入缩放比例，范围 25% 至 400%">
+          <input v-model.number="zoomInput" type="number" inputmode="numeric" min="25" max="400" aria-label="缩放百分比"
+            :disabled="!doc||!!error" @focus="selectField" @change="applyZoomInput" @keydown.enter.prevent="returnToPage"
+            @keydown.esc.prevent.stop="zoomInput=Math.round(zoom*100);nextTick(returnToPage)"/><span aria-hidden="true">%</span>
+        </div>
+        <button class="icon" aria-label="放大" data-tooltip="放大 (Ctrl++ 或 Ctrl+滚轮)" :disabled="!doc||!!error||zoom>=4" @click="changeZoom(zoom+.1)"><Plus/></button>
+        <span class="pdf-toolbar-divider" aria-hidden="true"/>
+        <button class="pdf-fit-width" aria-label="适合宽度" :aria-pressed="fitMode==='width'" data-tooltip="适合宽度 (Ctrl+0)"
+          :disabled="!doc||!!error" @click="changeZoom(1,'width')"><MoveHorizontal/><span>适合宽度</span></button>
+        <button class="pdf-fit" :aria-label="fitZoom<.25?'缩至 25%':'适合整页'" :aria-pressed="fitMode==='page'"
+          :data-tooltip="fitZoom<.25?'本页过长，缩至 25% 后仍需滚动':'适合整页'" :disabled="!doc||loading||painting||!!error"
+          @click="fitPage"><FileText/><span>适合整页</span></button>
+      </div>
       <span v-if="painting" class="pdf-rendering" role="status" aria-label="正在显示页面"><LoaderCircle/></span>
-      <span v-else-if="doc&&!loading&&!error&&!hasText" class="pdf-no-text" role="status" data-tooltip="本页可以阅读，暂不支持选段提问"><FileSearch/><span>本页无可选文字</span></span>
-      <button class="icon pdf-search-toggle" :aria-pressed="searchOpen" aria-label="查找全文" data-tooltip="查找全文 (Ctrl+F)" :disabled="!doc" @click="searchOpen?closeSearch():openSearch()"><Search/></button>
+      <span v-else-if="doc&&!loading&&!error&&!hasText" class="pdf-no-text" role="status" data-tooltip="本页无可选文字，仍可阅读和添加书签"><FileSearch/><span>本页无可选文字</span></span>
+      <Teleport :to="viewTarget" :disabled="!viewInHeader">
+        <div class="pdf-tool-group pdf-view-tools" role="group" aria-label="查找与显示">
+          <button class="pdf-search-toggle" :aria-pressed="searchOpen" aria-label="查找全文" data-tooltip="查找全文 (Ctrl+F)"
+            aria-keyshortcuts="Control+f" :disabled="!doc" @click="searchOpen?closeSearch():openSearch()"><Search/><span>查找</span></button>
+          <button class="pdf-night-toggle" :aria-pressed="nightFilter" :aria-label="nightFilter?'关闭夜间反色':'开启夜间反色'"
+            :data-tooltip="nightFilter?'恢复文档原色':'夜间反色，保留原始文件'" :disabled="!doc" @click="toggleNightFilter">
+            <Sun v-if="nightFilter"/><Moon v-else/><span>{{nightFilter?'原色':'夜读'}}</span>
+          </button>
+          <span class="pdf-toolbar-divider" aria-hidden="true"/>
+          <button class="pdf-fullscreen" :class="{icon:!viewInHeader}" :aria-label="fullscreen?'退出全屏':'全屏阅读'" :aria-pressed="fullscreen"
+            :data-tooltip="fullscreen?'退出全屏 (Esc)':'全屏阅读'" @click="emit('toggle-fullscreen',$event)">
+            <Minimize v-if="fullscreen"/><Maximize v-else/><span v-if="viewInHeader">{{fullscreen?'退出全屏':'全屏'}}</span>
+          </button>
+        </div>
+      </Teleport>
+      <form v-if="searchOpen" class="pdf-search" role="search" aria-label="全文查找" @submit.prevent="search(match?1:0)" @keydown="searchFormKey">
+        <div class="pdf-search-field">
+          <Search/><input ref="searchBox" v-model="query" type="search" placeholder="在这份文档中查找" aria-label="查找文档全文" aria-keyshortcuts="F3 Shift+F3"/>
+        </div>
+        <span v-if="searching" role="status">正在查找…</span>
+        <span v-else-if="match&&match.page===page" role="status">本页 {{match.index+1}} / {{match.count}}</span>
+        <button type="button" class="icon" aria-label="上一处" data-tooltip="上一处 (Shift+Enter)" :disabled="searching||!query.trim()" @click="search(-1)"><ChevronUp/></button>
+        <button type="submit" :aria-label="match?'下一处':'查找'" :data-tooltip="match?'下一处 (Enter)':'查找 (Enter)'" :disabled="searching||!query.trim()">
+          <ChevronDown v-if="match"/><template v-else>查找</template>
+        </button>
+        <button type="button" class="icon" aria-label="关闭查找" data-tooltip="关闭查找 (Esc)" @click="closeSearch"><X/></button>
+      </form>
     </div>
-    <form v-if="searchOpen" class="pdf-search" @submit.prevent="search(match?1:0)">
-      <Search/><input ref="searchBox" v-model="query" placeholder="在这份文档中查找" aria-label="查找文档全文"/>
-      <span v-if="searching" role="status">正在查找…</span>
-      <span v-else-if="match&&match.page===page" role="status">本页 {{match.index+1}} / {{match.count}}</span>
-      <button :disabled="searching||!query.trim()">{{match?'下一处':'查找'}}</button>
-      <button type="button" :disabled="searching||!query.trim()" @click="search(-1)">上一处</button>
-      <button type="button" class="icon" aria-label="关闭查找" @click="closeSearch"><X/></button>
-    </form>
     <div v-if="hint" class="pdf-hint" role="status">{{hint}}<button class="icon" aria-label="关闭阅读提示" @click="hint=''"><X/></button></div>
     <div class="pdf-body">
-      <aside v-if="directory" class="pdf-directory" aria-label="文档目录"><header><strong>目录</strong><button class="icon" aria-label="收起目录" @click="directory=false"><X/></button></header><div><button v-for="(item,index) in outline" :key="index" :style="{paddingLeft:(12+Math.min(5,item.depth)*12)+'px'}" :class="{active:item.page===page}" @click="goTo(item.page)"><span>{{item.title}}</span><small>{{item.page}}</small></button><p v-if="!outline.length">这份文档没有可用目录，可使用页码或全文查找。</p></div></aside>
-      <div ref="scrollArea" class="pdf-scroll" tabindex="0" aria-label="文档正文，可滚动与方向键翻页" @scroll.passive="scrolled" @wheel="onScrollWheel">
+      <PdfPageNavigator v-if="doc&&showThumbnails" :file="doc" :page="page" :outline="outline" :paused="painting||loading" @visit="visitPage"/>
+      <aside v-if="directory" class="pdf-directory" aria-label="文档目录">
+        <header><strong>目录</strong><button class="icon" aria-label="收起目录" @click="directory=false"><X/></button></header>
+        <div>
+          <button v-for="(item,index) in outline" :key="index" :style="{paddingLeft:(12+Math.min(5,item.depth)*12)+'px'}"
+            :class="{active:item.page===page}" @click="visitPage(item.page)"><span>{{item.title}}</span><small>{{item.page}}</small></button>
+          <p v-if="!outline.length">这份文档没有可用目录，可使用页码或全文查找。</p>
+        </div>
+      </aside>
+      <div ref="scrollArea" class="pdf-scroll" tabindex="0" aria-label="文档正文，可滚动与方向键翻页" aria-description="到页尾后再次向下滚动进入下一页，在页首再次向上滚动回上一页底部。" @pointerdown="startPageGesture" @scroll.passive="scrolled" @wheel="onScrollWheel">
         <div v-if="loading" class="pdf-placeholder" role="status"><LoaderCircle class="spin"/><p>正在打开原文…</p></div>
         <div v-else-if="error" class="pdf-placeholder" role="alert">
           <FileSearch/><p>{{error}}</p>
@@ -486,44 +747,5 @@ defineExpose({goTo,outline,publishPosition,position:viewPosition})
 .pdf-matches span{font-size:13px;color:var(--ui-muted)}
 .pdf-matches mark{color:var(--ui-accent);background:var(--chosen);font-weight:600}
 .pdf-choices .row{justify-content:flex-end}
-.pdf-reader{container:pdf-reader / inline-size;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;color:var(--ui-ink);background:var(--ui-surface)}
-.pdf-reader.pdf-night{
-  color-scheme:dark;--ui-page:#1b211f;--ui-control:#202824;--ui-surface:#131815;
-  --ui-ink:#e2e9e4;--ui-muted:#adbcb3;--ui-line:#38443f;--ui-hover:#303e37;
-  --ui-accent:#a6d3bb;--ui-on-accent:#14251e;--ui-focus:var(--ui-accent);
-  --reading-panel:var(--ui-control);--chosen:#2b463a
-}
-.pdf-toolbar,.pdf-search{
-  display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:5px 12px;min-height:44px;
-  border-bottom:1px solid var(--ui-line);background:var(--reading-panel);flex-shrink:0;
-  font-size:calc(13px * var(--font-scale));font-variant-numeric:tabular-nums
-}
-.pdf-toolbar button{background:transparent;color:var(--ui-muted)}
-.pdf-toolbar button:not(:disabled):hover{background:var(--ui-hover);color:var(--ui-ink)}
-.pdf-toolbar button[aria-pressed=true]{color:var(--ui-accent);background:var(--chosen)}
-.pdf-search>span{font-variant-numeric:tabular-nums;color:var(--ui-muted)}
-.pdf-search>button:not(.icon):not(:disabled){color:var(--ui-accent)}
-.pdf-toolbar .pdf-page-input{display:flex;align-items:center;font-size:inherit;gap:7px;white-space:nowrap;color:var(--ui-muted)}
-.pdf-toolbar .icon,.pdf-search .icon,.pdf-directory .icon,.pdf-hint .icon{width:32px;min-height:32px;padding:6px;border-color:transparent;flex-shrink:0}.pdf-reader svg{width:16px;height:16px;flex-shrink:0}.pdf-toolbar-divider{height:18px;border-left:1px solid var(--ui-line);margin:0 4px}.pdf-toolbar .pdf-page-input input{width:clamp(54px,4.5em,90px);min-height:30px;padding:4px;text-align:center;font-size:inherit;appearance:textfield}.pdf-page-input input::-webkit-inner-spin-button{appearance:none}.pdf-toolbar .pdf-zoom{min-width:64px;padding:5px 8px;font-size:inherit;border-color:transparent}.pdf-search-toggle,.pdf-rendering,.pdf-no-text{margin-left:auto}
-.pdf-rendering+.pdf-search-toggle,.pdf-no-text+.pdf-search-toggle{margin-left:0}
-.pdf-rendering{display:flex;align-items:center;color:var(--ui-muted)}
-.pdf-rendering svg,.spin{animation:pdf-spin 1s linear infinite}.pdf-search>input{flex:1;min-width:120px;font-size:inherit;padding:7px 10px}.pdf-search>button{font-size:inherit;padding:6px 9px}
-.pdf-body{display:flex;flex:1;min-height:0;min-width:0;position:relative}.pdf-directory{width:220px;max-width:70%;flex-shrink:0;display:flex;flex-direction:column;background:var(--reading-panel);border-right:1px solid var(--ui-line);font-size:calc(12px * var(--font-scale));z-index:3}.pdf-directory header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--ui-line)}.pdf-directory>div{overflow:auto;min-height:0;padding:8px}.pdf-directory>div>button{display:flex;gap:12px;align-items:baseline;justify-content:space-between;width:100%;white-space:normal;font-size:inherit;line-height:1.6;padding:9px 10px;border:1px solid transparent;text-align:left;background:transparent}.pdf-directory button>span{min-width:0;overflow-wrap:anywhere}.pdf-directory small{color:var(--ui-muted);font-size:inherit}.pdf-directory .active{background:var(--ui-surface);border-color:var(--ui-line)}.pdf-directory p{padding:12px;color:var(--ui-muted);line-height:1.7}
-.pdf-scroll{flex:1;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ui-muted) 38%,transparent) transparent}
-.pdf-scroll:focus-visible{outline-offset:-2px}
-.pdf-page-wrap{padding:24px;box-sizing:border-box;width:max-content;min-height:100%}.pdf-paper{position:relative;overflow:hidden;background:white;box-shadow:0 1px 5px #0002;margin:auto;isolation:isolate;transition:filter 160ms ease}.pdf-paper.is-night{filter:invert(.88) hue-rotate(180deg)}.pdf-canvas,.pdf-canvas :deep(canvas){display:block;width:100%;height:100%}
-.pdf-paper[aria-busy=true] .pdf-text-layer{pointer-events:none;user-select:none}
-.pdf-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:40px 24px;min-height:260px;text-align:center;font-size:calc(13px * var(--font-scale));color:var(--ui-muted)}.pdf-placeholder>svg{width:28px;height:28px}.pdf-placeholder>p{max-width:560px;overflow-wrap:anywhere;line-height:1.8}.pdf-no-text{display:flex;align-items:center;gap:6px;color:var(--ui-muted);font-size:calc(12px * var(--font-scale));line-height:1.5;padding-inline:4px}
-.pdf-hint{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 12px;font-size:calc(12px * var(--font-scale));line-height:1.7;background:var(--ui-control);border-bottom:1px solid var(--ui-line);color:var(--ui-muted)}
 .pdf-text-layer{position:absolute;inset:0;overflow:clip;line-height:1;text-align:initial;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;color-scheme:only light;--min-font-size:1;--text-scale-factor:calc(var(--total-scale-factor) * var(--min-font-size));--min-font-size-inv:calc(1 / var(--min-font-size))}.pdf-text-layer :deep(:is(span,br)){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;user-select:text}.pdf-text-layer :deep(> :not(.markedContent)),.pdf-text-layer :deep(.markedContent span:not(.markedContent)){z-index:1;--font-height:0;font-size:calc(var(--text-scale-factor) * var(--font-height));--scale-x:1;--rotate:0deg;transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))}.pdf-text-layer :deep(.markedContent){display:contents}.pdf-text-layer :deep(::selection){color:transparent;background:rgba(70,105,170,.28)}.pdf-highlights{position:absolute;inset:0;pointer-events:none}.pdf-highlights i{position:absolute;background:#e4b72f55;outline:1px solid #9d730466;border-radius:2px}
-@container pdf-reader (max-width:850px){.pdf-directory{position:absolute;inset:0 auto 0 0;box-shadow:5px 0 16px #0001}.pdf-toolbar{gap:3px;padding-inline:8px}.pdf-toolbar-divider{margin-inline:2px}}
-@container pdf-reader (max-width:660px){.pdf-no-text>span{display:none}}
-@container pdf-reader (max-width:580px){
-  .pdf-rendering{display:none}.pdf-rendering+.pdf-search-toggle{margin-left:auto}
-  .pdf-toolbar-divider{display:none}
-  .pdf-toolbar,.pdf-search{gap:2px;padding-inline:6px}
-  .pdf-toolbar .pdf-zoom{min-width:50px;padding-inline:3px}
-  .pdf-search>input{min-width:90px}
-}
-@keyframes pdf-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.pdf-rendering svg,.spin{animation:none}.pdf-paper{transition:none}}
 </style>

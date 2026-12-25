@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
-import {X, ChevronUp,ChevronDown, Scissors, Combine, FileStack} from 'lucide-vue-next'
+import {X, ChevronUp,ChevronDown, Scissors, Combine, FileArchive, FolderOpen} from 'lucide-vue-next'
 import {api,native} from '../api'
 import AppSelect from './AppSelect.vue'
 import {cycleDialogFocus} from '../shelf_layout'
@@ -89,20 +89,28 @@ async function confirm(){
 defineExpose({scan,busy,preset:(cat:string,grp:string)=>{category.value=cat;group.value=grp}})
 </script>
 <template>
-<dialog ref="sheet" class="cm-dialog cm-import" aria-modal="true" aria-label="导入漫画"
+<dialog ref="sheet" class="cm-dialog cm-import" :class="{'cm-pick-stage':!rows.length}" aria-modal="true" aria-label="导入漫画"
   @cancel.prevent="!busy&&emit('close')" @keydown.tab="busy?$event.preventDefault():cycleDialogFocus($event)">
-  <header><h2><FileStack/> {{rows.length?'导入预览':'导入漫画'}}</h2><button class="icon" aria-label="关闭" :disabled="!!busy" @click="emit('close')"><X/></button></header>
+  <header><h2>{{rows.length?'导入预览':'导入漫画'}}</h2><button class="icon" aria-label="关闭" :disabled="!!busy" @click="emit('close')"><X/></button></header>
   <div class="cm-dialog-body">
     <div v-if="busy" ref="progress" class="cm-message" role="status" tabindex="-1">{{busy}}</div>
     <div v-if="error" class="cm-error" role="alert">{{error}}</div>
     <template v-if="!rows.length&&!busy">
-      <div class="cm-pick"><h3>选择漫画文件或整个收藏目录</h3>
-        <p>支持图片文件夹、ZIP / CBZ、RAR / CBR、7Z / CB7 和 PDF</p>
-        <div class="cm-actions"><button ref="pick" autofocus class="primary" @click="scan(undefined,false,category,group)">选择文件</button><button @click="scan(undefined,true,category,group)">选择文件夹</button></div>
+      <div class="cm-pick" role="group" aria-label="导入方式">
+        <button ref="pick" autofocus aria-label="选择文件" aria-describedby="cm-file-hint" @click="scan(undefined,false,category,group)">
+          <FileArchive/><strong>选择文件</strong><small id="cm-file-hint">ZIP / CBZ、RAR / CBR、7Z / CB7 或 PDF</small>
+        </button>
+        <button aria-label="选择文件夹" aria-describedby="cm-folder-hint" @click="scan(undefined,true,category,group)">
+          <FolderOpen/><strong>选择文件夹</strong><small id="cm-folder-hint">选择图片目录，或包含多话的漫画文件夹</small>
+        </button>
       </div>
-      <form class="cm-actions" @submit.prevent="scan([manual.trim()],false,category,group)"><input v-model="manual" placeholder="也可输入本地路径或已连接的 NAS 共享路径" aria-label="漫画路径"/><button :disabled="!manual.trim()">扫描目录或文件</button></form>
+      <p class="cm-pick-hint">先预览识别出的作品和话数，确认后再导入。</p>
+      <form class="cm-actions cm-path" @submit.prevent="manual.trim()&&scan([manual.trim()],false,category,group)">
+        <input v-model="manual" placeholder="本地路径或已连接的 NAS 共享路径" aria-label="漫画路径"/>
+        <button :disabled="!manual.trim()">扫描目录或文件</button>
+      </form>
       <h3 v-if="saved.length">常用漫画目录</h3>
-      <div v-for="path in saved" :key="path" class="cm-actions"><span style="flex:1;overflow-wrap:anywhere">{{path}}</span>
+      <div v-for="path in saved" :key="path" class="cm-actions cm-saved"><span :title="path">{{path}}</span>
         <button @click="scan([path],true,category,group)">重新扫描</button><button title="仅取消记住目录，不改动文件" @click="forget(path)">取消记住</button></div>
     </template>
     <fieldset v-if="rows.length" :disabled="!!busy" :inert="!!busy" class="cm-import-options">
@@ -117,7 +125,8 @@ defineExpose({scan,busy,preset:(cat:string,grp:string)=>{category.value=cat;grou
       </div>
       <datalist id="comic-categories"><option v-for="n in categories" :key="n" :value="n"/></datalist>
       <datalist id="comic-groups"><option v-for="n in groups" :key="n" :value="n"/></datalist>
-      <article v-for="(row,i) in rows" :key="row.chapters[0].key" class="cm-preview">
+      <article v-for="(row,i) in rows" :key="row.chapters[0].key" class="cm-preview" :class="{'cm-excluded':!row.selected}">
+        <small class="cm-root" :title="row.root">{{row.root}}</small>
         <div class="cm-actions"><input type="checkbox" v-model="row.selected" :aria-label="'导入'+row.title"/><input v-model="row.title" :disabled="!!row.target_id" aria-label="漫画名称" placeholder="漫画名称"/><input v-model="row.author" :disabled="!!row.target_id" aria-label="作者" placeholder="作者"/><AppSelect v-model="row.target_id" :disabled="!!busy" :options="targets" label="合并目标" searchable/></div>
         <small v-if="row.target_id">补充章节 · {{storedAs.get(row.target_id)}} · 保留原作品资料和封面</small>
         <div v-else class="cm-actions"><input v-model.trim="row.category" list="comic-categories" placeholder="未分类" aria-label="分类"/><input v-model.trim="row.group" list="comic-groups" placeholder="未分组" aria-label="分组"/></div>
@@ -126,12 +135,18 @@ defineExpose({scan,busy,preset:(cat:string,grp:string)=>{category.value=cat;grou
           <small v-else-if="ch.added_pages&&row.target_id===ch.increment_target" class="cm-message">《{{ch.title}}》由 {{ch.old_pages}} 页补至 {{ch.pages}} 页，新增 {{ch.added_pages}} 页，保留原书签和进度。</small>
         </template>
         <small v-if="!row.target_id&&row.chapters.some(c=>c.duplicate)">重复话会跳过，默认使用首个实际导入章节的封面。</small>
+        <ol v-if="!row.expanded&&rows.length<=4" class="cm-sample" aria-label="话数预览">
+          <li v-for="(ch,j) in row.chapters.slice(0,4)" :key="ch.key">
+            <small>{{String(j+1).padStart(2,'0')}}</small><span :title="ch.title">{{ch.title}}</span>
+            <small v-if="ch.trash_id||ch.duplicate">{{ch.trash_id?'在回收站':'已存在'}}</small><small>{{ch.pages}} 页</small>
+          </li>
+          <li v-if="row.chapters.length>4"><small>另有 {{row.chapters.length-4}} 话</small></li>
+        </ol>
         <details @toggle="row.expanded=($event.currentTarget as HTMLDetailsElement).open"><summary>{{row.chapters.length}} 话 · {{row.chapters.reduce((sum,ch)=>sum+ch.pages,0)}} 页 · {{row.chapters.filter(c=>c.duplicate).length}} 话重复　编辑章节顺序与拆分</summary>
         <template v-if="row.expanded"><div v-for="(ch,j) in row.chapters" :key="ch.key" class="cm-actions"><span>{{j+1}}</span><input v-model="ch.title" aria-label="章节名称"/><small>{{ch.pages}} 页 {{ch.trash_id?'已在回收站':ch.duplicate?'已存在':''}}</small>
           <button :disabled="!j" class="icon" title="上移" @click="move(row,j,-1)"><ChevronUp/></button><button class="icon" :disabled="j===row.chapters.length-1" title="下移" @click="move(row,j,1)"><ChevronDown/></button><button :disabled="!j" @click="split(i,j)"><Scissors/>从此拆分</button>
           <button v-if="!row.target_id" :disabled="ch.duplicate" :aria-pressed="activeCover(row)===ch.key" @click="row.cover_key=ch.key">{{activeCover(row)===ch.key?'当前封面':'设为封面'}}</button>
         </div></template></details>
-        <small class="cm-muted">{{row.root}}</small>
       </article>
     </fieldset>
     <div v-for="w in warnings" class="cm-error">{{w}}</div>
@@ -140,5 +155,27 @@ defineExpose({scan,busy,preset:(cat:string,grp:string)=>{category.value=cat;grou
 </dialog>
 </template>
 <style scoped>
+.cm-pick-stage{width:min(660px,92%)}
+.cm-pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.cm-dialog .cm-pick button{
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-content:start;align-items:center;justify-items:start;
+  white-space:normal;text-align:left;gap:8px 10px;padding:16px;border-radius:5px;border:1px solid var(--ui-line);
+  background:transparent;min-width:0;line-height:1.55
+}
+.cm-dialog .cm-pick button:hover,.cm-dialog .cm-pick button:focus-visible{background:var(--folio-paper);border-color:var(--ui-accent)}
+.cm-pick button svg{height:19px;width:19px;color:var(--ui-accent)}
+.cm-pick strong{font:600 17px/1.5 var(--ink-serif)}
+.cm-pick small{grid-column:1/-1;font-size:13px;line-height:1.75;color:var(--ui-muted)}
+.cm-pick-hint{font-size:13px;color:var(--ui-muted)}
+.cm-path{padding-top:16px;border-top:1px solid var(--ui-line)}
+.cm-saved span{flex:1;min-width:110px;overflow-wrap:anywhere;user-select:text}
+.cm-root{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
+.cm-excluded{background:var(--ui-surface)}
+.cm-sample{list-style:none;margin:0;padding:0;font-size:14px;font-variant-numeric:tabular-nums}
+.cm-sample li{display:flex;align-items:center;gap:13px;min-height:35px;border-bottom:1px solid var(--ui-line)}
+.cm-sample li span{min-width:0;flex:1;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.cm-preview summary{font-size:13px;color:var(--ui-accent)}
+.cm-preview summary:hover{text-decoration:underline;text-underline-offset:4px}
+@media(max-width:600px){.cm-pick{grid-template-columns:minmax(0,1fr);gap:9px}}
 .cm-import-options{display:grid;gap:14px;grid-template-columns:minmax(0,1fr);min-width:0;border:0;margin:0;padding:0}
 </style>

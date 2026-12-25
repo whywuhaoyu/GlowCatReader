@@ -55,8 +55,8 @@ async function run() {
     const firstBook = (await api('/books')).items.find(book => book.title === '雾港来信')
     assert.equal(firstBook.state.chapter, 6)
     const button = name => page.getByRole('button', { name, exact: true }).first()
-    const rail = name => page.locator('.nav-rail').getByRole('button', { name, exact: true })
-    const enabled = page.locator('.nav-rail .nav-link:enabled')
+    const rail = name => page.locator('.folio-masthead').getByRole('button', { name, exact: true })
+    const enabled = page.locator('.folio-masthead .nav-link:enabled')
     const back = async () => {
       await page.mouse.move(510, 2)
       await button('返回书架').click()
@@ -68,14 +68,14 @@ async function run() {
         await page.route(pattern, route => route.fulfill({ status: 503, json: { detail: '测试列表失败' } }))
         await page.goto(origin)
         await button('重试' + name + '列表').waitFor()
-        assert.equal(await enabled.count(), 5)
-        assert.equal(await page.locator('.ink-first').count(), 0)
+        assert.equal(await enabled.count(), 6)
+        assert.equal(await page.locator('.first-book').count(), 0)
         if (url === 'comics' || url === 'books') {
           await rail(url === 'comics' ? '漫画' : '书架').click()
           await button('重试' + name + '列表').waitFor()
           const noun = url === 'comics' ? '漫画' : '书籍'
           assert(await button('导入' + noun).isDisabled(), '列表未知时不能继续向该书架导入')
-          assert.equal(await page.locator('#shelf-navigation .books-category small:visible').count(), 0)
+          assert.equal(await page.locator('.library-nav .books-category small:visible').count(), 0)
         }
         if (url !== 'books') {
           await rail('书架').click()
@@ -127,8 +127,34 @@ async function run() {
       }
       const area = page.locator('.pdf-scroll')
       const ratio = () => area.evaluate(el => el.scrollTop / el.querySelector('.pdf-paper').getBoundingClientRect().height)
+      const toolbar = page.locator('.pdf-toolbar')
+      const pdfButton = name => toolbar.getByRole('button', { name, exact: true })
+      const percentage = toolbar.getByLabel('缩放百分比', { exact: true })
+      const idle = () => page.locator('.pdf-paper[aria-busy="false"]').waitFor()
+      const settledPage = (number, zoom) => page.waitForFunction(({ number, zoom }) => {
+        const area = document.querySelector('.pdf-scroll')
+        const paper = area?.querySelector('.pdf-paper[aria-busy="false"]')
+        const active = paper?.querySelector('.pdf-canvas canvas')?.getAttribute('aria-label')
+        const value = Number(document.querySelector('.pdf-toolbar .pdf-zoom input')?.value)
+        return paper && active === '原文第 ' + number + ' 页' && (!zoom || value === zoom) &&
+          Math.abs(paper.clientWidth - (area.clientWidth - 48) * value / 100) <= 3
+      }, { number, zoom })
       await open()
       if (!only || only === 'position') {
+        // 滚动后立即缩放并离开。保存已读页内比例，不提交还没有绘制出的新倍率。
+        await area.evaluate(el => {
+          el.scrollTop = el.querySelector('.pdf-paper').getBoundingClientRect().height * 0.28
+          document.querySelector('.pdf-toolbar [aria-label="放大"]').click()
+          document.querySelector('.book-reader [aria-label="返回书架"]').click()
+        })
+        await page.locator('.books-grid').waitFor()
+        const savedBeforePaint = (await api(book)).state
+        assert(Math.abs(savedBeforePaint.pdf_y - 0.28) < 0.01, '离开时保存最后已显示的比例，实际为 ' + savedBeforePaint.pdf_y)
+        await open()
+        if (await percentage.inputValue() !== '100') {
+          await pdfButton('适合宽度').click()
+          await settledPage(1, 100)
+        }
         await area.evaluate(el => { el.scrollTop = el.querySelector('.pdf-paper').getBoundingClientRect().height * 0.42 })
         await page.waitForFunction(() => document.querySelector('.pdf-scroll').scrollTop > 500)
         const width = await page.locator('.pdf-paper').evaluate(el => el.clientWidth)
@@ -144,18 +170,97 @@ async function run() {
         assert(Math.abs(await ratio() - 0.42) < 0.01, '跨宽复开必须保持页内位置')
         const resize = async (width, height) => {
           await page.setViewportSize({ width, height })
-          await page.waitForFunction(w => Math.abs(document.querySelector('.pdf-paper').clientWidth - w) < 85, width)
-          await page.locator('.pdf-rendering').waitFor({ state: 'hidden' })
+          await settledPage(1, 100)
         }
+        const second = page.locator('.pdf-thumbnail[data-page="2"]')
+        await second.locator('canvas[data-state=ready]').waitFor()
+        assert(await second.locator('canvas').evaluate(el => el.width > 0 && el.height > 0), '缩略图应来自真实页面画布')
+        await second.click()
+        await settledPage(2, 100)
+        assert.equal(await second.getAttribute('aria-current'), 'page')
+        await page.keyboard.press('Alt+ArrowLeft')
+        await settledPage(1, 100)
+        assert(Math.abs(await ratio() - 0.42) < 0.01, '从缩略图查阅另一页后能回原句')
+        await pdfButton('缩略图').click()
+        await page.locator('.pdf-thumbnails').waitFor({ state: 'hidden' })
+        await settledPage(1, 100)
+        assert(Math.abs(await ratio() - 0.42) < 0.01, '收起缩略图后保持页内位置')
+        await pdfButton('缩略图').click()
+        await second.waitFor()
+        await settledPage(1, 100)
+        await percentage.fill('125')
+        await percentage.press('Enter')
+        await settledPage(1, 125)
+        assert(Math.abs(await ratio() - 0.42) < 0.01, '精确输入缩放后保持页内位置')
+        await page.keyboard.press('Control+g')
+        const pageField = toolbar.getByLabel('当前页码', { exact: true })
+        assert(await pageField.evaluate(el => el === document.activeElement))
+        await pageField.fill('2')
+        await pageField.press('Enter')
+        await settledPage(2, 125)
+        await button('返回原阅读位置').click()
+        await settledPage(1, 125)
+        assert(Math.abs(await ratio() - 0.42) < 0.01, '直接输入页码的回跳必须同时恢复比例和页内位置')
+        await pdfButton('适合宽度').click()
+        await settledPage(1, 100)
         await resize(920, 680)
         await area.evaluate(el => { el.scrollTop = el.scrollHeight })
         await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
         const bottom = await ratio()
         await resize(1550, 900)
         assert(Math.abs(await ratio() - bottom) < 0.01, '窗口增高触发的自动滚动不得覆盖页底锚点')
+        // 同一手势触底时先停在这里。把两次事件放在同一帧，避免将 CI 的调度延迟当成新手势。
+        await area.evaluate(el => {
+          el.focus()
+          el.scrollTop = el.scrollHeight - el.clientHeight - 100
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: 160, cancelable: true }))
+          el.scrollTop = el.scrollHeight
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: 60, cancelable: true }))
+        })
+        await idle()
+        assert.equal(await pageField.inputValue(), '1', '触底后的惯性不能穿过页界')
+        await area.evaluate(el => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, cancelable: true })))
+        await settledPage(1, 110)
+        await pdfButton('适合宽度').click()
+        await settledPage(1, 100)
+        await area.evaluate(el => { el.focus(); el.scrollTop = el.scrollHeight })
+        const newWheel = async (deltaY, deltaX = 0) => {
+          // 只分隔两次独立手势，不以固定延时等待 PDF 绘制。
+          await page.waitForTimeout(330)
+          await area.hover({ position: { x: 80, y: 160 } })
+          await page.mouse.wheel(deltaX, deltaY)
+        }
+        await newWheel(5, 115)
+        assert.equal(await pageField.inputValue(), '1', '横向滚动不能翻页')
+        await area.locator('.pdf-text-layer span').filter({ hasText: 'RIGHT COLUMN' }).evaluate(el => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          getSelection().removeAllRanges()
+          getSelection().addRange(range)
+          document.dispatchEvent(new Event('selectionchange'))
+        })
+        await page.locator('.book-pdf-selection').waitFor()
+        await newWheel(120)
+        assert.equal(await pageField.inputValue(), '1', '有选文时停在本页')
+        await button('取消选文').click()
+        await newWheel(120)
+        await settledPage(2, 100)
+        assert(await area.evaluate(el => el.scrollTop === 0 && el === document.activeElement), '独立手势进入新页页首并保留正文焦点')
+        await pdfButton('适合整页').click()
+        await idle()
+        await newWheel(120)
+        assert.equal(await pageField.inputValue(), '2', '整页显示时末页不能循环回文档开头')
+        await newWheel(-120)
+        await settledPage(1, 25)
+        assert(await area.evaluate(el => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2),
+          '从整页模式反向翻页时，长页应从页底接续阅读')
+        await pdfButton('适合宽度').click()
+        await settledPage(1, 100)
         await area.evaluate(el => { el.scrollTop = 0 })
         await page.waitForFunction(() => document.querySelector('.pdf-scroll').scrollTop === 0)
-        console.log('PDF 位置随窗口重算与复开通过')
+        await newWheel(-120)
+        assert.equal(await pageField.inputValue(), '1', '首页向上不能循环到文档尾部')
+        console.log('PDF 页内位置、缩略图与页码回跳、缩放复开、页边独立手势和反向衔接通过')
       }
       if (!only || only === 'quote') {
         const sentence = page.locator('.pdf-text-layer span').filter({ hasText: quote })
@@ -163,9 +268,13 @@ async function run() {
           if (await page.locator('.book-note-entry').first().isVisible()) return
           await page.mouse.move(511, 2)
           await button('摘录与笔记').click()
+          await page.locator('.book-reader-left').waitFor()
+          await settledPage(1)
         }
         const entry = text => page.locator('.book-note-entry').filter({ hasText: text }).locator('button').first()
         const assertHit = async index => {
+          await page.locator('.book-reader-left').waitFor({ state: 'hidden' })
+          await settledPage(1)
           await page.waitForFunction(index => {
             const rect = document.querySelector('.pdf-highlights i')?.getBoundingClientRect()
             const line = [...document.querySelectorAll('.pdf-text-layer span')].filter(e => e.textContent.includes('THE SAME SENTENCE'))[index]
@@ -188,7 +297,7 @@ async function run() {
             getSelection().addRange(range)
             document.dispatchEvent(new Event('selectionchange'))
           })
-          await button('添加摘录').click()
+          await button('写心得').click()
           await page.locator('.book-note-dialog[open] textarea').fill(body)
           await button('保存摘录').click()
           await page.locator('.book-note-dialog[open]').waitFor({ state: 'hidden' })
@@ -234,18 +343,19 @@ async function run() {
         console.log('PDF 重复原句选取、复开、旧摘录消歧通过')
 
         // 窄窗从左边缘查找右栏，避免仅验证文字命中，却没有把命中带入视野。
-        const toolbar = page.locator('.pdf-toolbar')
-        const pdfButton = name => toolbar.getByRole('button', { name, exact: true })
-        const idle = () => page.locator('.pdf-paper[aria-busy="false"]').waitFor()
         await page.setViewportSize({ width: 830, height: 580 })
-        await toolbar.locator('.pdf-zoom').click()
+        await pdfButton('适合宽度').click()
         await page.waitForFunction(() => {
           const area = document.querySelector('.pdf-scroll')
           return Math.abs(area.clientWidth - 48 - area.querySelector('.pdf-paper').clientWidth) < 3
         })
         for (let i = 0; i < 4; i++) await pdfButton('放大').click()
         await idle()
-        assert.equal(await toolbar.locator('.pdf-zoom').innerText(), '140%')
+        assert.equal(await percentage.inputValue(), '140')
+        assert(await toolbar.locator('.pdf-zoom').evaluate(el => {
+          const field = el.getBoundingClientRect(), percent = el.querySelector('span').getBoundingClientRect()
+          return percent.top >= field.top && percent.bottom <= field.bottom && percent.right <= field.right
+        }), '窄窗缩放数值和百分号保持在同一个输入框内')
         await area.evaluate(el => { el.scrollLeft = 0 })
         const right = page.locator('.pdf-text-layer span').filter({ hasText: 'RIGHT COLUMN' })
         assert(await right.evaluate(el => el.getBoundingClientRect().right > el.closest('.pdf-scroll').getBoundingClientRect().right))
@@ -253,6 +363,10 @@ async function run() {
         const search = page.getByLabel('查找文档全文', { exact: true })
         await search.fill('RIGHT COLUMN')
         await search.press('Enter')
+        assert(await page.locator('.pdf-search-field').evaluate(el => {
+          const box = el.querySelector('input').getBoundingClientRect(), icon = el.querySelector('svg').getBoundingClientRect()
+          return icon.left >= box.left && icon.top >= box.top && icon.bottom <= box.bottom
+        }), '查找图标应与输入框同排，不能另占一行')
         await page.locator('.pdf-search').getByText('本页 1 / 1', { exact: true }).waitFor()
         const hit = page.locator('.pdf-highlights i').first()
         assert(await hit.evaluate(el => {
@@ -262,7 +376,8 @@ async function run() {
         }), '搜索命中的右栏文字需要完整进入视野')
         await search.press('Escape')
         assert(await area.evaluate(el => el === document.activeElement))
-        const rightEdge = await area.evaluate(el => el.scrollLeft)
+        const viewport = () => area.evaluate(el => ({ x: el.scrollLeft, y: el.scrollTop }))
+        const { x: rightEdge, y: hitTop } = await viewport()
         await page.keyboard.press('Alt+ArrowLeft')
         await page.waitForFunction(() => document.querySelector('.pdf-scroll').scrollLeft < 2)
         await idle()
@@ -283,21 +398,30 @@ async function run() {
         await page.locator('.book-pdf-selection').waitFor()
         await right.evaluate(el => getSelection().collapse(el.firstChild, 0))
         await page.locator('.book-pdf-selection').waitFor({ state: 'detached' })
-        assert(await toolbar.locator('.pdf-page-input').evaluate(el => {
-          const input = el.querySelector('input').getBoundingClientRect(), count = el.querySelector('span').getBoundingClientRect()
-          return count.left >= input.right && count.top < input.bottom
-        }), '窄窗下当前页与总页数保持在同一行')
-        await pdfButton('缩至 25%').click()
-        await idle()
-        assert.match(await page.locator('.pdf-hint').innerText(), /25%.*仍需上下滚动/)
-        await toolbar.locator('.pdf-zoom').click()
-        await idle()
-        assert.equal(await page.locator('.pdf-hint').count(), 0, '恢复宽度后不应残留最小比例提示')
-        await pdfButton('开启夜间反色').click()
-        assert.equal(await area.evaluate(el => getComputedStyle(el).colorScheme), 'dark')
-        await pdfButton('关闭夜间反色').click()
-        // 目标页未绘出时不能让侧栏沿用上次成功显示的页码。
-        await page.evaluate(() => {
+        await selectRight()
+        await button('解释选文').click()
+        await page.locator('.book-reader-assistant').waitFor()
+        await settledPage(1, 140)
+        assert.equal(await page.evaluate(() => getSelection().toString()), 'RIGHT COLUMN', '打开阅读助手后，同页重绘仍保留选区')
+        const rightVisible = () => right.evaluate(el => {
+          const rect = el.getBoundingClientRect(), area = el.closest('.pdf-scroll'), box = area.getBoundingClientRect()
+          return rect.left >= box.left && rect.right <= box.left + area.clientWidth &&
+            rect.top >= box.top && rect.bottom <= box.top + area.clientHeight
+        })
+        assert(await rightVisible(), '高倍缩放下展开解释选文时，右栏原句应完整留在视口内')
+        const assistant = page.locator('.book-reader-assistant')
+        assert.equal(await assistant.locator('blockquote').first().innerText(), 'RIGHT COLUMN')
+        assert(!await page.locator('.book-pdf-selection').isVisible(), '原文操作条不应继续遮挡 PDF 选区')
+        await assistant.getByRole('button', { name: '取消选文' }).click()
+        assert(await page.evaluate(() => getSelection().isCollapsed))
+        await page.locator('.book-reader-assistant header button[aria-label^="关闭"]').first().click()
+        await page.locator('.book-reader-assistant').waitFor({ state: 'hidden' })
+        await settledPage(1, 140)
+        assert(await rightVisible(), '收起助手后原句仍在视野内')
+        const afterAssistant = await viewport()
+        assert(Math.abs(afterAssistant.x - rightEdge) < 3, '助手开关不能丢失横向位置 ' + rightEdge + ' → ' + afterAssistant.x)
+        assert(Math.abs(afterAssistant.y - hitTop) < 3, '助手开关不能丢失纵向位置 ' + hitTop + ' → ' + afterAssistant.y)
+        const failNextPage = () => page.evaluate(() => {
           const getContext = HTMLCanvasElement.prototype.getContext
           HTMLCanvasElement.prototype.getContext = function (...args) {
             if (this.getAttribute('aria-label') === '原文第 2 页') {
@@ -307,27 +431,118 @@ async function run() {
             return getContext.apply(this, args)
           }
         })
+        // 刚移动到右栏便翻页，即使绘制失败也应能回到最后可读的同一栏。
+        await failNextPage()
+        const originPoint = await area.evaluate(el => {
+          el.scrollLeft = Math.round((el.scrollWidth - el.clientWidth) * 0.75)
+          el.scrollTop += 20
+          const point = { x: el.scrollLeft, y: el.scrollTop }
+          document.querySelector('.pdf-toolbar [aria-label="下一页"]').click()
+          return point
+        })
+        assert(originPoint.x > 100)
+        await button('返回上次可读页').click()
+        await settledPage(1, 140)
+        const recovered = await viewport()
+        assert(Math.abs(recovered.x - originPoint.x) < 3 && Math.abs(recovered.y - originPoint.y) < 3,
+          '绘制失败应还原原页的横纵位置 ' + JSON.stringify({ originPoint, recovered }))
+        assert(await page.evaluate(() => getSelection().isCollapsed), '明确取消的选区不能在助手收起时复活')
+        assert.equal(await page.locator('.book-pdf-selection').count(), 0)
+        // 右边界只能临时保留原中心。用户主动横向滚动后必须按新位置重排。
+        await button('阅读助手').click()
+        await page.locator('.book-reader-assistant').waitFor()
+        await settledPage(1, 140)
+        assert((await viewport()).x > 0)
+        await area.evaluate(el => { el.scrollLeft = 0 })
+        await button('阅读助手').click()
+        await page.locator('.book-reader-assistant').waitFor({ state: 'hidden' })
+        await settledPage(1, 140)
+        assert((await viewport()).x < 3, '主动横移到左边后关闭助手不应跳回右栏')
+        assert(await toolbar.locator('.pdf-page-input').evaluate(el => {
+          const input = el.querySelector('input').getBoundingClientRect(), count = el.querySelector('span').getBoundingClientRect()
+          return count.left >= input.right && count.top < input.bottom
+        }), '窄窗下当前页与总页数保持在同一行')
+        await pdfButton('缩至 25%').click()
+        await idle()
+        assert.match(await page.locator('.pdf-hint').innerText(), /25%.*仍需上下滚动/)
+        await pdfButton('适合宽度').click()
+        await idle()
+        assert.equal(await page.locator('.pdf-hint').count(), 0, '恢复宽度后不应残留最小比例提示')
+        await selectRight()
+        await area.click({ position: { x: 5, y: 50 } })
+        await page.locator('.book-pdf-selection').waitFor({ state: 'detached' })
+        assert(await page.evaluate(() => getSelection().isCollapsed), '点击页外空白应取消选文')
+        await pdfButton('开启夜间反色').click()
+        assert.equal(await area.evaluate(el => getComputedStyle(el).colorScheme), 'dark')
+        await pdfButton('关闭夜间反色').click()
+        // 目标页未绘出时不能让侧栏沿用上次成功显示的页码。
+        await failNextPage()
+        await selectRight()
         await pdfButton('下一页').click()
         await page.locator('.pdf-placeholder[role=alert]').waitFor()
-        await button('展开文档目录').click()
+        assert.equal(await page.locator('.book-pdf-selection').count(), 0, '换页失败也不能保留上一页的可操作选文')
+        await page.locator('.book-quick-nav').getByRole('button', { name: '目录', exact: true }).click()
         await page.locator('.book-nav-tabs').getByRole('button', { name: '书签' }).click()
         assert(await page.locator('.book-side-add').isDisabled())
+        assert(await page.locator('.book-reader-left').evaluate(el => {
+          const side = el.getBoundingClientRect(), tools = document.querySelector('.pdf-toolbar').getBoundingClientRect()
+          return side.right <= tools.left + 1
+        }), '文档导航和书签不能遮挡 PDF 工具条')
         assert.equal((await api(book)).bookmarks.length, 0)
         await button('收起书籍导航').click()
         await button('重试本页').click()
         await page.locator('.pdf-no-text').waitFor()
+        await settledPage(2, 100)
         await pdfButton('适合整页').click()
         await idle()
         assert(await area.evaluate(el => {
           const page = el.querySelector('.pdf-paper').getBoundingClientRect(), area = el.getBoundingClientRect()
           return page.height > 0 && page.top >= area.top && page.bottom <= area.top + el.clientHeight
         }), '无文字层页面也可以适合整页')
+        assert(await area.evaluate(el => {
+          const page = el.querySelector('.pdf-paper').getBoundingClientRect(), box = el.getBoundingClientRect()
+          return Math.abs((page.left + page.right) / 2 - box.left - el.clientWidth / 2) < 2 &&
+            Math.abs((page.top + page.bottom) / 2 - box.top - el.clientHeight / 2) < 2
+        }), '适合整页时纸面在文档视口内水平和垂直居中')
+        await button('标为已读').waitFor()
+        const fitted = Number(await percentage.inputValue())
+        const wholePage = () => page.waitForFunction(() => {
+          const el = document.querySelector('.pdf-scroll'), box = el.getBoundingClientRect()
+          const sheet = el.querySelector('.pdf-paper[aria-busy="false"]')?.getBoundingClientRect()
+          return sheet && sheet.height > 0 && sheet.top >= box.top && sheet.bottom <= box.top + el.clientHeight &&
+            el.scrollHeight <= el.clientHeight + 1 && document.querySelector('.book-finish-trigger')
+        })
+        const lookupPage = toolbar.getByLabel('当前页码', { exact: true })
+        await lookupPage.fill('1')
+        await lookupPage.press('Enter')
+        await settledPage(1)
+        await page.keyboard.press('Alt+ArrowLeft')
+        await settledPage(2, fitted)
+        assert.equal(await pdfButton('适合整页').getAttribute('aria-pressed'), 'true', '页码查阅返回应恢复整页适配')
+        await pdfButton('查找全文').click()
+        await wholePage()
+        assert(Number(await percentage.inputValue()) < fitted, '适合整页应让出查找栏实际占用的高度')
+        await page.locator('.book-quick-nav').getByRole('button', { name: '目录', exact: true }).click()
+        await page.locator('.book-reader-left').waitFor()
+        await settledPage(2)
+        await wholePage()
+        await button('收起书籍导航').click()
+        await settledPage(2)
+        await wholePage()
+        await button('关闭查找').click()
+        await settledPage(2, fitted)
+        await wholePage()
+        // 手动比例需保持用户选择。查找栏挤出页底时，不再提示已读。
+        await percentage.fill(String(fitted - 1))
+        await percentage.press('Enter')
+        await settledPage(2, fitted - 1)
         await button('标为已读').waitFor()
         await pdfButton('查找全文').click()
         await page.waitForFunction(() => {
           const el = document.querySelector('.pdf-scroll')
           return el.scrollHeight > el.clientHeight + 2 && !document.querySelector('.book-finish-trigger')
         })
+        assert.equal(Number(await percentage.inputValue()), fitted - 1)
         await button('关闭查找').click()
         await button('标为已读').waitFor()
         await page.setViewportSize({ width: 1366, height: 768 })

@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import {computed,nextTick,onUnmounted,ref} from 'vue'
+import {computed,nextTick,onUnmounted,ref,watch} from 'vue'
 import {normalize} from '../book_shelf'
 import {cycleDialogFocus} from '../shelf_layout'
-import {ChevronDown,Search,X} from 'lucide-vue-next'
+import {BookOpen,ChevronDown,Search,X} from 'lucide-vue-next'
 import {api,native} from '../api'
 import {droppedBookPaths} from '../book_drop'
 import type {Book,BookGroup} from '../book_types'
 import AppSelect from './AppSelect.vue'
 import BookGroupPicker from './BookGroupPicker.vue'
 const props=defineProps<{generation:string;groups:BookGroup[];categories:{value:string;label:string}[]}>()
-const emit=defineEmits<{changed:[];locate:[id:string];imported:[ids:string[]];error:[message:string]}>()
+const emit=defineEmits<{changed:[];locate:[id:string];read:[id:string];imported:[ids:string[]];error:[message:string]}>()
 interface Row {
   path:string;title:string;author:string;format:string;sha256:string;duplicate_path?:string;chapter_count:number
   status:'ready'|'missing_source'|'duplicate'|'error'|'encoding'|'batch_duplicate'|'imported'
@@ -20,7 +20,18 @@ const encodings=[{value:'utf-8',label:'UTF-8'},{value:'utf-8-sig',label:'UTF-8�
 const dialog=ref(false),choosing=ref(false),scope=ref(false),depth=ref(1),category=ref(''),targetGroups=ref<string[]>([])
 const rows=ref<Row[]>([]),checked=ref(new Set<string>()),paths=ref<string[]>([]),error=ref(''),notice=ref(''),progress=ref('')
 const scanId=ref(''),pending=ref(false),cancelled=ref(false),encodingPath=ref(''),working=computed(()=>choosing.value||pending.value||!!encodingPath.value)
-const sheet=ref<HTMLDialogElement>(),list=ref<HTMLElement>()
+const sheet=ref<HTMLDialogElement>(),list=ref<HTMLElement>(),heading=ref<HTMLHeadingElement>()
+// 扫描与保存会替换整段预览。只修复因此丢失的焦点，不抢走当前操作，也不默认确认一批书。
+watch(working,async active=>{
+  if(active)return
+  await nextTick()
+  const panel=sheet.value,focus=document.activeElement
+  if(!panel?.open||working.value)return
+  if(focus?.isConnected&&focus!==document.body&&focus!==panel&&focus!==heading.value)return
+  const primary=rows.value.length===1?panel.querySelector<HTMLButtonElement>('.import-read:enabled,.import-confirm:enabled'):null
+  const target=primary||heading.value
+  target?.focus({preventScroll:true})
+},{flush:'post'})
 const query=ref(''),expanded=ref('')
 
 type Subset='all'|'issues'|'duplicates'|'ready'|'imported'
@@ -62,7 +73,7 @@ function summary(r:Row){
   if(r.status==='duplicate')return r.in_trash?'已在回收站':'已在书架中'
   if(r.status==='batch_duplicate')return r.duplicate_path?'与「'+filename(r.duplicate_path)+'」内容相同':'与本批其他文件内容相同'
   if(r.status==='error'||r.status==='encoding')return r.error
-  return [r.status==='imported'?'已导入':'',r.author,r.chapter_count?r.chapter_count+' 章':'',(r.encoding==='utf-8-sig'?'UTF-8':r.encoding.toUpperCase()),!r.author&&!r.chapter_count&&!r.encoding?filename(r.path):''].filter(Boolean).join(' · ')
+  return [r.status==='imported'?'已导入':'',r.author,r.chapter_count?r.chapter_count+(r.format==='pdf'?' 页':' 章'):'',(r.encoding==='utf-8-sig'?'UTF-8':r.encoding.toUpperCase()),!r.author&&!r.chapter_count&&!r.encoding?filename(r.path):''].filter(Boolean).join(' · ')
 }
 const imported=computed(()=>rows.value.flatMap(row=>row.status==='imported'&&row.book?[row.book.id]:[]))
 const fail=(e:unknown)=>e instanceof Error?e.message:'操作未完成，请重试。'
@@ -205,7 +216,7 @@ defineExpose({start,dialog,working,close,depths})
   <dialog v-if="dialog" ref="sheet" class="shelf-import" :class="{bulk:rows.length>6}" aria-label="导入书籍预览" aria-modal="true"
     @cancel.prevent="close" @keydown.tab="cycleDialogFocus">
     <header>
-      <h2>{{scope?'选择扫描范围':'导入书籍'}}</h2>
+      <h2 ref="heading" tabindex="-1">{{scope?'选择扫描范围':'导入书籍'}}</h2>
       <span>{{scope?'将一起扫描文件夹和拖入的文件':'只导入副本，原文件保持不变。扫描预览仅本次会话可用，不进入备份。'}}</span>
       <button class="quiet" aria-label="关闭导入" :disabled="working" @click="close"><X/></button>
     </header>
@@ -249,6 +260,8 @@ defineExpose({start,dialog,working,close,depths})
               </span>
             </label>
             <span class="file-format">{{r.format?.toUpperCase()}}</span>
+            <button v-if="r.status==='imported'&&r.book?.id" class="quiet action import-read" :disabled="working"
+              :aria-label="'开始阅读 '+r.title" @click="emit('read',r.book.id);close()"><BookOpen/>开始阅读</button>
             <button v-if="r.status==='missing_source'" class="quiet action" :disabled="working" @click="expanded=r.path">补回原件</button>
             <button v-if="r.status==='duplicate'&&(r.duplicate_id||r.book)" class="quiet action" :disabled="working"
               @click="emit('locate',r.duplicate_id||r.book!.id);close()">{{r.in_trash?'去回收站恢复':'定位已有书籍'}}</button>
@@ -283,7 +296,7 @@ defineExpose({start,dialog,working,close,depths})
         <button :disabled="working" @click="close">{{imported.length?'完成':'取消'}}</button>
         <button v-if="scope" class="primary" :disabled="working" @click="scan(true)">扫描并导入</button>
         <button v-else-if="checked.size>visibleCount" class="primary" :disabled="working" @click="query='';show('ready')">核对已选 {{checked.size}} 本</button>
-        <button v-else-if="checked.size" class="primary" :disabled="working" @click="save">导入 {{checked.size}} 本</button>
+        <button v-else-if="checked.size" class="primary import-confirm" :disabled="working" @click="save">导入 {{checked.size}} 本</button>
       </footer>
     </template>
   </dialog>
@@ -292,14 +305,26 @@ defineExpose({start,dialog,working,close,depths})
 .shelf-import{
   color:var(--ui-ink);background:var(--ui-control);padding:0;margin:auto;
   width:min(800px,calc(100vw - 36px));max-width:none;max-height:min(740px,calc(100dvh - 36px));
-  overflow:hidden;border:1px solid var(--ui-line);border-radius:12px;box-shadow:0 16px 52px #0002;font-size:14px
+  overflow:hidden;border:1px solid var(--ui-line);border-radius:12px;box-shadow:0 16px 52px #0002;
+  font:inherit;font-size:calc(14px * var(--font-scale,1));line-height:1.5
 }
 .shelf-import.bulk{height:min(740px,calc(100dvh - 36px))}
+.shelf-import button{
+  font:inherit;cursor:pointer;color:var(--ui-ink);padding:5px 12px;border-radius:7px;white-space:nowrap;
+  background:var(--ui-control);border:1px solid var(--ui-line)
+}
+.shelf-import button:enabled:hover{background:var(--ui-hover)}
+.shelf-import button:disabled{opacity:.55;cursor:default}
+.shelf-import button.primary{background:var(--ui-accent);border-color:var(--ui-accent);color:var(--ui-on-accent,#fff)}
+.shelf-import button.primary:enabled:hover{background:color-mix(in srgb,var(--ui-accent) 91%,black)}
+.shelf-import button:focus-visible{outline:2px solid var(--ui-focus,var(--ui-accent));outline-offset:1px}
+.shelf-import svg{width:16px;height:16px;flex:none}
+.shelf-import .books-grow{flex:1}
 .shelf-import label{flex-direction:row;letter-spacing:normal;font-size:inherit;margin:0}
 .shelf-import[open]{display:flex;flex-direction:column}
 .shelf-import::backdrop{background:#10181566}
 .shelf-import>:is(header,footer){display:flex;gap:10px;align-items:center;flex:none;padding:15px 22px}
-.shelf-import header h2{font-size:18px;margin:0}
+.shelf-import header h2{font:600 1.4em/1.4 var(--ink-serif);margin:0;flex:none}
 .shelf-import header>span,.shelf-import footer>span,.shelf-import>p,.import-state{color:var(--ui-muted);font-size:13px}
 .shelf-import>p{margin:0 22px 8px;max-height:50px;overflow:auto;overflow-wrap:anywhere}
 .shelf-import footer{border-top:1px solid var(--ui-line)}
@@ -308,6 +333,7 @@ defineExpose({start,dialog,working,close,depths})
 .shelf-import button.quiet:hover{background:var(--ui-hover)}
 .shelf-import header button{margin-left:auto}
 .shelf-import button.action{color:var(--ui-accent)}
+.shelf-import button.import-read{font-weight:600;background:color-mix(in srgb,var(--ui-accent) 8%,transparent)}
 .import-state{display:flex;min-height:114px;justify-content:center;align-items:center;gap:12px}
 .import-target{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:0 22px 14px;gap:20px}
 .import-target>div{display:flex;gap:12px;align-items:center;white-space:nowrap;font-size:13px;color:var(--ui-muted)}

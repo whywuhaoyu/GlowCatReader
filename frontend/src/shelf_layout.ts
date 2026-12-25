@@ -17,12 +17,13 @@ function viewport(gallery:HTMLElement){
   return {container,top:Math.max(bounds.top,pinned?.getBoundingClientRect().bottom??0),bottom:bounds.bottom}
 }
 
-function leadingItem(gallery:HTMLElement){
+export function leadingItem(gallery:HTMLElement,exceptBook?:string){
   const {container,top,bottom}=viewport(gallery)
   if(container.scrollTop<=1)return
   const cards=gallery.querySelectorAll<HTMLElement>('[data-book],[data-comic]')
   for(let index=0;index<cards.length;index++){
     const card=cards[index]
+    if(exceptBook&&card.dataset.book===exceptBook)continue
     const rect=card.getBoundingClientRect()
     if(rect.top>=bottom)break
     if(rect.bottom-top>Math.min(54,rect.height/2))return card.dataset.book??card.dataset.comic
@@ -67,30 +68,50 @@ export function useShelfLayout(section:'shelf'|'comics'){
   const width=ref(0)
   watch(gallery,(node,_,onCleanup)=>{
     if(!node){width.value=0;return}
+    // 从阅读器返回时先取得列数，首屏定位不必等到下一帧的 ResizeObserver。
+    if(!comics){
+      const style=getComputedStyle(node)
+      width.value=Math.max(0,node.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight))
+    }
     const observer=new ResizeObserver(([entry])=>{width.value=entry.contentRect.width})
     observer.observe(node)
     onCleanup(()=>observer.disconnect())
   },{flush:'post'})
-  const gap=computed(()=>width.value<650?14:width.value<940?18:24)
+  const gap=computed(()=>{
+    if(comics)return width.value<650?14:width.value<940?18:24
+    // 书架按实际内容区排版，展开分类或调整系统缩放后自动重算。
+    if(view.value==='cover')return Math.max(14,Math.min(28,Math.round(width.value*.02)))
+    return Math.max(14,Math.min(34,Math.round(width.value*.024)))
+  })
   const fit=(min:number)=>Math.max(1,Math.floor((width.value+gap.value)/(min+gap.value)))
   const columns=computed(()=>{
     if(!width.value)return 0
     const requested=Number(density.value)
     if(requested)return Math.min(requested,fit(114))
-    return fit(density.value==='compact'?128:density.value==='spacious'?202:154)
+    // 纯封面省去书名与进度行，同宽可多排一册。手选列数、漫画布局保持原规则。
+    if(!comics&&view.value==='cover'){
+      const standard=width.value<860?118:126
+      return fit(density.value==='compact'?114:density.value==='spacious'?178:standard)
+    }
+    const standard=comics?154:width.value<860?136:143
+    return fit(density.value==='compact'?128:density.value==='spacious'?202:standard)
   })
   const gridStyle=computed(()=>({
     '--shelf-columns':columns.value||1,
     '--shelf-gap':gap.value+'px'
   }))
-  watch([view,density],async()=>{
+  // 书架由 useBookShelfWindow 在新行挂载后恢复位置，避免两个滚动操作相互覆盖。
+  if(comics)watch([view,density],async()=>{
     const id=gallery.value&&leadingItem(gallery.value)
     if(!id)return
     await nextTick()
     if(gallery.value)revealItem(gallery.value,id,'start')
   })
   // 只跟踪由键盘打开的条目，鼠标返回时不常驻焦点框或悬浮工具。
-  const controls=comics?['.cm-cover','.cm-name']:['.books-cover','.books-item-title>button:not(.books-edit)','tr[data-book]']
+  const controls=comics?['.cm-cover','.cm-name']:[
+    '.books-cover','.books-item-title>button:not(.books-edit)','tr[data-book]',
+    '.shelf-row-read','.shelf-row-detail','.shelf-cover-detail'
+  ]
   const control=(el:Element)=>controls.find(selector=>el.matches(selector))
   const target=(row:HTMLElement,selector:string)=>row.matches(selector)?row:row.querySelector<HTMLElement>(selector)
   let previous:string|undefined
@@ -98,11 +119,12 @@ export function useShelfLayout(section:'shelf'|'comics'){
     const el=document.activeElement
     previous=el&&gallery.value?.contains(el)&&el.matches(':focus-visible')?control(el):undefined
   }
-  function restoreFocus(row?:HTMLElement|null){
+  function restoreFocus(row?:HTMLElement|null,fallback?:HTMLElement){
     const selector=previous
     previous=undefined
-    if(!selector||!row||document.activeElement!==document.body)return
-    target(row,selector)?.focus({preventScroll:true})
+    if(!selector||document.activeElement!==document.body)return
+    const control=row?target(row,selector):fallback
+    control?.focus({preventScroll:true})
   }
 
   function moveByKey(e:KeyboardEvent){
@@ -143,7 +165,7 @@ export function useShelfLayout(section:'shelf'|'comics'){
     if(box.top<top||box.height>bottom-top)container.scrollTop+=box.top-top-3
     else if(box.bottom>bottom)container.scrollTop+=box.bottom-bottom+3
   }
-  return {view,density,gallery,columns,gridStyle,moveByKey,rememberFocus,restoreFocus}
+  return {view,density,gallery,columns,gridStyle,control,moveByKey,rememberFocus,restoreFocus}
 }
 
 export function cycleDialogFocus(e:KeyboardEvent){

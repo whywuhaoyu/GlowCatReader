@@ -11,6 +11,8 @@ const busy=ref(false),error=ref(''),notice=ref('')
 const discard=ref<HTMLDialogElement>(),keyDialog=ref<HTMLDialogElement>()
 const changedAddress=computed(()=>!!saved.value?.has_key&&config.value.base_url!==saved.value.base_url)
 const statusError=ref('')
+// 两个工作区读写同一份配置，切换用途只更换发送范围说明。
+const purpose=ref<'reading'|'writing'>('reading')
 let pendingLeave:(()=>void)|undefined
 const unsaved=computed(()=>!!saved.value&&(!!secret.value||saved.value.provider!==config.value.provider||
   saved.value.base_url!==config.value.base_url||saved.value.model!==config.value.model))
@@ -112,10 +114,20 @@ defineExpose({unsaved,busy,requestLeave})
 <template>
   <section class="assistant-settings" aria-label="阅读助手模型">
     <template v-if="saved">
+      <div class="purpose-choice" role="group" aria-label="查看助手的发送范围">
+        <button :aria-pressed="purpose==='reading'" @click="purpose='reading'">阅读助手</button>
+        <button :aria-pressed="purpose==='writing'" @click="purpose='writing'">写作助手</button>
+      </div>
+      <div class="privacy">
+        <strong>阅读与写作共用一套模型配置</strong>
+        <p v-if="purpose==='reading'">使用在线模型时，会发送指定范围内的书籍片段、问题和必要对话。</p>
+        <p v-else>使用在线模型时，会发送作品设定、相关人物、必要前情和本章正文。</p>
+      </div>
       <header class="current-service">
         <div role="status">
           <strong>已保存 · {{saved.provider==='external'?'在线模型':'本机模型'}}</strong>
-          <span>{{status?.model.name||'尚未配置模型'}} · {{status?phaseLabel:'状态未知'}}</span>
+          <span class="phase" :class="{ready:status?.phase==='ready'}">{{status?phaseLabel:'状态未知'}}</span>
+          <span class="model-name">{{status?.model.name||'尚未配置模型'}}</span>
         </div>
         <div class="row">
           <button class="compact" aria-label="刷新状态" title="刷新状态" :disabled="busy" @click="readStatus"><RefreshCw/></button>
@@ -132,18 +144,27 @@ defineExpose({unsaved,busy,requestLeave})
           <button :class="{active:config.provider==='external'}" :aria-pressed="config.provider==='external'" :disabled="busy" @click="config.provider='external'">在线模型</button>
         </div>
       </div>
-      <p v-if="config.provider==='local'" class="explanation">使用本机已配置的 Ollama 模型，无需填写在线接口。</p>
+      <p v-if="config.provider==='local'" class="explanation local-info">使用本机已配置的 Ollama 模型，无需填写在线接口。</p>
       <div v-else class="fields">
-        <label><span>接口地址</span><input v-model.trim="config.base_url" :disabled="busy" type="url" maxlength="2048" placeholder="https://example.com/v1" autocomplete="off"></label>
-        <label><span>模型名称</span><input v-model.trim="config.model" :disabled="busy" type="text" maxlength="200" placeholder="填写服务支持的模型名称" autocomplete="off"></label>
-        <label><span>访问密钥</span><input v-model="secret" :disabled="busy" type="password" :placeholder="config.has_key?'已设置，留空保留现有密钥':'尚未设置，填写访问密钥'" autocomplete="new-password"></label>
-        <div class="field-tip">
+        <label><span>接口地址</span><input v-model.trim="config.base_url" :disabled="busy" type="url" maxlength="2048" placeholder="填写兼容聊天补全协议的接口地址" autocomplete="off" spellcheck="false"></label>
+        <label><span>模型名称</span><input v-model.trim="config.model" :disabled="busy" type="text" maxlength="200" placeholder="填写服务支持的模型名称" autocomplete="off" spellcheck="false"></label>
+        <label><span>访问密钥</span><input v-model="secret" :disabled="busy" type="password" autocomplete="new-password" aria-describedby="assistant-key-info"></label>
+        <div id="assistant-key-info" class="field-tip">
           <small v-if="changedAddress&&!secret" class="key-warning" role="status">接口地址已更改。留空会沿用现有密钥，请先核实新地址。</small>
-          <small v-else>使用兼容聊天补全协议的接口。密钥保存在 Windows 凭据管理器，不随书库备份。</small>
-          <button v-if="config.has_key" class="link" :disabled="busy||unsaved||transitioning" @click="keyDialog?.showModal()">删除密钥</button>
+          <small v-else-if="config.has_key">已保存密钥，留空即可保留。输入新密钥后保存会替换旧密钥。</small>
+          <small v-else-if="saved.provider==='local'&&!secret">如本机已有密钥，留空会继续使用。请先核实接口地址。</small>
+          <small v-else>密钥保存在 Windows 凭据管理器，不随书库备份。</small>
         </div>
       </div>
-      <p class="privacy">阅读和写作共用本程序的设置。在线模型会收到选定的片段和必要对话。首次发送、配置变更或恢复书库后，请重新确认范围。</p>
+      <details class="advanced-models">
+        <summary>高级设置</summary>
+        <div class="advanced-body">
+          <strong>在线发送与授权</strong>
+          <p>首次发送、配置变更或恢复书库后，需要重新确认发送范围。较长内容可能分段发送，产生多次调用和费用。</p>
+          <p>非本机接口须使用 HTTPS。密钥由 Windows 凭据管理器保管，不随书库备份。</p>
+          <button v-if="config.provider==='external'&&config.has_key" class="link" :disabled="busy||unsaved||transitioning" @click="keyDialog?.showModal()">删除密钥</button>
+        </div>
+      </details>
       <footer class="model-actions">
         <p v-if="error" role="alert" class="save-error">{{error}}</p>
         <p v-else-if="notice" role="status">{{notice}}</p>
@@ -181,39 +202,67 @@ defineExpose({unsaved,busy,requestLeave})
 <style scoped>
 .assistant-settings{min-width:0;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
 .assistant-settings strong{font-weight:600}
-.current-service,.provider-choice,.model-actions,.field-tip,.load-failure{
+.purpose-choice{display:flex;gap:26px;border-bottom:1px solid var(--ui-line)}
+.purpose-choice button{
+  border:0;border-bottom:2px solid transparent;border-radius:0;background:none;
+  padding:4px 1px 10px;margin-bottom:-1px;font-size:15px;color:var(--ui-muted)
+}
+.purpose-choice button[aria-pressed=true]{color:var(--ui-accent);border-bottom-color:currentColor;font-weight:600}
+.privacy{margin:17px 0;padding:12px 16px;background:var(--folio-paper);border-left:2px solid var(--ui-accent)}
+.privacy strong{color:var(--ui-accent)}
+.privacy p{margin-top:3px;color:var(--ui-muted)}
+.current-service,.provider-choice,.model-actions,.load-failure{
   display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap
 }
-.current-service{padding:14px 0 8px}
-.current-service>[role=status]{display:flex;gap:4px 12px;align-items:baseline;flex:1;min-width:130px;flex-wrap:wrap}
-.current-service span,.explanation,.field-tip,.privacy,.model-actions p{font-size:13px;color:var(--ui-muted)}
-.field-tip .key-warning{font-weight:600;color:var(--ui-ink)}
+.current-service{padding-block:1px 5px}
+.current-service>[role=status]{display:flex;gap:3px 14px;align-items:baseline;flex:1;min-width:160px;flex-wrap:wrap}
+.current-service .model-name{flex-basis:100%}
+.current-service span,.assistant-settings .explanation,.privacy p,.advanced-body,.model-actions p{font-size:13px;color:var(--ui-muted)}
+.phase::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;vertical-align:2px;margin-right:5px}
+.current-service .phase.ready{color:var(--ui-accent)}
 .provider-choice{justify-content:flex-start;margin:16px 0 12px;padding-top:16px;border-top:1px solid var(--ui-line)}
 .provider-choice strong{width:72px}
 .provider-choice .switcher{gap:4px}
 .provider-choice .switcher button{padding:6px 14px}
-.fields{display:grid;gap:12px}
+.provider-choice .switcher button.active{font-weight:600}
+.assistant-settings .local-info{margin-left:88px}
+.fields{display:grid;gap:12px;max-width:660px}
 .assistant-settings .fields label{grid-template-columns:72px minmax(0,1fr);align-items:center;gap:16px}
-.fields input{height:37px;scroll-margin-block:14px 78px}
-.field-tip{padding-left:88px;gap:6px 10px}
-.field-tip small{flex:1}
-.field-tip button{font-size:13px}
-.privacy{padding:16px 0;max-width:64em}
-.model-actions{position:sticky;bottom:0;background:var(--ui-page);border-top:1px solid var(--ui-line);padding:12px 0;justify-content:flex-end}
+.fields input{height:38px;scroll-margin-block:14px 78px}
+.field-tip{margin-left:88px}
+.field-tip .key-warning{font-weight:600;color:var(--folio-rust)}
+.advanced-models{margin-top:18px;border-top:1px solid var(--ui-line)}
+.advanced-models summary{cursor:pointer;width:fit-content;font-weight:500;padding:12px 0;scroll-margin-bottom:78px}
+.advanced-models summary:hover{color:var(--ui-accent)}
+.advanced-models summary:focus-visible{outline:2px solid var(--ui-focus);outline-offset:1px}
+.advanced-body{display:grid;justify-items:start;gap:7px;padding:0 0 16px 18px}
+.advanced-body strong{color:var(--ui-ink)}
+.advanced-body .link{color:var(--danger);scroll-margin-bottom:78px}
+.model-actions{position:sticky;bottom:0;background:var(--ui-page);border-top:1px solid var(--ui-line);padding:13px 0;justify-content:flex-end}
 .model-window .model-actions{background:var(--ui-control)}
-.model-actions p{margin-right:auto;flex:1;min-width:160px;max-height:16vh;overflow:auto}
-.model-actions p.save-error,.save-error{color:#b33e31}
-:root[data-theme=dark] .assistant-settings .save-error{color:#ff9a89}
+.model-window .purpose-choice{padding-top:13px}
+.model-actions p{margin-right:auto;flex:1;min-width:140px;max-height:16vh;overflow:auto}
+.model-actions p.save-error,.save-error{color:var(--danger)}
 .load-failure,.loading{padding:26px 0}
-.discard-models{width:min(430px,calc(100vw - 44px));padding:22px;border-radius:10px;border:1px solid var(--ui-line);background:var(--ui-control);color:var(--ui-ink);box-shadow:0 16px 52px #101b2324}
-.discard-models::backdrop{background:rgb(12 20 18 / 27%)}
-.discard-models h2{font-size:17px;padding:0}
+.discard-models{
+  margin:auto;width:min(430px,calc(100vw - 44px));padding:22px;border-radius:8px;
+  border:1px solid var(--ui-line);background:var(--ui-control);color:var(--ui-ink);box-shadow:0 16px 52px #101b2324
+}
+.discard-models::backdrop{background:var(--folio-scrim)}
+.discard-models h2{font:600 19px/1.5 var(--ink-serif);padding:0}
 .discard-models p{margin:12px 0 20px;color:var(--ui-muted)}
-.discard-models .row{justify-content:flex-end}
+.discard-models .row{justify-content:flex-end;flex-wrap:wrap}
 @media(max-height:700px){
-  .provider-choice{margin:10px 0;padding-top:10px}
+  .purpose-choice button{padding-block:1px 7px}
+  .provider-choice{margin:9px 0;padding-top:9px}
   .fields{gap:8px}
-  .privacy{padding:10px 0}
-  .current-service,.model-actions{padding-block:8px}
+  .fields input{height:34px}
+  .privacy{margin:10px 0;padding:8px 12px}
+  .advanced-models{margin-top:10px}
+  .advanced-models summary,.model-actions{padding-block:9px}
+}
+@media(max-width:660px){
+  .assistant-settings .fields label{grid-template-columns:1fr;gap:5px}
+  .field-tip,.assistant-settings .local-info{margin-left:0}
 }
 </style>

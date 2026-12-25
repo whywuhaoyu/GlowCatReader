@@ -1,6 +1,6 @@
 import {computed,nextTick,ref,watch,type ComputedRef} from 'vue'
 import type {Book} from './book_types'
-import {useShelfLayout} from './shelf_layout'
+import {leadingItem,revealItem,useShelfLayout} from './shelf_layout'
 
 /** 选择、排序、拖放仍然用整份结果。这里只截取完整的行，前后各多保留两行。 */
 export function useBookShelfWindow(books:ComputedRef<Book[]>){
@@ -68,11 +68,17 @@ export function useBookShelfWindow(books:ComputedRef<Book[]>){
     cleanup(()=>observer.disconnect())
   },{flush:'post'})
   watch([view,density,across],async()=>{
-    if(!enabled.value||!gallery.value)return
-    const focus=document.activeElement?.closest<HTMLElement>('[data-book]')?.dataset.book
-    const id=focus||books.value[leading.value]?.id
+    const el=gallery.value
+    if(!el)return
+    // 以真正露出的第一本书为准。缓冲区和只剩几像素的上一行都不应成为新视图的起点。
+    const focused=el.querySelector<HTMLElement>('[data-book]:focus-visible,[data-book] :focus-visible')
+    const id=focused?.closest<HTMLElement>('[data-book]')?.dataset.book||leadingItem(el)
+    if(!id)return
+    const ticket=++pending
     await nextTick()
-    if(id)await position(books.value.findIndex(b=>b.id===id))
+    if(ticket!==pending||!gallery.value)return
+    if(enabled.value)await position(books.value.findIndex(b=>b.id===id))
+    else revealItem(gallery.value,id,'start')
   })
   async function mountBook(id:string){
     if(!enabled.value)return
@@ -86,7 +92,7 @@ export function useBookShelfWindow(books:ComputedRef<Book[]>){
       layout.moveByKey(event)
       return
     }
-    const selector=['.books-cover','.books-item-title>button:not(.books-edit)','tr[data-book]'].find(s=>el.matches(s))
+    const selector=layout.control(el)
     if(!selector)return
     event.preventDefault()
     const i=event.key==='Home'?0:books.value.length-1

@@ -1,0 +1,27 @@
+<script setup lang="ts">
+import { ArrowLeft, Bookmark, Ellipsis, List, Search } from 'lucide-vue-next'
+
+defineProps<{title:string; backLabel:string; canReturn:boolean; searchReturn:boolean; returnTitle:string; busy:boolean; marked:boolean}>()
+defineEmits<{back:[]; return:[]; browse:[panel:'toc'|'bookmarks'|'search']; settings:[]; tools:[]}>()
+</script>
+
+<template>
+  <div class="book-resting-tools">
+    <button class="book-resting-title" :title="backLabel+' · '+title" :aria-label="backLabel+' · '+title" @click="$emit('back')">
+      <ArrowLeft/><span>{{backLabel}}</span><b>{{title}}</b>
+    </button>
+    <nav class="book-margin-tools" aria-label="页边工具">
+      <button v-if="canReturn" class="book-margin-return" :aria-label="searchReturn?'回到查找前':'回到查阅前的位置'"
+        :title="returnTitle"
+        :disabled="busy" @click="$emit('return')"><ArrowLeft/><span>{{searchReturn?'查找前':'原处'}}</span></button>
+      <button aria-label="打开目录" title="目录、书签、摘录与笔记" @click="$emit('browse','toc')"><List/><span>目录</span></button>
+      <button aria-label="书中搜索" title="搜索正文（Ctrl + F）" @click="$emit('browse','search')"><Search/><span>搜索</span></button>
+      <button aria-label="查看书签" :title="marked?'查看书签 · 当前位置已加书签':'查看或添加书签'"
+        @click="$emit('browse','bookmarks')"><Bookmark :fill="marked?'currentColor':'none'"/><span>书签</span></button>
+      <button aria-label="阅读排版" title="阅读排版" @click="$emit('settings')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <path d="M2 5h13M8.5 5v15M13 11h9m-4.5 0v9"/>
+        </svg><span>排版</span></button>
+      <button aria-label="展开阅读工具" title="展开阅读工具，按 Esc 收起" @click="$emit('tools')"><Ellipsis/></button>
+    </nav>
+  </div>
+</template>

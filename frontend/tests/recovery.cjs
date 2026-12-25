@@ -40,7 +40,7 @@ async function test() {
     })
     const button = name => page.getByRole('button', { name, exact: true }).first()
     const click = name => button(name).click()
-    const ready = () => page.locator('.nav-rail [aria-label="书架"]:enabled').waitFor()
+    const ready = () => page.locator('.folio-masthead').getByRole('button',{name:'书架',exact:true,disabled:false}).waitFor()
     const card = book => page.locator('.books-item[data-book="' + book + '"]')
     const open = () => card(id).locator('.books-cover').click()
     const back = async () => {
@@ -58,26 +58,33 @@ async function test() {
     await ready()
     assert.deepEqual((await api('/preferences')).items[markers], legacy)
     const dirty = { [id]: ['later', 'paused'] }
+    const oldLocation = { project: 'old-work', chapter: 'old-chapter', caret: 51, scroll: 92 }
+    const legacyKey = 'inkdesk.writing.location.' + boot.generation
+    await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [legacyKey, oldLocation])
     await page.evaluate(([k, v, generation]) => {
       localStorage.setItem(k, JSON.stringify(v))
       localStorage.setItem('inkdesk.preferences.owner.v1', JSON.stringify({ generation, dirty: [k] }))
     }, [markers, dirty, boot.generation])
     await page.reload()
     await ready()
-    assert.deepEqual((await api('/preferences')).items[markers], dirty)
+    const migrated = (await api('/preferences')).items
+    assert.deepEqual(migrated[markers], dirty)
+    assert.equal(migrated['inkdesk.writing.location'], undefined)
+    assert.deepEqual(await page.evaluate(k => JSON.parse(localStorage.getItem(k)), legacyKey), oldLocation)
     await click('书架')
     let writes = 0
     page.on('request', request => {
       if (request.method() === 'POST' && request.url().endsWith(path + '/state')) writes++
     })
     // 字体列表单独失败时仍能打开正文，回退与重读由 reader_reliability.cjs 验证。
-    for (const endpoint of [path, '/books/settings?**', '/books/settings', path + '/chapters/7']) {
+    // 开书时按书号一次读取全局排版和本书覆盖项。
+    for (const endpoint of [path, '/books/settings?**', path + '/chapters/7']) {
       const pattern = '**/api' + endpoint
       const fail = route => route.fulfill({ status: 503, json: { detail: '模拟读取中断' } })
       await page.route(pattern, fail)
       const previous = await get()
       await open()
-      await page.locator('.book-reader .books-alert').waitFor()
+      await page.locator('.book-reader .books-alert').filter({ hasText: '模拟读取中断' }).waitFor()
       await page.waitForTimeout(2100)
       await page.unroute(pattern, fail)
       await back()
@@ -205,6 +212,7 @@ async function test() {
     await entry.getByRole('button', { name: '继续写作' }).click()
     await page.locator('.ink-sections summary').click()
     await click('故事方向')
+    if (!await page.locator('.ink-reference-tabs').isVisible()) await click('切换写作资料')
     await page.locator('.ink-reference-tabs').getByRole('button', { name: '助手', exact: true }).click()
     await click('预览并编辑准备候选')
     const dialog = page.locator('.writing-dialog[role=dialog]')

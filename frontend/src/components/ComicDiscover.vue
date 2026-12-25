@@ -156,6 +156,7 @@ function prior(){
 }
 const previewDialog=ref<HTMLDialogElement>(),volumeDialog=ref<HTMLDialogElement>(),entry=ref<Result>()
 const preview=ref<{chapters:number;first:string;pages:number;cover:string}>()
+const failedPreview=ref(false)
 const details=ref<{format:string;size:number}>()
 const size=(bytes?:number)=>bytes?(bytes/1048576).toFixed(1)+' MB':'原站未标明大小'
 const state=(item:Result)=>item.comic_id?((props.library?.find(c=>c.id===item.comic_id)?.trashed??item.trashed)?'去回收站':'查看章节'):
@@ -163,6 +164,7 @@ const state=(item:Result)=>item.comic_id?((props.library?.find(c=>c.id===item.co
 const previewOnly=(item:Result)=>!item.comic_id&&!['folder','file'].includes(item.mode)
 async function look(item:Result){
   entry.value=item
+  failedPreview.value=false
   preview.value=await api(base+'/preview',{source:item.source,item})
   await nextTick();previewDialog.value?.showModal()
 }
@@ -206,7 +208,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
 
 <template>
 <section class="ui online-page discover" ref="pane">
-  <header class="online-head"><h1>发现漫画</h1><small></small>
+  <header class="online-head"><h1>发现漫画</h1><small>已启用 {{active.length}} 个来源</small>
     <button @click="emit('edit')"><Link2/>添加文件直链</button>
     <button @click="emit('manage')"><SlidersHorizontal/>管理来源</button>
   </header>
@@ -254,8 +256,8 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
   <template v-else>
     <div v-if="pending.length||Object.keys(errors).length" class="load-status" role="status">
       <small v-if="pending.length">正在读取 {{pending.length}} 个来源…</small>
-      <div v-for="(err,id) in errors" :key="id"><small>{{source(id)?.name}} · {{err}}</small>
-        <button class="online-link" :disabled="!!pending.length" @click="find(false,folder,id)">重试</button></div>
+      <div v-for="(err,id) in errors" :key="id"><small class="online-warning">{{source(id)?.name}} · {{err}}</small>
+        <button class="online-link" :disabled="!!pending.length" :title="'仅重试 '+(source(id)?.name||'该来源')" @click="find(false,folder,id)">重试</button></div>
     </div>
     <div v-if="folder" class="online-actions"><button @click="prior"><ArrowLeft/>返回</button>{{folderTitle}}</div>
     <section v-if="shown.length||searching" class="discovery-block">
@@ -267,14 +269,15 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
           {{source(id)?.name}} · 全部 {{count}} 部<ChevronRight/>
         </button>
       </div>
-      <div class="discover-grid">
+      <div class="discover-grid comic-results">
         <article v-for="r in highlights.preview" :key="r.source+' '+r.url">
           <button class="mini-cover" :aria-label="previewOnly(r)?'预览《'+r.title+'》':'查看 '+r.title" @click="run(()=>previewOnly(r)?look(r):open(r))" :disabled="busy">
-            <img v-if="r.cover" :src="r.cover" loading="lazy" alt=""/>
-            <FolderOpen v-else-if="r.mode==='folder'"/><BookOpen v-else/>
+            <img v-if="r.cover" :key="r.cover" :src="r.cover" loading="lazy" alt="" @error="($event.target as HTMLImageElement).hidden=true"/>
+            <FolderOpen v-if="r.mode==='folder'"/><BookOpen v-else/>
           </button>
           <div class="result-text">
-            <strong :title="r.title">{{r.title}}</strong>
+            <h3 :title="r.title">{{r.title}}</h3>
+            <small class="access-kind">{{r.mode==='folder'?'目录':r.mode==='file'?'整卷 · 下载前核对授权':source(r.source)?.allow_download?'光猫直读 · 支持离线':'光猫直读 · 仅在线'}}</small>
             <small :title="r.author">{{r.source_name}} · {{r.language||'自定义'}}{{r.size?' · '+size(r.size):''}}</small>
             <small v-if="r.author&&r.author!==r.source_name&&!r.latest" :title="r.author">{{r.author}}</small>
             <small v-if="r.latest" :title="r.latest">最新 · {{r.latest}}</small>
@@ -293,6 +296,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
         <article v-for="s in (mode==='全部'?offered.slice(0,3):offered)" :key="s.id">
           <span class="mini-cover"><BookOpen/></span>
           <div class="result-text"><strong>{{s.title||s.name}}</strong><small>{{s.name}} · {{s.language}}</small>
+            <small>{{s.allow_download?'启用后可离线保存':'启用后可在线阅读'}}</small>
             <button class="online-link" :disabled="busy" @click="enable(s.id)">启用并查看</button></div>
         </article>
       </div>
@@ -301,7 +305,7 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
       <div class="discover-heading"><h2>{{sites.every(s=>!s.language?.includes('中文'))?'官方漫画平台':'中文漫画平台'}}</h2><button class="online-link" @click="tab('官方阅读')">查看全部</button></div>
       <div class="site-cards">
         <button v-for="p in sites.slice(0,4)" :key="p.id" @click="run(()=>openPlatform(p))">
-          <b :data-stamp="p.id" aria-hidden="true">{{Array.from(p.name)[0]}}</b><span><strong :title="p.name">{{p.name}}</strong><small :title="p.group">{{p.group}}</small></span><ChevronRight/>
+          <b :data-stamp="p.id" aria-hidden="true">{{Array.from(p.name)[0]}}</b><span><strong :title="p.name">{{p.name}}</strong><small :title="p.group">官网阅读 · {{p.group}}</small></span><ChevronRight/>
         </button>
       </div>
     </section>
@@ -324,12 +328,14 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
     <div class="sheet" v-if="preview&&entry">
       <header class="sheet-top"><h2>{{entry.title}}</h2><button class="icon" aria-label="关闭预览" @click="previewDialog?.close()"><X/></button></header>
       <div class="sheet-body"><p>{{preview.chapters}} 话 · {{preview.first}} · {{preview.pages}} 页</p>
-        <img class="first-page" :src="preview.cover" alt="首话预览"></div>
+        <img v-if="preview.cover&&!failedPreview" class="first-page" :src="preview.cover" alt="首话预览" @error="failedPreview=true">
+        <p v-else class="preview-missing" role="status">首话预览图暂时无法显示。可以关闭后重新预览。</p>
+      </div>
       <footer class="sheet-actions"><button @click="previewDialog?.close()">关闭</button>
         <button class="primary" @click="previewDialog?.close();run(()=>open(entry!))">{{state(entry)}}</button></footer>
     </div>
   </dialog>
-  <dialog ref="volumeDialog" class="ui new-work" aria-label="确认整卷下载">
+  <dialog ref="volumeDialog" class="ui new-work" :aria-label="details?'确认整卷下载':'核对来源与下载许可'">
     <div class="sheet" v-if="entry&&!details">
       <header class="sheet-top"><h2>核对来源与下载许可</h2></header>
       <div class="sheet-body"><h3>{{entry.title}}</h3><p>{{entry.source_name}} · {{source(entry.source)?.host}}</p>
@@ -353,7 +359,19 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
 </template>
 <style scoped>
 .ui.discover{padding:26px clamp(26px,4.25vw,80px) 48px}
-.discover .online-head{margin-bottom:28px}
+.discover .online-head{margin-bottom:18px}
+.discover-search{max-width:990px}
+.discover-search input{font-size:16px;min-height:42px}
+.discover-search button.primary{min-height:42px}
+.discover .online-head button{font-size:13px}
+.discover .comic-results{gap:30px 26px}
+.comic-results .result-text h3{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font:600 19px/1.45 var(--ink-serif);margin:0}
+.discover .comic-results .mini-cover{width:88px;height:126px;border-radius:3px;box-shadow:2px 4px 8px #1b272513}
+.discover .comic-results .access-kind{color:var(--ui-accent)}
+.discover .load-status small.online-warning{color:var(--danger)}
+.discover .source-row small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.discover .source-row span:not(.fill){flex:none}
+.discover .source-row strong{flex-shrink:0;max-width:32%}
 .discover-search,.discover-heading,.site-cards button,.pack,.source-row,.load-status>div{display:flex;align-items:center;gap:12px}
 .discover-search{margin-bottom:22px}
 .discover-search input,.fill,.pack-name,.site-cards button span{min-width:0;flex:1}
@@ -371,13 +389,15 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
 .more-sources svg{width:15px;height:15px}
 .discovery-block+.discovery-block{border-top:1px solid var(--ui-line)}
 .discover-heading{justify-content:space-between;margin-bottom:15px}
-.discover-heading h2{font-size:16px;font-weight:600;line-height:1.45;margin:0}
+.discover-heading h2{font:600 20px/1.45 var(--ink-serif);margin:0;overflow-wrap:anywhere}
 .discover-grid,.site-cards{display:grid;gap:22px 18px;grid-template-columns:repeat(3,minmax(0,1fr))}
 .discover-grid article{display:flex;gap:14px;align-items:stretch;min-width:0}
 .discover .mini-cover{width:63px;height:90px;flex:none;display:grid;place-items:center;background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:5px;overflow:hidden;padding:0;color:var(--ui-muted)}
 .mini-cover img{width:100%;height:100%;object-fit:cover}
+.mini-cover img:not([hidden])+svg,.mini-cover img[hidden]{display:none}
+.preview-missing{color:var(--ui-muted);font-size:14px;line-height:1.75;padding:14px 16px;background:var(--ui-surface);border-left:2px solid var(--ui-line)}
 .discover .mini-cover svg{width:25px;height:25px}
-.result-text{display:flex;flex-direction:column;gap:4px;min-width:0}
+.result-text{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
 .discover strong,.result-text small,.site-cards small{display:block;font-size:14px;line-height:1.55;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .discover small{font-size:13px;line-height:1.6;color:var(--ui-muted)}
 .result-text .online-actions,.result-text>button{margin-top:auto;align-self:flex-start;gap:14px}
@@ -390,10 +410,19 @@ const options=(values:string[],all:string)=>[{label:all,value:''},...values.map(
 .first-page{max-height:52vh;max-width:100%;object-fit:contain}
 @container (max-width:980px){
   .site-cards,.discover-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .discover .comic-results{gap:18px 16px}
+  .discover .comic-results .mini-cover{width:76px;height:110px}
+  .comic-results .result-text h3{font-size:17px}
   .discover .online-filter{gap:4px}
   .discover .online-filter>button{padding-inline:8px}
 }
-@container (max-width:680px){
+@media (max-height:680px){
+  .ui.discover{padding-block:14px}
+  .discover .online-head,.discover-search{margin-bottom:12px}
+  .discovery-block{padding:14px 0 18px}
+  .discover-heading{margin-bottom:10px}
+}
+@container (max-width:580px){
   .site-cards,.discover-grid{grid-template-columns:1fr}
   .pack,.discover-search{flex-wrap:wrap;gap:8px}
   .pack-name{flex-basis:75%}

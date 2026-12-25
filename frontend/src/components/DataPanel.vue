@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
-import {Archive,FolderOpen,HardDrive,Import,RefreshCw,Upload,X} from 'lucide-vue-next'
+import {Archive,FolderOpen,Import,RefreshCw,Upload,X} from 'lucide-vue-next'
 import {api,ApiError,native,pickFile} from '../api'
 
 const props=defineProps<{generation:string;root:string;flush:()=>Promise<void>}>()
@@ -102,24 +102,21 @@ defineExpose({busy})
 <template>
   <section class="ui stack data-panel">
     <div class="archive-tools">
-      <section>
-        <h2><Archive/>本地备份</h2>
-        <p>保存书籍、作品、托管漫画和已下载的离线页面。{{linked?'将同时复制引用原位置的漫画原件。':'引用原位置的漫画只保存位置，原件请另存。'}}</p>
-        <label class="row"><input type="checkbox" v-model="linked" :disabled="busy">备份中也包含引用原位置的漫画</label>
-        <div class="row wrap">
-          <button class="primary" :disabled="busy" @click="work('正在创建备份',backup)">创建备份</button>
-          <button v-if="desktop" :disabled="busy" @click="work('正在打开数据目录',()=>native('open_data'))"><FolderOpen/>打开数据目录</button>
+      <div class="archive-current">
+        <div>
+          <h3>当前书库</h3>
+          <p class="archive-location" :title="root">{{root}}</p>
         </div>
-      </section>
-      <section>
-        <h2><Import/>恢复与迁入</h2>
-        <p>选择光猫阅读的备份，核对离线页数再恢复。迁入旧书架时请选择分拣包，订阅默认暂停。平台登录状态和模型密钥不会随备份导出。</p>
-        <input v-if="!desktop" v-model.trim="path" :disabled="busy" aria-label="备份或分拣包路径" placeholder="输入本机 ZIP 或分拣包的完整路径">
-        <div class="row wrap">
-          <button :disabled="busy||(!desktop&&!path)" @click="inspect('restore')"><Upload/>从文件恢复</button>
-          <button :disabled="busy||(!desktop&&!path)" @click="inspect('migration')"><Import/>导入分拣包</button>
+        <button v-if="desktop" class="link" :disabled="busy" @click="work('正在打开数据目录',()=>native('open_data'))"><FolderOpen aria-hidden="true"/>打开数据目录</button>
+      </div>
+      <div class="archive-create">
+        <div>
+          <p>保存书籍、作品、托管漫画和已下载的离线页面。平台登录状态和模型密钥不会导出。</p>
+          <label class="row"><input type="checkbox" v-model="linked" :disabled="busy">备份中也包含引用原位置的漫画</label>
+          <small>{{linked?'这次会一并复制漫画原件，备份可能更大。':'只记录这些漫画的位置，原件请另存。'}}</small>
         </div>
-      </section>
+        <button class="primary" :disabled="busy" @click="work('正在创建备份',backup)"><Archive aria-hidden="true"/>创建备份</button>
+      </div>
     </div>
     <p v-if="busy&&!preview" role="status">{{task}}，请保持窗口打开。</p>
     <p v-if="message" class="accent" role="status">{{message}}</p>
@@ -128,42 +125,50 @@ defineExpose({busy})
       <div v-for="file in skipped" :key="file">{{file}}</div>
     </details>
     <p v-if="error&&!preview" role="alert" class="error-text">{{error}}</p>
-    <details class="archive-location"><summary><HardDrive/>查看本地数据路径</summary>{{root}}</details>
-    <div class="row between archive-title">
-      <h2>备份记录</h2>
-      <div class="row"><small>共 {{saved.length}} 份</small><button :disabled="busy" class="compact" aria-label="刷新备份" @click="work('正在读取备份记录',refresh)"><RefreshCw/></button></div>
-    </div>
-    <div class="archive-table">
-      <div class="archive-row archive-labels"><span>文件</span><span>创建时间</span><span>压缩包大小</span><span>操作</span></div>
-      <p v-if="!saved.length&&!busy&&!error" class="archive-empty">还没有本机备份。创建后可以在这里核对和恢复。</p>
-      <div v-for="b in saved" :key="b.path" class="archive-row">
-        <div class="archive-file"><Archive/><div class="clip">
-          <div class="archive-scope" :title="b.preservation?.material_error||b.label">{{b.preservation?.material_error?'保全归档 · 资料异常':b.preservation?.online_chapters?'保全归档 · '+b.preservation.online_chapters+' 章异常':b.preservation?'保全归档':(b.label||'原件范围待核对')}}</div>
-          <small class="clip" :title="b.path">{{fileName(b.path)}}</small>
-        </div></div>
-        <span>{{date(b.created_at)}}</span>
-        <span>{{size(b.bytes)}}</span>
-        <button v-if="!b.preservation" class="link" :disabled="busy" @click="inspect('restore',b)">核对并恢复</button>
-        <small v-else title="仅用于保留原始记录，不能直接恢复">仅供保全</small>
+    <div class="archive-history">
+      <div class="archive-title">
+        <div class="row">
+          <h3>历史备份与恢复</h3>
+          <small>共 {{saved.length}} 份</small>
+          <button :disabled="busy" class="compact" aria-label="刷新备份" title="刷新备份" @click="work('正在读取备份记录',refresh)"><RefreshCw/></button>
+        </div>
+        <div class="row wrap">
+          <button :disabled="busy||(!desktop&&!path)" @click="inspect('restore')"><Upload aria-hidden="true"/>从文件恢复</button>
+          <button class="link" :disabled="busy||(!desktop&&!path)" @click="inspect('migration')"><Import aria-hidden="true"/>导入分拣包</button>
+        </div>
       </div>
+      <input v-if="!desktop" v-model.trim="path" :disabled="busy" aria-label="备份或分拣包路径" placeholder="输入本机 ZIP 或分拣包的完整路径">
+      <div class="archive-table">
+        <div class="archive-row archive-labels"><span>备份时间</span><span>包含范围</span><span>文件大小</span><span>操作</span></div>
+        <p v-if="!saved.length&&!busy&&!error" class="archive-empty">还没有本机备份。创建后可以在这里核对和恢复。</p>
+        <div v-for="b in saved" :key="b.path" class="archive-row">
+          <span>{{date(b.created_at)}}</span>
+          <div class="archive-file">
+            <div class="archive-scope" :title="b.preservation?.material_error||b.label">{{b.preservation?.material_error?'保全归档 · 资料异常':b.preservation?.online_chapters?'保全归档 · '+b.preservation.online_chapters+' 章异常':b.preservation?'保全归档':(b.label||'原件范围待核对')}}</div>
+            <small class="clip" :title="b.path">{{fileName(b.path)}}</small>
+          </div>
+          <span>{{size(b.bytes)}}</span>
+          <button v-if="!b.preservation" class="link" :disabled="busy" @click="inspect('restore',b)">核对并恢复</button>
+          <small v-else title="仅用于保留原始记录，不能直接恢复">仅供保全</small>
+        </div>
+      </div>
+      <small>恢复前可先核对备份内容。迁入旧书架请选择分拣包，迁入的网络订阅默认暂停。</small>
     </div>
     <dialog ref="dialog" class="archive-window" :aria-label="active" @cancel.prevent="closePreview">
       <section v-if="preview" class="sheet">
         <header class="sheet-top">
-          <h2>{{active}}</h2>
+          <h2>{{restoring?'确认恢复本地备份':'核对分拣包'}}</h2>
           <button class="compact" :disabled="busy" @click="closePreview" aria-label="关闭预览"><X/></button>
         </header>
         <div class="sheet-body">
-          <div>
-            <div v-if="preview.preservation" class="archive-warning" role="alert">
-              <strong>已保全，尚未切换书库</strong>
-              <p>{{preview.preservation.message}}</p>
-              <p class="muted archive-identity">{{preview.preservation.name}}</p>
-            </div>
-            <strong class="archive-identity">{{date(preview.created_at)}} 创建的{{restoring?'备份':'分拣包'}}</strong>
-            <p class="muted clip" :title="fileName(preview.path)">{{fileName(preview.path)}}</p>
+          <div v-if="preview.preservation" class="archive-warning" role="alert">
+            <strong>已保全，尚未切换书库</strong>
+            <p>{{preview.preservation.message}}</p>
+            <p class="muted archive-identity">{{preview.preservation.name}}</p>
           </div>
           <dl>
+            <dt>{{restoring?'备份名称':'分拣包名称'}}</dt><dd class="archive-identity">{{fileName(preview.path)}}</dd>
+            <dt>创建时间</dt><dd>{{date(preview.created_at)}}</dd>
             <template v-if="preview.archiveBytes!==undefined"><dt>压缩包大小</dt><dd>{{size(preview.archiveBytes)}}</dd></template>
             <dt>{{restoring?'备份内容':'附件'}}</dt>
             <dd>{{preview.files}} 个文件，解压后 {{size(preview.bytes)}}</dd>
@@ -177,12 +182,16 @@ defineExpose({busy})
                 <div v-if="preview.comic_missing_pages" class="error-text">有 {{preview.comic_missing_pages}} 页离线文件缺失</div>
                 <div v-if="preview.comic_copied_chapters">另有 {{preview.comic_copied_chapters}} 话已复制入库</div>
               </dd>
+              <dt>恢复位置</dt><dd>本机书库数据目录</dd>
             </template>
             <template v-else-if="preview.summary"><dt>迁入记录</dt><dd>{{preview.summary}}</dd></template>
           </dl>
           <p v-if="preview.comic_linked_chapters" class="archive-warning">有 {{preview.comic_linked_chapters}} 章漫画引用原位置，请另行保留原件。原件移动后需要重新定位。</p>
           <p v-if="preview.preservation">切换后网络来源将暂停，平台登录状态不随备份迁移。</p>
-          <p v-else-if="restoring">恢复后会切换到这份备份，小说和漫画网络来源都会暂停，平台登录状态不随备份迁移。程序会先备份当前书库，原有数据目录也会保留。</p>
+          <template v-else-if="restoring">
+            <p>程序会先备份当前书库，并保留原有数据目录。恢复后，小说和漫画网络来源都会暂停，平台登录状态不随备份迁移。</p>
+            <p class="archive-warning">确认后将切换到这份备份。备份创建后的阅读进度和编辑内容不会合并到恢复后的书库。</p>
+          </template>
           <p v-else-if="preview.existing">这份分拣包已经导入，未重复写入。</p>
           <p v-else>只迁入上方列出的记录。迁入的网络订阅默认暂停。</p>
           <details class="archive-location">
@@ -202,63 +211,77 @@ defineExpose({busy})
 </template>
 
 <style scoped>
-.data-panel{container-type:inline-size}
-.archive-tools{
-  display:grid;grid-template-columns:1fr 1fr;padding:24px 0;
-  border-block:1px solid var(--ui-line)
+.data-panel{container-type:inline-size;font-size:14px;line-height:1.7}
+.data-panel>p{overflow-wrap:anywhere}
+.archive-tools,.archive-history{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.archive-current,.archive-create,.archive-title{
+  display:flex;align-items:center;justify-content:space-between;gap:12px 22px
 }
-.archive-tools section{display:flex;flex-direction:column;gap:14px;min-width:0;padding-right:26px}
-.archive-tools section+section{border-left:1px solid var(--ui-line);padding:0 0 0 26px}
-.data-panel .archive-tools h2,.data-panel .archive-title h2{display:flex;align-items:center;gap:9px;font-size:17px;padding:0}
-.archive-tools h2 svg,.archive-file>svg{color:var(--ui-accent)}
-.archive-tools p,.archive-tools label{font-size:14px;color:var(--ui-muted);line-height:1.85}
-.archive-tools section>div:last-child{margin-top:auto}
-.archive-identity,.archive-location{overflow-wrap:anywhere;user-select:text}
-.archive-identity{display:block;font-size:15px;margin-bottom:3px}
-.archive-location{font-size:13px;line-height:1.8;color:var(--ui-muted)}
-.archive-location summary{width:fit-content;cursor:pointer;user-select:none}
-.archive-location summary svg{vertical-align:middle;margin-right:6px}
-.archive-location summary:hover{color:var(--ui-accent)}
-.archive-title{margin-top:12px}
-.archive-table{border:1px solid var(--ui-line);border-radius:7px;overflow:hidden}
-.archive-row{display:grid;grid-template-columns:minmax(0,1fr) 160px 90px 92px;align-items:center;gap:12px;padding:14px 18px;font-size:14px;font-variant-numeric:tabular-nums}
-.archive-row+.archive-row{border-top:1px solid var(--ui-line)}
+.archive-current>div,.archive-create>div{min-width:0}
+.archive-tools h3,.archive-history h3{font-size:16px}
+.archive-tools p{color:var(--ui-muted);max-width:42em}
+.archive-current .archive-location{margin-top:4px;font-size:14px;user-select:all}
+.archive-create{padding-bottom:6px}
+.archive-create label{width:fit-content;margin-top:9px;cursor:pointer}
+.archive-create small{display:block;margin:3px 0 0 26px}
+.archive-create .primary{padding:10px 19px}
+.archive-history{border-top:1px solid var(--ui-line);padding-top:24px;gap:14px}
+.archive-title{flex-wrap:wrap}
+.archive-title .row{gap:8px}
+.archive-title h3{margin-right:4px}
+.archive-table{min-width:0}
+.archive-row{
+  display:grid;grid-template-columns:162px minmax(0,1fr) 90px 88px;align-items:center;
+  gap:14px;padding:15px 0;font-size:14px;font-variant-numeric:tabular-nums;
+  border-bottom:1px solid var(--ui-line)
+}
 .archive-row>:last-child{justify-self:end}
-.archive-labels{font-size:13px;color:var(--ui-muted);background:var(--nav-bg);padding-block:10px}
-.archive-file{display:flex;align-items:center;gap:12px;min-width:0}
-.archive-scope{white-space:normal;overflow-wrap:anywhere}
+.archive-labels{font-size:13px;color:var(--ui-muted);padding-block:6px 10px}
+.archive-file{min-width:0}
+.archive-scope,.archive-identity,.archive-location{overflow-wrap:anywhere;user-select:text}
 .archive-file small{display:block;font-size:12px;margin-top:3px}
-.archive-empty{padding:38px 16px;text-align:center;font-size:14px;color:var(--ui-muted)}
+.archive-empty{padding:30px 0;text-align:center;color:var(--ui-muted);border-bottom:1px solid var(--ui-line)}
+.archive-identity{font-weight:600}
+.archive-location{font-size:13px;line-height:1.75;color:var(--ui-muted)}
+.archive-location summary{width:fit-content;cursor:pointer;user-select:none}
+.archive-location summary:hover{color:var(--ui-accent)}
 .archive-window {margin:auto;padding:0;color:var(--ui-ink);background:transparent;width:min(560px,calc(100vw - 48px));max-height:none;overflow:visible;border:0;font:inherit}
-.archive-window::backdrop {background:rgb(12 20 18 / 27%)}
-.archive-window .sheet {width:100%;max-height:calc(100dvh - 44px)}
+.archive-window::backdrop {background:var(--folio-scrim)}
+.archive-window .sheet {width:100%;max-height:calc(100dvh - 44px);border-radius:8px}
 .archive-window .sheet>.sheet-top,.archive-window .sheet>.sheet-actions {padding:13px 22px}
-.archive-window .sheet>.sheet-top h2 {font-size:17px;padding:0}
+.archive-window .sheet>.sheet-top h2 {font:600 20px/1.6 var(--ink-serif);padding:0}
 .archive-window .sheet>.sheet-body {gap:14px;padding:18px 22px;overscroll-behavior:contain;font-size:14px;line-height:1.7}
 .archive-window p,.archive-window dd {margin:0}
-.archive-window dl {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 20px;border-block:1px solid var(--ui-line);padding:12px 0;margin:0;font-variant-numeric:tabular-nums}
+.archive-window dl {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 20px;border:1px solid var(--ui-line);border-radius:4px;padding:12px 15px;margin:0;font-variant-numeric:tabular-nums}
 .archive-window dt,.archive-window .muted {color:var(--ui-muted);font-size:13px}
 .archive-window .archive-location p {margin-top:5px;user-select:text}
-.archive-window .archive-warning {padding:3px 12px;border-left:3px solid var(--ui-accent);background:var(--ui-surface)}
+.archive-window .archive-warning {padding:2px 0 2px 12px;border-left:2px solid var(--folio-rust);color:var(--folio-rust)}
 .archive-window .sheet-body>* {flex:none;overflow-wrap:anywhere}
 .archive-window .archive-result {flex:none;max-height:22vh;overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.6;padding:10px 22px;background:var(--ui-surface);border-top:1px solid var(--ui-line)}
 .archive-window .archive-result+.sheet-actions {border-top:0}
-@container(min-width:640px) and (max-width:800px){
-  .archive-tools{padding-block:16px}
-  .archive-tools section{gap:10px;padding-right:18px}
-  .archive-tools section+section{padding-left:18px}
-  .archive-tools p,.archive-tools label{font-size:13px;line-height:1.7}
-  .archive-row{grid-template-columns:minmax(0,1fr) 144px 74px 84px;gap:10px;padding:12px 14px;font-size:13px}
-  .archive-row button{font-size:13px}
-  .archive-title{margin-top:2px}
+@container(max-width:700px){
+  .archive-tools{gap:12px}
+  .archive-create{padding-bottom:2px}
+  .archive-history{gap:10px;padding-top:18px}
+  .archive-current,.archive-create,.archive-title{gap:9px 14px}
+  .archive-tools p{font-size:13px}
+  .archive-create .primary{padding:8px 14px}
+  .archive-row{grid-template-columns:138px minmax(0,1fr) 72px 78px;gap:10px;padding:10px 0;font-size:13px}
+  .archive-row button,.archive-title button{font-size:13px}
 }
-@container(max-width:639.99px){
-  .archive-tools{grid-template-columns:1fr;padding:18px 0;gap:18px}
-  .archive-tools section{padding:0;gap:10px}
-  .archive-tools section+section{border:none;border-top:1px solid var(--ui-line);padding:18px 0 0}
+@container(max-width:560px){
   .archive-labels{display:none}
-  .archive-row:not(.archive-labels){grid-template-columns:minmax(0,1fr) auto auto;gap:5px 12px;padding:12px}
-  .archive-row .archive-file{grid-column:1/-1}
-  .archive-row>span{font-size:13px;color:var(--ui-muted)}
+  .archive-table{border-top:1px solid var(--ui-line)}
+  .archive-row:not(.archive-labels){grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;padding:11px 0}
+  .archive-row .archive-file{grid-area:1/1/2/-1}
+  .archive-row>span{color:var(--ui-muted)}
+}
+@container(max-width:440px){
+  .archive-current,.archive-create{align-items:flex-start;flex-direction:column}
+}
+@media(max-height:650px){
+  .archive-window .sheet>.sheet-body {padding-block:12px;gap:10px}
+  .archive-window .sheet>.sheet-top,.archive-window .sheet>.sheet-actions {padding-block:10px}
+  .archive-window dl{padding-block:10px;gap:4px 16px}
 }
 </style>

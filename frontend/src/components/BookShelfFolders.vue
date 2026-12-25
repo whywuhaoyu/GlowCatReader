@@ -106,7 +106,7 @@ defineExpose({open,expand,reorder,sibling,shift,revealGroup,dialog,busy,validPar
   <ShelfFolders ref="browser" v-model="query">
     <template #categoriesActions>
       <button v-if="!query.trim()&&categories.some(c=>c.parent_id)" aria-label="展开或收起全部分类" title="展开或收起全部分类" @click="folded=folded.length?[]:categories.map(c=>c.id)"><ListTree/></button>
-      <button aria-label="新建分类" title="新建分类" @click="open()"><Plus/></button>
+      <button :disabled="disabled" aria-label="新建分类" title="新建分类" @click="open()"><Plus/></button>
     </template>
     <template #categories>
       <div v-for="{c,level,branch} in nodes" :key="c.id" class="shelf-node" :class="{child:level>0}" :data-drop="'cat:'+c.id"
@@ -115,24 +115,24 @@ defineExpose({open,expand,reorder,sibling,shift,revealGroup,dialog,busy,validPar
         <button class="books-category" :aria-pressed="selectedCategory===c.id" :title="path(c.id)" @click="emit('category',c.id)">
           <Folder v-if="!branch&&!level"/><span>{{c.name}}</span><small>{{counts.get(c.id)||0}}</small>
         </button>
-        <button class="books-group-edit" :aria-label="'管理分类 '+c.name" title="管理分类" @click="open(c)"><Pencil/></button>
+        <button class="books-group-edit" :disabled="disabled" :aria-label="'管理分类 '+c.name" title="管理分类" @click="open(c)"><Pencil/></button>
       </div>
       <button v-if="match('未分类')" class="books-category" data-drop="cat:unclassified" :aria-pressed="selectedCategory==='unclassified'" @click="emit('category','unclassified')">
         <Folder/><span>未分类</span><small>{{counts.get('unclassified')||0}}</small>
       </button>
     </template>
     <template #groupsActions>
-      <button aria-label="新建书籍分组" title="新建分组" @click="emit('manage',null)"><Plus/></button>
+      <button :disabled="disabled" aria-label="新建书籍分组" title="新建分组" @click="emit('manage',null)"><Plus/></button>
     </template>
     <template #groups>
       <div v-for="g in groups.filter(g=>match(g.name))" :key="g.id" class="shelf-node" :data-drop="'group:'+g.id" draggable="true" @dragstart="start($event,'group',g.id)">
         <button class="books-category" :aria-pressed="selectedGroup===g.id" :title="g.name" @click="emit('group',g.id)"><Layers/><span>{{g.name}}</span><small>{{g.count}}</small></button>
-        <button class="books-group-edit" :aria-label="'管理分组 '+g.name" title="管理分组" @click="emit('manage',g)"><Pencil/></button>
+        <button class="books-group-edit" :disabled="disabled" :aria-label="'管理分组 '+g.name" title="管理分组" @click="emit('manage',g)"><Pencil/></button>
       </div>
       <button v-if="match('未分组')" class="books-category" data-drop="group:ungrouped" :aria-pressed="selectedGroup==='ungrouped'" @click="emit('group','ungrouped')">
         <Layers/><span>未分组</span><small>{{ungrouped}}</small>
       </button>
-      <p v-if="!groups.length&&!query" class="books-groups-hint">一本书可放入多组</p>
+      <p v-if="!groups.length&&!query.trim()" class="books-groups-hint">点「＋」新建分组，再拖入图书。一本书可加入多个分组。</p>
     </template>
   </ShelfFolders>
   <Teleport v-if="dialog" to=".shelf-space">

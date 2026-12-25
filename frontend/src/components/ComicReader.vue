@@ -1,28 +1,38 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, watch} from 'vue'
-import {ArrowLeft, Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, Image as ImageIcon, List, Maximize, Minimize, Minus, Pin, Plus, RotateCw, Settings2, Trash2, X} from 'lucide-vue-next'
+import {ArrowLeft, BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, GalleryHorizontalEnd, GalleryVerticalEnd, Image as ImageIcon, List, Maximize, Minimize, Minus, Pin, Plus, RectangleVertical, RotateCw, Settings2, Trash2, Undo2, WandSparkles, X} from 'lucide-vue-next'
 import {api,ApiError} from '../api'
-import {adjacent, clamp, defaults, measure, nearby, pageKey, pictureSize, spread, type Chapter, type Fit, type Layout, type Page, type Picture, type Preferences} from '../comic_pages'
+import {adjacent, chapterMatcher, clamp, defaults, measure, nearby, pageKey, pictureSize, spread, type Chapter, type Fit, type Layout, type Page, type Picture, type Preferences} from '../comic_pages'
 
 type Mark={id:string;chapter_id:string;page:number;offset:number;note:string}
 const props=defineProps<{comic:any;generation:string;startChapter?:string;startPage?:number;startOffset?:number}>()
 const generation=props.generation
 const emit=defineEmits<{close:[]}>()
-const chapters=reactive<Chapter[]>(props.comic.chapters.filter((c:Chapter)=>c.page_count>0).map((c:Chapter)=>({...c})))
+// #序号以原目录为准，不受暂时没有可读画页的章节影响。
+const chapters=reactive<(Chapter&{originalIndex:number})[]>(props.comic.chapters
+  .map((c:Chapter,originalIndex:number)=>({...c,originalIndex})).filter((c:Chapter)=>c.page_count>0))
 const initial=props.comic.progress||{}
 const chapterIndex=Math.max(0,chapters.findIndex(c=>c.id===(props.startChapter||initial.chapter_id)))
 const resume=!props.startChapter&&props.startPage===undefined&&chapters[chapterIndex]?.id===initial.chapter_id
 const here=ref<Page>({chapter:chapterIndex,page:clamp(props.startPage??(resume?initial.page||0:0),0,(chapters[chapterIndex]?.page_count||1)-1)})
 const offset=ref(clamp(props.startOffset??(resume?initial.offset||0:0),0,1))
 const chapter=computed(()=>chapters[here.value.chapter])
-const prefs=reactive<Preferences>({...defaults,...props.comic.settings})
+// 仅新书和主动恢复默认时采用深炭灰，已存的全局及单本背景优先。
+const readerDefaults={...defaults,bg:'#181b19'}
+const prefs=reactive<Preferences>({...readerDefaults,...props.comic.settings})
 // 旧版智能模式只会自动设为适应宽度或窗口，另外两种是手动选择。
 if(props.comic.settings?.autoFit===undefined&&(prefs.fit==='height'||prefs.fit==='actual'))prefs.autoFit=false
-const modes:[Layout,string][]=[['auto','智能'],['strip','纵向连续'],['single','单页'],['spread','双页'],['horizontal','横向连续']]
-const fits:[Fit,string][]=[['width','适应宽度'],['height','适应高度'],['contain','适应窗口'],['actual','原始尺寸']]
+const modes:[Layout,string][]=[['single','单页'],['spread','双页'],['auto','智能'],['strip','纵向连续'],['horizontal','横向连续']]
+const shortModes:Record<Layout,string>={single:'单页',spread:'双页',auto:'智能',strip:'纵向',horizontal:'横向'}
+const papers=[['深炭灰',readerDefaults.bg],['纯黑','#000000'],['暖纸色','#faf9f5']]
+const otherPapers=[['深灰','#202123'],['浅灰','#e5e5e5'],['白色','#ffffff'],['浅绿','#c7e5ce']]
+const modeIcons={auto:WandSparkles,single:RectangleVertical,strip:GalleryVerticalEnd,spread:BookOpen,horizontal:GalleryHorizontalEnd}
+const fits:[Fit,string][]=[['contain','适应窗口'],['width','适应宽度'],['height','适应高度'],['actual','原始尺寸']]
+const fitNames:Record<Fit,string>={width:'宽度',height:'高度',contain:'整页',actual:'原图'}
 // 普通封面后可能是条漫。按话记住已经读到的长图，避免夹图来回切换排版。
 const stripChapters=reactive(new Set<number>())
 const mode=computed(()=>prefs.mode==='auto'?(stripChapters.has(here.value.chapter)?'strip':'single'):prefs.mode)
+const modeLabel=computed(()=>modes.find(([key])=>key===mode.value)?.[1])
 const effectiveFit=computed(()=>prefs.mode==='auto'&&prefs.autoFit?(mode.value==='strip'?'width':'contain'):prefs.fit)
 const horizontal=computed(()=>mode.value==='horizontal')
 const continuous=computed(()=>horizontal.value||mode.value==='strip')
@@ -34,12 +44,14 @@ const pictures=shallowReactive(new Map<string,Picture>()),broken=reactive(new Se
 const renderedPages=reactive(new Set<string>())
 const retries=reactive(new Map<string,number>())
 const left=ref<'目录'|'书签'|''>(''),right=ref(false),filter=ref(''),status=ref(''),savingError=ref('')
-const normalizedTitle=(text:string)=>text.toLowerCase().replace(/\s+/g,'')
+const directoryItems=chapters.map((chapter,index)=>({chapter,index}))
 const filteredChapters=computed(()=>{
-  const term=normalizedTitle(filter.value)
-  return chapters.map((chapter,index)=>({chapter,index})).filter(({chapter})=>!term||normalizedTitle(chapter.title).includes(term))
+  if(!filter.value.trim())return directoryItems
+  const matches=chapterMatcher(filter.value)
+  return directoryItems.filter(({chapter})=>matches(chapter,chapter.originalIndex))
 })
 const small=ref(window.innerWidth<560),pinned=computed(()=>prefs.pin&&!small.value)
+const singleDrawer=()=>window.innerWidth<1120
 const isDarkCanvas=computed(()=>{
   const hex=(prefs.bg||'').trim()
   const m=hex.match(/^#([0-9a-f]{6})$/i)
@@ -58,8 +70,10 @@ function onViewportDblClick(){
   clearTimeout(clickTimer)
   resetZoom()
 }
+const pageEntry=ref<HTMLInputElement>(),pageButton=ref<HTMLButtonElement>(),editingPage=ref<string>()
 const controls=ref(true),keyboardTools=ref(false)
-const shown=computed(()=>controls.value||keyboardTools.value||!!left.value||right.value||!prefs.autoHide||preview.value!==undefined)
+const shown=computed(()=>controls.value||keyboardTools.value||!!left.value||right.value||!prefs.autoHide||preview.value!==undefined||editingPage.value!==undefined)
+const drawerTitle=computed(()=>drafts.size?'书签 · '+drafts.size+' 条待存':'书签')
 function toolFocused(event:FocusEvent){
   const target=event.target
   keyboardTools.value=target instanceof HTMLElement&&!!target.closest('.cr-top,.cr-bottom')&&target.matches(':focus-visible')
@@ -88,7 +102,7 @@ function editDraft(){
   if(!draft)return
   jump(draft.position,draft.offset)
   left.value='书签'
-  if(window.innerWidth<900)right.value=false
+  if(singleDrawer())right.value=false
   void nextTick(()=>root.value?.querySelector('textarea')?.focus())
 }
 const isWide=(p:Page)=>{const image=pictures.get(pageKey(p));return image&&image.width>image.height||false}
@@ -121,6 +135,8 @@ const slots=computed(()=>pages.value.map((p,i)=>{
   const divider=prefs.divider&&continuous.value&&p.page===0&&p.chapter>0&&i>0
   return {p,key,size,divider}
 }))
+const canPan=computed(()=>continuous.value||slots.value.some(({size})=>size.width>dimensions.width||size.height>dimensions.height)
+  ||slots.value.length===2&&slots.value[0].size.width+slots.value[1].size.width+prefs.gap>dimensions.width)
 const pageLabel=computed(()=>mode.value==='spread'&&pages.value.length>1?
   (pages.value[0].page+1)+'–'+(pages.value[1].page+1):String(here.value.page+1))
 function url(p:Page){
@@ -156,9 +172,33 @@ function scrub(event:Event){
   const page=Number((event.target as HTMLInputElement).value)-1
   dragPage.value=undefined
   endPreview()
-  jump({chapter:here.value.chapter,page})
+  lookup({chapter:here.value.chapter,page})
 }
-watch(()=>here.value.chapter,()=>{dragPage.value=undefined;endPreview();batch.value=Math.floor(here.value.page/thumbCount)})
+function editPage(){
+  if(chapter.value.page_count<2)return
+  endPreview()
+  reveal()
+  editingPage.value=String(here.value.page+1)
+  void nextTick(()=>pageEntry.value?.select())
+}
+function cancelPage(){
+  editingPage.value=undefined
+  void nextTick(()=>pageButton.value?.focus({preventScroll:true}))
+}
+function submitPage(event:KeyboardEvent){
+  if(event.isComposing||event.keyCode===229)return
+  event.preventDefault()
+  const value=editingPage.value?.normalize('NFKC').trim()||''
+  const number=Number(value)
+  if(!/^\d+$/.test(value)||number<1||number>chapter.value.page_count){
+    notify('请输入 1 至 '+chapter.value.page_count+' 之间的页码')
+    pageEntry.value?.select()
+    return
+  }
+  if(number!==here.value.page+1)lookup({chapter:here.value.chapter,page:number-1})
+  cancelPage()
+}
+watch(()=>here.value.chapter,()=>{editingPage.value=undefined;dragPage.value=undefined;endPreview();batch.value=Math.floor(here.value.page/thumbCount)})
 watch(()=>here.value.page,()=>{if(thumbs.value&&left.value==='目录')scrollDirectory()})
 const preparing=reactive(new Set<number>()),prepared=new Set<number>(),prepareErrors=reactive(new Map<number,string>())
 async function prepare(index:number){
@@ -209,10 +249,16 @@ function retryCross(){
   else retry(pageKey(p))
 }
 function chooseMode(value:Layout){
+  if(value===prefs.mode&&(value!=='auto'||prefs.autoFit))return
   prefs.autoFit=value==='auto'
   prefs.mode=value
   prefs.zoom=100
   prefs.fit=mode.value==='strip'?'width':horizontal.value?'height':'contain'
+}
+function inlineMode(event:Event){
+  chooseMode((event.target as HTMLSelectElement).value as Layout)
+  viewport.value?.focus({preventScroll:true})
+  reveal()
 }
 function zoom(step:number,event?:WheelEvent){
   const value=clamp(prefs.zoom+step,20,400)
@@ -240,7 +286,7 @@ function reveal(){
   },2700)
 }
 function track(event:MouseEvent){
-  if(event.clientY<48||event.clientY>window.innerHeight-46)reveal()
+  if(!drag&&!magnifying&&(event.clientY<46||event.clientY>window.innerHeight-44))reveal()
 }
 function toggleControls(){
   if(!pinned.value&&(left.value||right.value)){left.value='';right.value=false;return}
@@ -251,11 +297,33 @@ function scrollDirectory(){
   if(thumbs.value)batch.value=Math.floor(here.value.page/thumbCount)
   void nextTick(()=>directory.value?.querySelector('[aria-current="true"]')?.scrollIntoView({block:'center',inline:'nearest'}))
 }
+function openOptions(){
+  right.value=!right.value
+  if(right.value&&singleDrawer())left.value=''
+  reveal()
+}
+function closePanel(name:'目录'|'书签'|'阅读设置'|'',keyboard=false){
+  if(name==='阅读设置')right.value=false
+  else left.value=''
+  reveal()
+  void nextTick(()=>{
+    const trigger=keyboard?root.value?.querySelector<HTMLButtonElement>('.cr-top button[aria-label="'+name+'"]'):undefined
+    const destination=trigger||viewport.value
+    destination?.focus({preventScroll:true})
+  })
+}
 function panel(value:'目录'|'书签'){
   left.value=left.value===value?'':value
   filter.value='';thumbs.value=false
-  if(window.innerWidth<900&&left.value)right.value=false
-  if(left.value==='目录')scrollDirectory()
+  if(singleDrawer()&&left.value)right.value=false
+  if(left.value==='目录'){
+    scrollDirectory()
+    void nextTick(()=>{
+      const list=directory.value
+      if(list&&list.scrollHeight>list.clientHeight&&!document.activeElement?.closest('input,textarea,select,[contenteditable]'))
+        root.value?.querySelector<HTMLInputElement>('.cr-search input')?.focus({preventScroll:true})
+    })
+  }
   reveal()
 }
 watch(()=>here.value.chapter,()=>{if(left.value==='目录'&&!filter.value)scrollDirectory()})
@@ -263,8 +331,19 @@ function clearFilter(){
   filter.value=''
   root.value?.querySelector<HTMLInputElement>('.cr-search input')?.focus()
 }
+function searchKey(e:KeyboardEvent){
+  if(e.isComposing||e.keyCode===229||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey)return
+  const results=filteredChapters.value
+  if(e.key==='Enter'&&filter.value.trim()&&results.length===1){
+    e.preventDefault()
+    openChapter(results[0].index)
+  }else if(e.key==='ArrowDown'||e.key==='Enter'){
+    e.preventDefault()
+    directory.value?.querySelector<HTMLButtonElement>('button')?.focus()
+  }
+}
 watch(filter,value=>{
-  if(!normalizedTitle(value))scrollDirectory()
+  if(!value.trim())scrollDirectory()
   else if(directory.value)directory.value.scrollTop=0
 })
 
@@ -310,9 +389,9 @@ function pageReady(p=here.value){
 function canCountTime(){
   return pageReady()&&!crossing.value&&!exitDialog.value?.open&&!removeDialog.value?.open
 }
-function persist(finished=false,retry=false):Promise<void>{
+function persist(finished=false,retry=false,exitArea?:HTMLElement):Promise<void>{
   if(stale.value)return Promise.resolve()
-  if((dirty||elapsed||finished)&&pageReady()){
+  if((dirty||elapsed||finished)&&(exitArea?displayedPage(exitArea):pageReady())){
     clearTimeout(saveTimer)
     const body={...payload(),request_id:crypto.randomUUID(),seconds:elapsed,finished}
     // 队首可能已提交，重试必须原样发送。只合并尚未发送的同话位置，不丢弃跨话完成记录。
@@ -330,13 +409,25 @@ function persist(finished=false,retry=false):Promise<void>{
   pending=drain().finally(()=>{pending=undefined})
   return pending
 }
+function syncPendingScroll(){
+  // 滚动位置先于 scroll 事件变化，紧接的跳页或关窗必须读到刚刚看见的画面。
+  const el=viewport.value
+  if(!scrollFrame&&(!el||distance(el)===measuredDistance))return
+  cancelAnimationFrame(scrollFrame);scrollFrame=0
+  synchronize()
+}
 function savePosition(retry=false){
-  if(scrollFrame){cancelAnimationFrame(scrollFrame);scrollFrame=0;synchronize()}
+  syncPendingScroll()
   return persist(false,retry)
 }
 async function flush(){
   if(working.value||removeDialog.value?.open)throw Error('请先完成当前书签操作')
-  await savePosition(true)
+  syncPendingScroll()
+  // 每次等回执时都可能再翻页。只追写已显示的新位置，未加载或损坏的图片保留上一笔。
+  do{
+    await persist(false,true,viewport.value)
+    syncPendingScroll()
+  }while(dirty&&!stale.value&&viewport.value&&displayedPage(viewport.value))
   if(!drafts.size)return
   if(answerExit||!exitDialog.value)throw Error('请先处理未保存的书签备注')
   exitDialog.value.showModal()
@@ -366,7 +457,6 @@ async function action(task:()=>Promise<void>,success:string){
 }
 function askRemove(mark:Mark){
   if(working.value||removeDialog.value?.open)return
-  if(!mark.note)return void bookmark(mark)
   removing.value={...mark}
   removeDialog.value?.showModal()
 }
@@ -388,6 +478,8 @@ function setCover(){
 function asDefault(){return action(()=>api('/comics/settings',{generation,reader:{...prefs}}),'已设为默认阅读设置')}
 
 const desktop=window.__TAURI__?.window.getCurrentWindow(),full=ref(false)
+// 窗口模式工具静隐时保持画幅不动。全屏静隐时再展开到屏幕边缘。
+const reserved=computed(()=>shown.value||!full.value)
 let ownsFullscreen=false
 function fullscreenChanged(){if(!desktop)full.value=!!root.value&&document.fullscreenElement===root.value}
 async function setFullscreen(enable:boolean){
@@ -402,7 +494,7 @@ async function setFullscreen(enable:boolean){
 function toggleFull(){void setFullscreen(!full.value).catch(()=>notify('未能切换全屏，请重试'))}
 
 // 进度始终锚定具体的图片与图内比例。前后页补载、窗口缩放和双页重排时不依赖总滚动条长度。
-let scrollFrame=0,aligning=false,alignment=0,lastFinished='',centerCrossAxis=false
+let scrollFrame=0,measuredDistance=0,aligning=false,alignment=0,lastFinished='',centerCrossAxis=false
 function viewportStart(el:HTMLElement){
   const box=el.getBoundingClientRect()
   return horizontal.value?(reversed.value?-box.right:box.left):box.top
@@ -414,6 +506,17 @@ function setDistance(el:HTMLElement,value:number){
   if(horizontal.value)el.scrollLeft=reversed.value?-value:value
   else el.scrollTop=value
 }
+// 侧栏始终让出实际空间。长图保持页内进度，放大时也保留垂直于阅读方向的观察点。
+let crossCenter:number|undefined
+watch([()=>!!left.value,right,reserved],()=>{
+  if(centerCrossAxis)return
+  syncPendingScroll()
+  const el=viewport.value
+  if(!el||!pageReady())return
+  const extent=horizontal.value?el.scrollHeight:el.scrollWidth
+  const visible=horizontal.value?el.clientHeight:el.clientWidth
+  crossCenter=extent>visible?((horizontal.value?el.scrollTop:el.scrollLeft)+visible/2)/extent:undefined
+})
 let zoomPoint:{key:string;x:number;y:number;u:number;v:number}|undefined
 function rememberZoomPoint(event?:WheelEvent){
   const el=viewport.value
@@ -448,13 +551,19 @@ function align(){
       else el.scrollLeft=Math.max(0,(el.scrollWidth-el.clientWidth)/2)
       centerCrossAxis=false
     }
+    else if(crossCenter!==undefined){
+      if(horizontal.value)el.scrollTop=crossCenter*el.scrollHeight-el.clientHeight/2
+      else el.scrollLeft=crossCenter*el.scrollWidth-el.clientWidth/2
+    }
     const goal=distance(el)+viewportStart(target)-viewportStart(el)+offset.value*pageExtent(target)
     setDistance(el,clamp(goal,0,Math.max(0,limit(el))))
   }
+  crossCenter=undefined
+  measuredDistance=distance(el)
   requestAnimationFrame(()=>{
     if(seq!==alignment)return
     aligning=false
-    if(focus&&continuous.value)synchronize()
+    if(focus&&continuous.value||distance(el)!==measuredDistance)synchronize()
   })
 }
 watch(slots,align,{flush:'post'})
@@ -479,14 +588,14 @@ function markRead(){
   lastFinished=chapter.value.id
   void persist(true).catch(()=>{})
 }
-function setPosition(p:Page,fraction:number){
+function setPosition(p:Page,fraction:number,reading=true){
   if(pageKey(p)!==pageKey(here.value)){
     crossing.value=undefined
     // 即使有预载尺寸，跳回的历史页也可能加载失败。先保留上一张可读图。
     if(p.chapter===here.value.chapter&&!pageReady(p)&&(dirty||elapsed))void persist().catch(()=>{})
   }
   if(here.value.chapter!==p.chapter){
-    if(here.value.chapter+1===p.chapter)markRead()
+    if(reading&&here.value.chapter+1===p.chapter)markRead()
     // 快速跨话又返回时也要写入离开的章节，防抖仅合并同一话内的滚动。
     if(dirty||elapsed)void persist().catch(()=>{})
     lastFinished=''
@@ -497,7 +606,8 @@ function setPosition(p:Page,fraction:number){
 }
 function synchronize(){
   const el=viewport.value
-  if(!el||aligning||!chapter.value)return
+  if(!el||!chapter.value||aligning&&distance(el)===measuredDistance)return
+  measuredDistance=distance(el)
   const items=Array.from(el.querySelectorAll<HTMLElement>('[data-key]'))
   const start=viewportStart(el)
   let i=0
@@ -519,15 +629,61 @@ function synchronize(){
 function onScroll(){
   if(!scrollFrame&&!aligning)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;synchronize()})
 }
-function jump(p:Page,fraction=0,fromPanel=false){
+function jump(p:Page,fraction=0,reading=true){
   if(!chapters[p.chapter])return
   crossing.value=undefined
-  if(fromPanel&&!pinned.value)left.value=''
   centerCrossAxis=true
-  setPosition({chapter:p.chapter,page:clamp(p.page,0,chapters[p.chapter].page_count-1)},fraction)
+  setPosition({chapter:p.chapter,page:clamp(p.page,0,chapters[p.chapter].page_count-1)},fraction,reading)
   void nextTick(align)
 }
-function openChapter(i:number){jump({chapter:i,page:0},0,true)}
+// 只记本次主动查阅前的可读页。翻页不覆盖返回点，跳到相邻话也不代表读完了原话。
+const returnPoint=ref<{position:Page;offset:number;horizontal:boolean;cross?:number}>()
+function displayedPage(el:HTMLElement){
+  if(pageReady())return true
+  // 缓存命中时原图可能先于 load 回调可见。只在查阅取点和退出时认实际画面，不扩大计时和读完条件。
+  const p=here.value,key=pageKey(p)
+  if(!pictures.has(key)||broken.has(key)||preparing.has(p.chapter)||prepareErrors.has(p.chapter))return false
+  const frame=el.querySelector<HTMLElement>('.cr-image[data-key="'+key+'"]')
+  const image=frame?.querySelector<HTMLImageElement>('img[data-page]')
+  if(!frame||!image?.complete||!image.naturalWidth||getComputedStyle(image).visibility!=='visible')return false
+  const box=frame.getBoundingClientRect(),area=el.getBoundingClientRect()
+  return box.width>0&&box.height>0&&box.left<area.right&&box.right>area.left&&box.top<area.bottom&&box.bottom>area.top
+}
+function lookup(p:Page,fraction=0,fromPanel=false){
+  if(!chapters[p.chapter]){notify('该章节已不可用');return}
+  syncPendingScroll()
+  const el=viewport.value
+  if(el&&displayedPage(el)&&(pageKey(p)!==pageKey(here.value)||fraction!==offset.value)){
+    const extent=horizontal.value?el.scrollHeight-el.clientHeight:el.scrollWidth-el.clientWidth
+    const cross=extent>0?(horizontal.value?el.scrollTop:el.scrollLeft)/extent:undefined
+    returnPoint.value={position:{...here.value},offset:offset.value,horizontal:horizontal.value,cross}
+  }
+  if(fromPanel&&!pinned.value){
+    left.value=''
+    el?.focus({preventScroll:true})
+  }
+  jump(p,fraction,false)
+  reveal()
+}
+function revisit(){
+  const origin=returnPoint.value
+  if(!origin)return
+  syncPendingScroll()
+  returnPoint.value=undefined
+  if(!pinned.value)left.value=''
+  jump(origin.position,origin.horizontal===horizontal.value?origin.offset:0,false)
+  void nextTick(()=>{
+    const el=viewport.value
+    if(!el||pageKey(here.value)!==pageKey(origin.position))return
+    if(origin.cross!==undefined&&origin.horizontal===horizontal.value){
+      if(horizontal.value)el.scrollTop=origin.cross*(el.scrollHeight-el.clientHeight)
+      else el.scrollLeft=origin.cross*(el.scrollWidth-el.clientWidth)
+    }
+    el.focus({preventScroll:true})
+  })
+  reveal()
+}
+function openChapter(i:number){lookup({chapter:i,page:0},0,true)}
 function crossTo(p:Page){
   if(p.chapter!==here.value.chapter&&!pictures.has(pageKey(p))){
     crossing.value=p
@@ -602,10 +758,12 @@ function wheel(e:WheelEvent){
 // 直接取已解码的原图绘制放大区域，不增加图片请求，也不改缩放与进度。
 const lens=ref<HTMLCanvasElement>()
 let drag:{x:number;y:number;top:number;left:number}|undefined,magnifying=false,moved=false
-function mouseDown(e:MouseEvent){
+function mouseDown(e:PointerEvent){
   moved=false
+  if(e.pointerType==='touch')return
   const el=viewport.value
   if(!el||!(e.target instanceof Element)||!e.target.closest('.cr-image')||e.target.closest('.cr-placeholder'))return
+  if(e.button===0||e.button===1)el.setPointerCapture(e.pointerId)
   if(e.button===1){e.preventDefault();magnifying=true;mouseMove(e)}
   else if(e.button===0)drag={x:e.clientX,y:e.clientY,top:el.scrollTop,left:el.scrollLeft}
 }
@@ -640,12 +798,24 @@ function releaseMouse(){
 }
 function narrowWindow(){
   small.value=window.innerWidth<560
-  if(window.innerWidth<900&&right.value)left.value=''
+  if(singleDrawer()&&right.value)left.value=''
 }
 function keyboard(event:KeyboardEvent){
   if(event.defaultPrevented||event.isComposing||event.keyCode===229||!chapter.value||exitDialog.value?.open||removeDialog.value?.open)return
   if(event.key==='Tab'){reveal();return}
+  if(event.key==='F11'&&!event.altKey&&!event.metaKey&&!event.ctrlKey){
+    event.preventDefault()
+    if(!event.repeat)toggleFull()
+    return
+  }
   const target=event.target instanceof HTMLElement?event.target:null
+  if(editingPage.value!==undefined&&event.key==='Escape'){event.preventDefault();cancelPage();return}
+  if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='g'
+    &&!target?.closest('textarea,[contenteditable]')&&chapter.value.page_count>1){
+    event.preventDefault()
+    editPage()
+    return
+  }
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){
     event.preventDefault()
     if(left.value!=='目录')panel('目录')
@@ -657,16 +827,21 @@ function keyboard(event:KeyboardEvent){
     if(left.value==='目录'&&!thumbs.value&&filter.value)clearFilter()
     else if(crossing.value)crossing.value=undefined
     else if(left.value||right.value){
-      const label=target?.closest('.cr-right')||!left.value?'阅读设置':left.value
-      left.value='';right.value=false
-      if(target?.closest('.cr-drawer'))root.value?.querySelector<HTMLButtonElement>('.cr-top button[aria-label="'+label+'"]')?.focus({preventScroll:true})
+      const closeRight=right.value&&(!left.value||!target?.closest('.cr-left'))
+      closePanel(closeRight?'阅读设置':left.value,true)
     }
     else if(full.value)toggleFull()
     else if(shown.value){
-      if(target?.closest('.cr-top,.cr-bottom'))target.blur()
+      if(target?.closest('.cr-top,.cr-bottom'))viewport.value?.focus({preventScroll:true})
       controls.value=false
     }else reveal()
     event.preventDefault()
+    return
+  }
+  if(event.altKey&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&event.key==='ArrowLeft'
+    &&!target?.closest('input:not([type=range]),textarea,select,[contenteditable]')){
+    event.preventDefault()
+    if(!event.repeat)revisit()
     return
   }
   if(target?.closest('input,textarea,select,[contenteditable],.cr-drawer'))return
@@ -675,9 +850,9 @@ function keyboard(event:KeyboardEvent){
   const keys:Record<string,()=>void>={
     ArrowLeft:()=>turn(prefs.rtl?1:-1),ArrowRight:()=>turn(prefs.rtl?-1:1),
     ArrowDown:()=>panVertically(96),ArrowUp:()=>panVertically(-96),PageDown:()=>pan(step),PageUp:()=>pan(-step),
-    ' ':()=>pan(event.shiftKey?-step:step),Home:()=>openChapter(here.value.chapter),
+    ' ':()=>pan(event.shiftKey?-step:step),Home:()=>jump({chapter:here.value.chapter,page:0}),
     End:()=>jump({chapter:here.value.chapter,page:chapter.value.page_count-1}),
-    F11:toggleFull,'+':()=>zoom(10),'=':()=>zoom(10),'-':()=>zoom(-10),'0':resetZoom
+    '+':()=>zoom(10),'=':()=>zoom(10),'-':()=>zoom(-10),'0':resetZoom
   }
   if(keys[event.key]&&!event.altKey&&!event.metaKey){event.preventDefault();keys[event.key]()}
 }
@@ -690,6 +865,7 @@ onMounted(async()=>{
   window.addEventListener('resize',narrowWindow)
   document.addEventListener('fullscreenchange',fullscreenChanged)
   if(!viewport.value)return
+  if(document.activeElement===document.body)viewport.value.focus({preventScroll:true})
   resize=new ResizeObserver(entries=>{
     const box=entries[0].contentRect
     dimensions.width=Math.max(1,Math.floor(box.width))
@@ -727,9 +903,9 @@ onBeforeUnmount(()=>{
   <section ref="root" class="comic-reader" :class="{'cr-dark-hud':isDarkCanvas}" aria-label="漫画阅读器" :style="{'--cr-bg':prefs.bg}" @mousemove="track" @focusin="toolFocused" @focusout="keyboardTools=false">
     <div v-if="!chapter" class="cr-unavailable">本漫画暂无可阅读的章节。<button @click="close">返回漫画空间</button></div>
     <template v-else>
-      <div ref="viewport" class="cr-viewport" :style="{'--cr-vw':dimensions.width+'px','--cr-vh':dimensions.height+'px'}" :class="{'cr-horizontal':horizontal,'cr-reversed':reversed,'cr-reserved':!prefs.autoHide,'cr-pin-left':pinned&&left,'cr-pin-right':pinned&&right}"
+      <div ref="viewport" class="cr-viewport" role="region" aria-label="漫画画面" tabindex="-1" :style="{'--cr-vw':dimensions.width+'px','--cr-vh':dimensions.height+'px'}" :class="{'cr-horizontal':horizontal,'cr-reversed':reversed,'cr-reserved':reserved,'cr-pin-left':left,'cr-pin-right':right,'cr-pan':canPan}"
         @scroll.passive="onScroll" @wheel="wheel" @click="onViewportClick" @dblclick="onViewportDblClick"
-        @mousedown="mouseDown" @mousemove="mouseMove" @mouseleave="releaseMouse">
+        @pointerdown="mouseDown" @pointermove="mouseMove" @pointercancel="releaseMouse" @lostpointercapture="releaseMouse">
         <div class="cr-track" :class="{'cr-column':mode==='strip'}" :style="{gap:prefs.gap+'px'}">
           <template v-for="{p,key,size,divider} in slots" :key="key">
             <div v-if="divider" class="cr-divider"><span>{{chapters[p.chapter].title}}</span></div>
@@ -756,18 +932,30 @@ onBeforeUnmount(()=>{
       </div>
       <canvas ref="lens" width="432" height="432" class="cr-lens" hidden aria-hidden="true"/>
       <header class="cr-top" :class="{hidden:!shown}" data-tauri-drag-region @mouseenter="reveal" @mouseleave="controls&&reveal()">
-        <button aria-label="返回漫画空间" title="返回漫画空间" @click="close"><ArrowLeft/><span>返回</span></button>
-        <strong class="folio-title" :title="comic.title+' · '+chapter.title" data-tauri-drag-region>{{comic.title}}　·　{{chapter.title}}</strong>
-        <div class="cr-space" data-tauri-drag-region/>
-        <button aria-label="目录" title="目录（Ctrl + F 搜索章节）" :aria-pressed="left==='目录'" @click="panel('目录')"><List/><span>目录</span></button>
-        <button aria-label="书签" :title="drafts.size?'书签 · '+drafts.size+' 条待存':'书签'" :aria-pressed="left==='书签'" @click="panel('书签')"><component :is="currentMark?BookmarkCheck:Bookmark"/><span>书签{{drafts.size?' · '+drafts.size+' 条待存':''}}</span></button>
-        <button aria-label="阅读设置" title="阅读设置" :aria-pressed="right" @click="right=!right;narrowWindow()"><Settings2/><span>阅读设置</span></button>
-        <button :aria-label="full?'退出全屏':'进入全屏'" title="全屏 F11" @click="toggleFull"><component :is="full?Minimize:Maximize"/></button>
+        <div class="cr-nav" data-tauri-drag-region>
+          <button aria-label="返回漫画空间" title="返回漫画空间" @click="close"><ArrowLeft/><span>返回</span></button>
+          <button aria-label="目录" title="目录（Ctrl + F 搜索章节）" aria-keyshortcuts="Control+F" :aria-expanded="left==='目录'" :aria-pressed="left==='目录'" @click="panel('目录')"><List/><span>目录</span></button>
+          <button aria-label="书签" :title="drawerTitle" :aria-expanded="left==='书签'" :aria-pressed="left==='书签'" @click="panel('书签')">
+            <component :is="currentMark?BookmarkCheck:Bookmark"/><span>书签</span><i v-if="drafts.size" class="cr-drafts">{{drafts.size}}</i>
+          </button>
+          <button v-if="returnPoint" class="cr-return" aria-label="返回原处" aria-keyshortcuts="Alt+ArrowLeft"
+            :title="'返回 '+chapters[returnPoint.position.chapter].title+' · 第 '+(returnPoint.position.page+1)+' 页（Alt + ←）'" @click="revisit"><Undo2/><span>返回原处</span></button>
+        </div>
+        <strong class="folio-title" :title="comic.title+' · '+chapter.title" data-tauri-drag-region>
+          <span data-tauri-drag-region>{{comic.title}}</span>
+          <small data-tauri-drag-region>{{chapter.title}}</small>
+        </strong>
+        <div class="cr-actions" data-tauri-drag-region>
+          <button aria-label="阅读设置" title="阅读设置" :aria-pressed="right" :aria-expanded="right" @click="openOptions"><Settings2/><span>阅读设置</span></button>
+          <button :aria-label="full?'退出全屏':'进入全屏'" aria-keyshortcuts="F11" :title="full?'退出全屏（F11）':'全屏（F11）'" @click="toggleFull">
+            <component :is="full?Minimize:Maximize"/><span>{{full?'退出全屏':'全屏'}}</span>
+          </button>
+        </div>
       </header>
       <aside v-if="left" class="cr-drawer cr-left" :aria-label="left">
         <div class="cr-head"><strong>{{left}}</strong><span v-if="left==='目录'">{{here.chapter+1}} / {{chapters.length}} 话</span><div class="cr-space"/>
-          <button class="cr-pin" :aria-label="prefs.pin?'取消固定':'固定面板'" :aria-pressed="prefs.pin" @click="prefs.pin=!prefs.pin"><Pin/></button>
-          <button aria-label="关闭左侧栏" @click="left=''"><X/></button>
+          <button class="cr-pin" :title="prefs.pin?'选话后自动关闭面板':'选话后保留面板'" :aria-label="prefs.pin?'取消固定':'固定面板'" :aria-pressed="prefs.pin" @click="prefs.pin=!prefs.pin"><Pin/></button>
+          <button aria-label="关闭左侧栏" title="关闭（Esc）" @click="closePanel(left,$event.detail===0)"><X/></button>
         </div>
         <template v-if="left==='目录'">
           <div class="cr-switch">
@@ -781,7 +969,7 @@ onBeforeUnmount(()=>{
               <button :disabled="(batch+1)*thumbCount>=chapter.page_count" aria-label="下一组缩略图" @click="batch++"><ChevronRight/></button>
             </div>
             <div :key="chapter.id+'-'+batch" ref="directory" class="cr-thumbnails">
-              <button v-for="index in thumbnailPages" :key="index" :aria-label="'跳至第 '+(index+1)+' 页'" :aria-current="here.page===index" @click="jump({chapter:here.chapter,page:index},0,true)">
+              <button v-for="index in thumbnailPages" :key="index" :aria-label="'跳至第 '+(index+1)+' 页'" :aria-current="here.page===index" @click="lookup({chapter:here.chapter,page:index},0,true)">
                 <img v-if="!unavailable.has(thumb(chapter.id,index))" :src="thumb(chapter.id,index)" alt="" loading="lazy" @error="unavailable.add(thumb(chapter.id,index))"/>
                 <small v-else>{{comic.source==='network'&&!chapter.downloaded?'尚未缓存':'暂无预览'}}</small>
                 {{index+1}}
@@ -789,12 +977,13 @@ onBeforeUnmount(()=>{
             </div>
           </template>
           <template v-else>
-            <div class="cr-search"><input v-model="filter" type="search" aria-label="搜索章节" placeholder="搜索章名或话数"/>
+            <div class="cr-search"><input v-model="filter" type="search" aria-label="搜索章节" placeholder="输入话数或章名" title="输入话数或章名，输入 # 加序号定位原目录" @keydown="searchKey"/>
               <button @click="filter='';scrollDirectory()">定位本话</button>
             </div>
-            <div ref="directory" class="cr-list">
+            <small v-if="filter.trim()&&filteredChapters.length" class="cr-results" role="status">找到 {{filteredChapters.length}} 话{{filteredChapters.length===1?' · 回车阅读':''}}</small>
+            <div ref="directory" class="cr-list cr-episodes">
               <button v-for="{chapter:c,index} in filteredChapters" :key="c.id" :aria-current="index===here.chapter" @click="openChapter(index)">
-                <span>{{c.title}}</span><small>{{c.page_count}} 页</small><small v-if="syncing.has(c.id)">待同步</small><Check v-else-if="c.is_read" aria-label="已读"/>
+                <span :title="c.title">{{c.title}}</span><small>{{index===here.chapter?'第 '+(here.page+1)+' 页':c.page_count+' 页'}}</small><small v-if="syncing.has(c.id)">待同步</small><Check v-else-if="c.is_read" aria-label="已读"/>
               </button>
               <div v-if="!filteredChapters.length" class="cr-empty" role="status">
                 没有匹配的章节
@@ -814,7 +1003,7 @@ onBeforeUnmount(()=>{
           <div class="cr-list">
             <p v-if="!marks.length" class="cr-muted">暂时没有书签</p>
             <div v-for="m in marks" :key="m.id" class="cr-mark-row">
-              <button @click="jump({chapter:chapters.findIndex(c=>c.id===m.chapter_id),page:m.page},m.offset,true)">
+              <button @click="lookup({chapter:chapters.findIndex(c=>c.id===m.chapter_id),page:m.page},m.offset,true)">
                 <img v-if="!unavailable.has(thumb(m.chapter_id,m.page))" loading="lazy" :src="thumb(m.chapter_id,m.page)" alt="" @error="unavailable.add(thumb(m.chapter_id,m.page))"/>
                 <ImageIcon v-else aria-label="暂无预览"/>
                 <span>{{chapters.find(c=>c.id===m.chapter_id)?.title}} · 第 {{m.page+1}} 页<small v-if="m.note">{{m.note}}</small></span>
@@ -825,62 +1014,133 @@ onBeforeUnmount(()=>{
         </template>
       </aside>
       <aside v-if="right" class="cr-drawer cr-right" aria-label="阅读设置">
-        <div class="cr-head"><strong>阅读设置</strong><div class="cr-space"/>
-          <button class="cr-pin" :aria-label="prefs.pin?'取消固定设置':'固定设置面板'" :aria-pressed="prefs.pin" @click="prefs.pin=!prefs.pin"><Pin/></button>
-          <button @click="Object.assign(prefs,defaults);chooseMode('auto')">恢复默认</button>
-          <button aria-label="关闭阅读设置" @click="right=false"><X/></button>
+        <div class="cr-head">
+          <strong>漫画阅读设置</strong><div class="cr-space"/>
+          <button class="cr-pin" :title="prefs.pin?'点击画面时关闭设置':'点击画面时保留设置'" :aria-label="prefs.pin?'取消固定设置':'固定设置面板'" :aria-pressed="prefs.pin" @click="prefs.pin=!prefs.pin"><Pin/></button>
+          <button aria-label="关闭阅读设置" title="关闭（Esc）" @click="closePanel('阅读设置',$event.detail===0)"><X/></button>
         </div>
         <div class="cr-options">
-          <section><strong>阅读模式</strong>
-            <div class="cr-values cr-modes"><button v-for="[key,name] in modes" :key="key" :aria-pressed="prefs.mode===key" @click="chooseMode(key)">{{name}}</button></div>
-            <small v-if="prefs.mode==='auto'">根据画幅使用{{mode==='strip'?'纵向连续':'单页'}}阅读</small>
-          </section>
-          <section><strong>阅读方向</strong>
-            <div class="cr-values"><button :aria-pressed="!prefs.rtl" @click="prefs.rtl=false">从左向右</button><button :aria-pressed="prefs.rtl" @click="prefs.rtl=true">从右向左</button></div>
+          <section>
+            <div class="cr-setting-title"><strong>阅读模式</strong><small v-if="prefs.mode==='auto'">当前为{{modeLabel}}</small></div>
+            <div class="cr-values cr-modes" role="group" aria-label="阅读模式">
+              <button v-for="[key,name] in modes" :key="key" :title="key==='strip'?'纵向连续 · 适合长条漫画':name" :aria-label="name" :aria-pressed="prefs.mode===key" @click="chooseMode(key)">
+                <component :is="modeIcons[key]"/>{{shortModes[key]}}
+              </button>
+            </div>
             <label v-if="mode==='spread'"><input type="checkbox" v-model="prefs.soloCover"/>封面单独显示</label>
           </section>
-          <section><strong>页面适配</strong>
-            <div class="cr-values"><button v-for="[key,name] in fits" :key="key" :aria-pressed="effectiveFit===key" @click="prefs.autoFit=false;prefs.fit=key;prefs.zoom=100">{{name}}</button></div>
-            <label v-if="effectiveFit==='width'||effectiveFit==='contain'"><input type="checkbox" v-model="prefs.fixed"/>固定宽度</label>
+          <section>
+            <div class="cr-setting-title"><strong>翻页方向</strong><small v-if="mode==='strip'">上下滚动 · 左右键翻页</small></div>
+            <div class="cr-values" role="group" aria-label="翻页方向">
+              <button :aria-pressed="!prefs.rtl" @click="prefs.rtl=false">从左向右</button>
+              <button :aria-pressed="prefs.rtl" @click="prefs.rtl=true">从右向左</button>
+            </div>
+          </section>
+          <section>
+            <div class="cr-setting-title"><strong>页面适配</strong><small v-if="prefs.mode==='auto'&&prefs.autoFit">随画面切换</small></div>
+            <div class="cr-values" role="group" aria-label="页面适配">
+              <button v-for="[key,name] in fits" :key="key" :title="name" :aria-label="name" :aria-pressed="effectiveFit===key" @click="prefs.autoFit=false;prefs.fit=key;prefs.zoom=100">{{fitNames[key]}}</button>
+            </div>
+          </section>
+          <section>
+            <div class="cr-setting-title"><strong>画面背景</strong>
+              <label class="cr-color">自定义<input aria-label="自定义背景颜色" type="color" v-model="prefs.bg"/></label>
+            </div>
+            <div class="cr-values cr-papers" role="group" aria-label="画面背景">
+              <button v-for="[name,color] in papers" :key="color" :aria-pressed="prefs.bg?.toLowerCase()===color" @click="prefs.bg=color">
+                <i :style="{background:color}"/>{{name}}
+              </button>
+            </div>
+          </section>
+          <section>
+            <div class="cr-setting-title">
+              <strong>缩放</strong>
+              <div class="cr-stepper">
+                <button aria-label="缩小画面" :disabled="prefs.zoom<=20" @click="zoom(-10)"><Minus/></button>
+                <button aria-label="恢复默认缩放" title="恢复 100%" @click="resetZoom">{{prefs.zoom}}%</button>
+                <button aria-label="放大画面" :disabled="prefs.zoom>=400" @click="zoom(10)"><Plus/></button>
+              </div>
+            </div>
+            <input :value="prefs.zoom" type="range" min="20" max="400" step="5" aria-label="画面缩放" :aria-valuetext="prefs.zoom+'%'" @input="zoom(Number(($event.target as HTMLInputElement).value)-prefs.zoom)"/>
+            <label class="cr-range">亮度<input v-model.number="prefs.brightness" type="range" min="30" max="140"/><span>{{prefs.brightness}}%</span></label>
+          </section>
+          <section>
+            <div class="cr-setting-title"><strong>画幅细节</strong>
+              <label v-if="effectiveFit==='width'||effectiveFit==='contain'"><input type="checkbox" v-model="prefs.fixed"/>固定宽度</label>
+            </div>
             <label v-if="effectiveFit==='width'||effectiveFit==='contain'" class="cr-range">宽度
               <input v-if="prefs.fixed" v-model.number="prefs.fixedWidth" type="range" min="300" max="2400" step="20" aria-label="固定宽度"/>
               <input v-else v-model.number="prefs.width" type="range" min="25" max="100" aria-label="宽度比例"/>
               <span>{{prefs.fixed?prefs.fixedWidth+' px':prefs.width+'%'}}</span>
             </label>
             <label class="cr-range">间距<input v-model.number="prefs.gap" type="range" min="0" max="40"/><span>{{prefs.gap}} px</span></label>
-            <button @click="prefs.rotation=(prefs.rotation+90)%360"><RotateCw/>顺时针旋转 · {{prefs.rotation}}°</button>
-            <label><input type="checkbox" v-model="prefs.trim"/>裁剪白边</label>
-          </section>
-          <section><strong>阅读背景</strong>
-            <div class="cr-swatches"><button v-for="[name,color] in [['黑色','#000000'],['深灰','#202123'],['浅灰','#e5e5e5'],['白色','#ffffff'],['浅绿','#c7e5ce']]" :key="color" :style="{background:color}" :aria-label="name" :aria-pressed="prefs.bg===color" @click="prefs.bg=color"/>
-              <input aria-label="自定义背景颜色" type="color" v-model="prefs.bg"/>
+            <div class="cr-setting-title">
+              <label><input type="checkbox" v-model="prefs.trim"/>裁剪白边</label>
+              <button @click="prefs.rotation=(prefs.rotation+90)%360"><RotateCw/>顺时针旋转 · {{prefs.rotation}}°</button>
             </div>
-            <label class="cr-range">亮度<input v-model.number="prefs.brightness" type="range" min="30" max="140"/><span>{{prefs.brightness}}%</span></label>
+            <div class="cr-swatches">
+              其他背景
+              <button v-for="[name,color] in otherPapers" :key="color" :title="name" :style="{background:color}" :aria-label="name" :aria-pressed="prefs.bg?.toLowerCase()===color" @click="prefs.bg=color"/>
+            </div>
           </section>
           <section>
+            <strong>阅读操作</strong>
             <label><input type="checkbox" v-model="prefs.autoHide"/>自动隐藏工具栏</label>
             <label><input type="checkbox" v-model="prefs.divider"/>显示跨话分隔</label>
-            <button :disabled="working" @click="setCover"><ImageIcon/>用当前页作封面</button>
-            <button :disabled="working" class="cr-save" @click="asDefault">设为全局默认</button>
-            <small>自动保存本漫画的阅读设置。左右键翻页，上下键滚动，空格向前阅读。Ctrl + 滚轮缩放，双击恢复。按住中键局部放大，左键拖动画面，Ctrl + F 搜索章节。</small>
+            <button :disabled="working||!pageReady()" @click="setCover"><ImageIcon/>用当前页作封面</button>
+            <details class="cr-guide">
+              <summary>快捷键与鼠标操作</summary>
+              <dl>
+                <dt>← / →</dt><dd>前后翻页</dd>
+                <dt>↑ / ↓</dt><dd>上下滚动</dd>
+                <dt>空格</dt><dd>向前阅读一屏</dd>
+                <dt>Ctrl + F</dt><dd>搜索章节</dd>
+                <dt>Ctrl + G</dt><dd>跳转到指定页</dd>
+                <dt>Alt + ←</dt><dd>返回查阅前的位置</dd>
+                <dt>Ctrl + 滚轮</dt><dd>缩放指针所在区域</dd>
+                <dt>双击</dt><dd>恢复 100% 缩放</dd>
+                <dt>左键拖动</dt><dd>移动画面</dd>
+                <dt>按住中键</dt><dd>局部放大</dd>
+                <dt>F11</dt><dd>切换全屏</dd>
+              </dl>
+            </details>
           </section>
+        </div>
+        <div class="cr-defaults">
+          <small>本漫画自动保存</small>
+          <button title="恢复初始阅读设置" @click="Object.assign(prefs,readerDefaults)">恢复默认</button>
+          <button :disabled="working" class="cr-save" @click="asDefault">设为全局默认</button>
         </div>
       </aside>
       <footer class="cr-bottom" :class="{hidden:!shown,'cr-single-page':chapter.page_count===1}" @mouseenter="reveal" @mouseleave="controls&&reveal()">
-        <button title="上一话" aria-label="上一话" :disabled="!here.chapter" @click="byChapter(-1)"><ChevronsLeft/></button>
-        <button aria-label="上一页" title="上一页" :disabled="firstPage" @click="turn(-1)"><ChevronLeft/></button>
-        <button class="cr-current" aria-label="定位当前章节" :title="chapter.title" @click="left='';panel('目录')"><List/><span>{{chapter.title}}</span></button>
-        <input v-if="chapter.page_count>1" class="cr-seek" aria-label="章节页码" :style="{'--cr-fill':((dragPage??here.page+1)-1)/(chapter.page_count-1)*100+'%'}" :value="dragPage??here.page+1" type="range" min="1" :max="chapter.page_count" :dir="prefs.rtl?'rtl':'ltr'" @input="dragPage=Number(($event.target as HTMLInputElement).value)" @change="scrub"
-          @pointermove="previewAt" @pointerenter="previewAt" @pointerleave="endPreview" @pointercancel="dragPage=undefined;endPreview()" @pointerup="endPreview"/>
-        <span v-else class="cr-space"/>
-        <span class="cr-pages">{{pageLabel}} / {{chapter.page_count}} 页</span>
+        <div class="cr-chapter-nav" :dir="prefs.rtl?'rtl':'ltr'">
+          <button v-if="chapters.length>1" :title="chapters[here.chapter-1]?.title||'已是第一话'" aria-label="上一话" :disabled="!here.chapter" @click="byChapter(-1)"><ChevronsLeft/><span>上一话</span></button>
+          <button class="cr-current" aria-label="定位当前章节" :title="chapter.title" @click="left='';panel('目录')"><List/><span>{{chapter.title}}</span></button>
+          <button v-if="chapters.length>1" :title="chapters[here.chapter+1]?.title||'已是最后一话'" aria-label="下一话" :disabled="here.chapter===chapters.length-1" @click="byChapter(1)"><span>下一话</span><ChevronsRight/></button>
+        </div>
+        <div class="cr-pagination" :dir="prefs.rtl?'rtl':'ltr'">
+          <button v-if="chapter.page_count>1||chapters.length>1" :aria-keyshortcuts="prefs.rtl?'ArrowRight':'ArrowLeft'" aria-label="上一页" :title="prefs.rtl?'上一页（→）':'上一页（←）'" :disabled="firstPage" @click="turn(-1)"><ChevronLeft/></button>
+          <input v-if="chapter.page_count>1" class="cr-seek" aria-label="章节页码" :style="{'--cr-fill':((dragPage??here.page+1)-1)/(chapter.page_count-1)*100+'%'}" :value="dragPage??here.page+1" type="range" min="1" :max="chapter.page_count" :dir="prefs.rtl?'rtl':'ltr'" :aria-valuetext="'第 '+(dragPage??here.page+1)+' 页，共 '+chapter.page_count+' 页'" @input="dragPage=Number(($event.target as HTMLInputElement).value)" @change="scrub"
+            @pointermove="previewAt" @pointerenter="previewAt" @pointerleave="endPreview" @pointercancel="dragPage=undefined;endPreview()" @pointerup="endPreview"/>
+          <span v-else class="cr-space"/>
+          <button v-if="chapter.page_count>1&&editingPage===undefined" ref="pageButton" class="cr-pages" aria-label="跳转到指定页" aria-keyshortcuts="Control+G" title="输入页码跳转（Ctrl + G）" @click="editPage">{{pageLabel}} / {{chapter.page_count}} 页</button>
+          <span v-else-if="editingPage!==undefined" class="cr-pages cr-enter-page">
+            <input ref="pageEntry" v-model="editingPage" type="text" inputmode="numeric" aria-label="输入页码" autocomplete="off" @keydown.enter="submitPage" @blur="editingPage=undefined"/> / {{chapter.page_count}} 页
+          </span>
+          <span v-else class="cr-pages">{{pageLabel}} / {{chapter.page_count}} 页</span>
+          <button :aria-keyshortcuts="prefs.rtl?'ArrowLeft':'ArrowRight'" aria-label="下一页" :title="lastPage?'读到页尾后完成阅读':prefs.rtl?'下一页（←）':'下一页（→）'" @click="turn(1)"><Check v-if="lastPage" class="cr-end"/><ChevronRight v-else/></button>
+        </div>
+        <label class="cr-inline-mode" :title="'切换阅读模式 · '+(prefs.mode==='auto'?'智能 · ':'')+modeLabel">
+          <component :is="modeIcons[prefs.mode]"/><span>{{prefs.mode==='auto'?'智能 · ':''}}{{modeLabel}}</span><ChevronDown/>
+          <select aria-label="切换阅读模式" :value="prefs.mode" @change="inlineMode">
+            <option v-for="[key,name] in modes" :key="key" :value="key">{{name}}</option>
+          </select>
+        </label>
         <div class="cr-zoom">
           <button aria-label="缩小" title="缩小" :disabled="prefs.zoom<=20" @click="zoom(-10)"><Minus/></button>
           <button aria-label="重置缩放" title="恢复 100%" @click="resetZoom">{{prefs.zoom}}%</button>
           <button aria-label="放大" title="放大" :disabled="prefs.zoom>=400" @click="zoom(10)"><Plus/></button>
         </div>
-        <button aria-label="下一页" :title="lastPage?'已到末页，读到页尾后点击完成阅读':'下一页'" @click="turn(1)"><ChevronRight/></button>
-        <button aria-label="下一话" title="下一话" :disabled="here.chapter===chapters.length-1" @click="byChapter(1)"><ChevronsRight/></button>
       </footer>
       <div v-if="preview!==undefined&&shown" class="cr-preview" :style="{left:previewX+'px'}">
         <img v-if="seek!==undefined&&!unavailable.has(thumb(chapter.id,seek))" :key="seek" :src="thumb(chapter.id,seek)" alt="" @error="unavailable.add(($event.target as HTMLImageElement).getAttribute('src')!)"/>
@@ -893,8 +1153,8 @@ onBeforeUnmount(()=>{
         <div><button autofocus @click="resolveExit(false)">返回编辑</button><button @click="resolveExit(true)">放弃草稿并离开</button></div>
       </dialog>
       <dialog ref="removeDialog" class="cr-confirm" aria-labelledby="cr-remove-heading" @close="removing=undefined">
-        <strong id="cr-remove-heading">移除书签和备注？</strong>
-        <p v-if="removing" style="overflow-wrap:anywhere">{{chapters.find(c=>c.id===removing?.chapter_id)?.title}} · 第 {{removing.page+1}} 页<br/>{{removing.note.slice(0,80)}}{{removing.note.length>80?'…':''}}</p>
+        <strong id="cr-remove-heading">{{removing?.note?'移除书签和备注？':'移除书签？'}}</strong>
+        <p v-if="removing" style="overflow-wrap:anywhere">{{chapters.find(c=>c.id===removing?.chapter_id)?.title}} · 第 {{removing.page+1}} 页<template v-if="removing.note"><br/>{{removing.note.slice(0,80)}}{{removing.note.length>80?'…':''}}</template></p>
         <div><button autofocus @click="removeDialog?.close()">取消</button><button :disabled="working||!removing" @click="removing&&bookmark(removing)">确认移除</button></div>
       </dialog>
       <button v-if="savingError" class="cr-status" @click="retryProgress().catch(()=>{})">{{savingError}}</button>
@@ -909,32 +1169,42 @@ onBeforeUnmount(()=>{
 </template>
 <style scoped>
 .comic-reader {
-  --bar:46px;--foot:44px;--card:var(--ui-control,#fcfaf6);--line:var(--ui-line,#ddd8d0);
+  --bar:44px;--foot:42px;--card:var(--ui-control,#fcfaf6);--line:var(--ui-line,#ddd8d0);
+  --panel-left:clamp(276px,28vw,304px);--panel-right:clamp(286px,32vw,320px);
+  --rail:var(--card);--selected-ink:var(--cr-accent);
   --ink:var(--ui-ink,#292722);--muted:var(--ui-muted,#776f64);--hover:var(--ui-hover,#eeeae2);
-  --cr-accent:var(--ui-accent,#285e4c);--cr-selected:color-mix(in srgb,var(--cr-accent) 12%,var(--card));
+  --cr-accent:var(--ui-accent,#205949);--cr-selected:color-mix(in srgb,var(--cr-accent) 12%,var(--card));
   position:fixed;inset:0;z-index:980;background:var(--cr-bg);color:var(--ink);
   font-size:calc(13px * var(--font-scale,1));line-height:1.45;user-select:none;overflow:hidden;
 }
 .comic-reader.cr-dark-hud {
-  color-scheme:dark;--ui-control:#1b211f;--ui-line:#37423d;--ui-ink:#e2e9e4;--ui-muted:#adbcb3;
-  --ui-hover:#303e37;--ui-accent:#a6d3bb;--ui-focus:var(--ui-accent);--ui-on-accent:#14251e;--cr-selected:#2b463a;
+  color-scheme:dark;--ui-control:#1e2220;--ui-line:#363c38;--ui-ink:#edece6;--ui-muted:#b1bbb4;
+  --ui-hover:#2d3531;--ui-accent:#a8d6bf;--ui-focus:var(--ui-accent);--ui-on-accent:#14251e;
+  --rail:#161917;--cr-selected:#205949;--selected-ink:#f2faf5;
 }
 .comic-reader button {
   display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:30px;min-height:30px;
-  height:auto;padding:5px 8px;border-radius:6px;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;
+  height:auto;padding:5px 8px;border-radius:4px;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;
+  white-space:nowrap;
 }
 .comic-reader button:hover:not(:disabled){background:var(--hover)}
-.comic-reader button[aria-pressed=true]{color:var(--cr-accent);background:var(--cr-selected)}
+.comic-reader button[aria-pressed=true]{color:var(--selected-ink);background:var(--cr-selected)}
+.comic-reader button[aria-pressed=true]:not(:disabled):hover{background:color-mix(in srgb,var(--cr-selected) 86%,var(--cr-accent));color:var(--selected-ink)}
 .comic-reader button:disabled{cursor:default;opacity:.45}
 .comic-reader button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
-.comic-reader button svg,.cr-placeholder svg{width:16px;height:16px;flex:none}
+.comic-reader button svg,.cr-placeholder svg{width:16px;height:16px;flex:none;stroke-width:1.7}
+.comic-reader input[type=range],.comic-reader input[type=checkbox]{accent-color:var(--cr-accent)}
 .cr-viewport{
   position:absolute;inset:0;overflow:auto;overscroll-behavior:none;overflow-anchor:none;scrollbar-width:none;
   background:var(--cr-bg);color:#fff;line-height:0;
 }
 .cr-viewport.cr-reserved{top:var(--bar);bottom:var(--foot)}
-.cr-viewport.cr-pin-left{left:292px}
-.cr-viewport.cr-pin-right{right:292px}
+.cr-viewport.cr-pin-left{left:var(--panel-left)}
+.cr-viewport.cr-pin-right{right:var(--panel-right)}
+.cr-pan .cr-clip{cursor:grab}
+.cr-pan .cr-clip:active{cursor:grabbing}
+.cr-viewport:focus{outline:0}
+.cr-viewport:not(.cr-horizontal) .cr-track:not(.cr-column) .cr-image{box-shadow:0 4px 16px #0002}
 .cr-lens{position:fixed;z-index:6;transform:translate(-50%,-50%);width:216px;height:216px;pointer-events:none;border:2px solid #fff;border-radius:50%;box-shadow:0 4px 24px #0006;background:var(--cr-bg)}
 .cr-lens[hidden]{display:none}
 .cr-viewport::-webkit-scrollbar{display:none}
@@ -948,7 +1218,7 @@ onBeforeUnmount(()=>{
 .cr-image img{display:block;position:absolute;max-width:none;max-height:none;margin:0;pointer-events:none}
 .cr-prefetch{display:none}
 .cr-divider{display:flex;justify-content:center;align-items:center;flex:none;height:42px;line-height:1.4;font-size:12px}
-.cr-divider span{background:#17191dc9;border-radius:16px;padding:5px 16px}
+.cr-divider span{background:var(--rail);color:var(--muted);border-radius:3px;padding:5px 16px}
 .cr-horizontal .cr-divider{writing-mode:vertical-rl;height:auto;width:42px}
 .cr-horizontal .cr-divider span{padding:16px 5px}
 .cr-placeholder,.cr-unavailable{
@@ -959,27 +1229,48 @@ onBeforeUnmount(()=>{
 .cr-placeholder{position:sticky;inset:0 auto auto 0;width:min(100%,var(--cr-vw));height:min(100%,var(--cr-vh))}
 .cr-placeholder svg{color:var(--cr-accent);width:24px;height:24px}
 .cr-placeholder button,.cr-unavailable button,.cr-empty button{color:var(--cr-accent);background:var(--cr-selected);padding-inline:14px}
-.cr-top,.cr-bottom {
-  position:absolute;z-index:4;left:0;right:0;display:flex;align-items:center;gap:6px;
-  background:color-mix(in srgb,var(--card) 96%,transparent);backdrop-filter:blur(12px);
-  padding:0 12px;transition:transform .16s ease,opacity .16s ease;
+.cr-top,.cr-bottom{
+  position:absolute;z-index:4;left:0;right:0;align-items:center;gap:clamp(6px,.65vw,12px);
+  background:var(--rail);padding-inline:clamp(14px,1.6vw,32px)
 }
-.cr-top{top:0;height:var(--bar);padding-right:4px;border-bottom:1px solid var(--line)}
-.cr-top :deep(.window-controls){display:flex;align-items:stretch;align-self:stretch}
-.cr-top :deep(.window-control){width:40px;padding:0;border:none;border-radius:0;background:transparent;color:var(--muted);display:grid;place-items:center}
-.cr-top :deep(.window-control:hover){background:var(--hover)}
-.cr-top :deep(.window-close:hover){background:#c42b32;color:white}
-.cr-top :deep(.window-control svg){width:14px;height:14px}
-.cr-top strong,.cr-current span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
-.cr-top strong{min-width:0;max-width:46vw;font-size:calc(14px * var(--font-scale,1));font-weight:500}
-.cr-top .folio-title{margin-inline:8px}
+.cr-top{
+  top:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,34%) minmax(0,1fr);
+  height:var(--bar);border-bottom:1px solid var(--line)
+}
+.cr-nav,.cr-actions{display:flex;align-items:center;gap:clamp(5px,.85vw,15px);height:100%;min-width:0}
+.cr-actions{justify-content:flex-end}
 .cr-top button{flex:none}
+.cr-top button.cr-return{color:var(--cr-accent)}
+.cr-top .cr-drafts{font:600 12px/1.25 var(--font-ui);color:var(--selected-ink);font-variant-numeric:tabular-nums}
+.cr-top .folio-title{
+  min-width:0;display:flex;align-items:baseline;justify-content:center;gap:9px;
+  font:500 calc(16px * var(--font-scale,1))/1.45 var(--ink-serif);letter-spacing:.035em
+}
+.cr-top strong span,.cr-top strong small,.cr-current span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.cr-top strong small{font:inherit;letter-spacing:.02em}
+.cr-top strong small::before{content:'·';padding-right:9px;color:var(--muted)}
 .cr-top.hidden{transform:translateY(-100%)}
-.cr-bottom{bottom:0;height:var(--foot);border-top:1px solid var(--line)}
+.cr-bottom{display:flex;bottom:0;height:var(--foot);border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
 .cr-bottom.hidden{transform:translateY(100%)}
 .hidden{opacity:0;pointer-events:none}
-.cr-bottom .cr-current{min-width:0;max-width:min(23vw,180px)}
+.cr-chapter-nav{display:flex;align-items:center;gap:3px;min-width:0;max-width:32%;padding-right:10px;border-right:1px solid var(--line)}
+.cr-bottom .cr-current{min-width:34px;max-width:min(12vw,168px);direction:ltr}
+.cr-pagination{display:flex;flex:1;align-items:center;min-width:0;gap:inherit}
+.cr-pagination .cr-pages{direction:ltr}
+.cr-bottom [dir=rtl]>button:not(.cr-current)>svg:not(.cr-end){transform:scaleX(-1)}
+.cr-current>svg{display:none}
+.cr-chapter-nav>button:not(.cr-current){flex:none;color:var(--muted)}
 .cr-space{flex:1;align-self:stretch}
+.cr-inline-mode{
+  position:relative;display:inline-flex;flex-direction:row;height:32px;align-items:center;flex:none;gap:6px;
+  padding:5px 8px;white-space:nowrap;border-radius:4px;color:var(--muted);cursor:pointer
+}
+.cr-inline-mode svg{width:16px;height:16px;stroke-width:1.7}
+.cr-inline-mode svg:last-of-type{width:13px;height:13px}
+.cr-inline-mode:hover{background:var(--hover);color:var(--ink)}
+.cr-inline-mode:has(:focus-visible){outline:2px solid var(--ui-focus);outline-offset:-2px}
+.cr-inline-mode select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.cr-inline-mode select option{background:var(--card);color:var(--ink)}
 .comic-reader input[type=range]{appearance:auto;min-width:0;flex:1;height:22px;width:100%;background:transparent!important;box-shadow:none;border:none;padding:0;cursor:pointer}
 .comic-reader input[type=range]:focus-visible{outline:2px solid var(--ui-focus);outline-offset:3px}
 @media (forced-colors:none){
@@ -990,17 +1281,24 @@ onBeforeUnmount(()=>{
   }
   .cr-seek::-webkit-slider-thumb{appearance:none;background:var(--cr-accent);height:12px;width:12px;border-radius:50%;margin-top:-4.5px}
 }
-.cr-zoom{display:flex;align-items:center;border-left:1px solid var(--line);border-right:1px solid var(--line);margin:0 6px;padding:0 6px}
-.cr-zoom button:nth-child(2){min-width:4.4em;font-variant-numeric:tabular-nums}
-.cr-pages{min-width:6em;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}
+.cr-zoom{display:flex;align-items:center;border-left:1px solid var(--line);padding-left:7px}
+.cr-zoom button:nth-child(2),.cr-stepper button:nth-child(2){min-width:4.4em;font-variant-numeric:tabular-nums}
+.cr-bottom .cr-pages{flex:none;min-width:6em;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}
+.cr-bottom button.cr-pages{color:var(--ink)}
+.cr-bottom .cr-enter-page{display:flex;align-items:center;gap:5px}
+.cr-enter-page input{width:4em;min-width:0;height:28px;padding:2px 4px;border-radius:5px;border:1px solid var(--cr-accent);background:var(--card);color:var(--ink);font:inherit;text-align:center}
 .cr-drawer{
-  position:absolute;z-index:3;top:var(--bar);bottom:var(--foot);width:min(292px,90vw);display:flex;flex-direction:column;
-  background:var(--card);box-shadow:0 2px 14px #0002;overflow:hidden;
+  position:absolute;z-index:3;top:var(--bar);bottom:var(--foot);display:flex;flex-direction:column;
+  background:var(--card);overflow:hidden;scrollbar-width:thin;
 }
-.cr-left{left:0;border-right:1px solid var(--line)}
-.cr-right{right:0;border-left:1px solid var(--line)}
+.cr-left{left:0;width:var(--panel-left);border-right:1px solid var(--line)}
+.cr-right{right:0;width:var(--panel-right);border-left:1px solid var(--line)}
+.cr-drawer :is(.cr-options,.cr-list,.cr-mark,.cr-thumbnails){
+  scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 38%,transparent) transparent;
+  overscroll-behavior:contain;scroll-padding-block:10px
+}
 .cr-head,.cr-search{display:flex;align-items:center;gap:5px;padding:10px 12px;border-bottom:1px solid var(--line)}
-.cr-head strong{font-size:calc(15px * var(--font-scale,1));font-weight:600;white-space:nowrap}
+.cr-head strong{font:600 calc(17px * var(--font-scale,1))/1.4 var(--ink-serif);white-space:nowrap}
 .cr-head>span{color:var(--muted);font-size:calc(12px * var(--font-scale,1));margin-left:5px;font-variant-numeric:tabular-nums}
 .cr-head>button{flex:none}
 .cr-search input:focus,.cr-mark textarea:focus{border-color:var(--ui-focus)}
@@ -1011,10 +1309,15 @@ onBeforeUnmount(()=>{
 .cr-list,.cr-options{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .cr-list{padding:6px 10px}
 .cr-list>button,.cr-mark-row{display:flex;align-items:center;width:100%;padding:12px 8px;border-radius:0;border-bottom:1px solid var(--line);text-align:left;white-space:normal}
-.cr-list>button[aria-current=true]{color:var(--cr-accent);background:var(--cr-selected);box-shadow:inset 3px 0 var(--cr-accent);font-weight:600}
+.cr-list>button[aria-current=true]{color:var(--selected-ink);background:var(--cr-selected);box-shadow:inset 2px 0 var(--cr-accent);font-weight:600}
+.cr-list>button[aria-current=true]:hover{color:var(--cr-accent)}
 .cr-list span{flex:1;min-width:0;overflow-wrap:anywhere}
 .cr-list small,.cr-options small,.cr-muted{font-size:calc(12px * var(--font-scale,1));color:var(--muted);line-height:1.65}
 .cr-list small{display:block;flex:none}
+.cr-results{padding:8px 16px 0;color:var(--cr-accent);font-size:12px}
+.cr-episodes>button{content-visibility:auto;contain-intrinsic-block-size:auto 44px;overflow-anchor:none}
+.cr-episodes>button span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.cr-episodes>button[aria-current=true] small{color:inherit}
 .cr-mark-row{padding:5px 0}
 .cr-mark-row button:first-child{flex:1;min-width:0;text-align:left;white-space:normal}
 .cr-mark-row img{width:36px;height:46px;object-fit:contain;flex:none}
@@ -1022,54 +1325,125 @@ onBeforeUnmount(()=>{
 .cr-switch button{flex:1}
 .cr-thumbnails{display:grid;flex:1;min-height:0;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:max-content;align-content:start;overflow-y:auto;padding:8px;gap:4px}
 .cr-thumbnails button{display:flex;flex-direction:column;gap:4px;padding:4px;min-width:0}
-.cr-thumbnails button[aria-current=true]{background:var(--cr-selected);box-shadow:inset 0 0 0 1px var(--cr-accent)}
+.cr-thumbnails button[aria-current=true]{color:var(--selected-ink);background:var(--cr-selected);box-shadow:inset 0 0 0 1px var(--cr-accent)}
 .cr-thumbnails img,.cr-thumbnails small{width:100%;height:98px;flex:none;object-fit:contain;background:var(--hover);border-radius:4px}
 .cr-thumbnails small{display:grid;place-items:center;color:var(--muted)}
 .cr-preview{position:absolute;z-index:6;bottom:calc(var(--foot) + 8px);pointer-events:none;display:grid;justify-items:center;gap:5px;background:var(--card);padding:8px;width:128px;transform:translateX(-50%);border-radius:8px;box-shadow:0 4px 22px #0004}
 .cr-preview img{width:112px;height:146px;object-fit:contain}
-.cr-confirm{background:var(--card);color:var(--ink);border:1px solid var(--line);padding:20px;width:min(360px,90vw);border-radius:12px;box-shadow:0 8px 40px #0004;margin:auto}
+.cr-confirm{background:var(--card);color:var(--ink);border:1px solid var(--line);padding:22px;width:min(390px,90vw);border-radius:7px;box-shadow:0 8px 40px #0004;margin:auto}
+.cr-confirm>strong{font:600 18px/1.5 var(--ink-serif)}
+.cr-confirm div button:first-child{color:var(--cr-accent)}
 .cr-confirm::backdrop{background:#0005}
 .cr-confirm p{margin:12px 0 20px;color:var(--muted)}
 .cr-confirm div{display:flex;justify-content:flex-end;gap:8px}
 .cr-confirm button{border:1px solid var(--line)}
 .cr-mark{display:grid;gap:10px;padding:14px;border-bottom:1px solid var(--line);max-height:70%;overflow:auto}
 .cr-mark strong{overflow-wrap:anywhere}
-.cr-options{padding:0 16px 24px}
-.cr-options section{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:16px 0;border-bottom:1px solid var(--line)}
+.cr-options{padding:0 17px 12px 18px}
+.cr-options section{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding-block:13px;border-bottom:1px solid var(--line)}
 .cr-options section:last-child{border-bottom:0}
-.cr-options section>strong{font-weight:600;font-size:calc(14px * var(--font-scale,1))}
-.cr-options section>button,.cr-values button,.cr-switch button{min-height:34px;white-space:normal}
-.cr-options label{display:flex;flex-direction:row;gap:8px;align-items:center;cursor:pointer}
+.cr-setting-title,.cr-defaults{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.cr-setting-title strong,.cr-options section>strong{font-weight:550;font-size:calc(14px * var(--font-scale,1))}
+.cr-options section>button,.cr-values button,.cr-switch button{min-height:32px;white-space:normal}
+.cr-options label{display:flex;flex-direction:row;gap:8px;align-items:center;cursor:pointer;color:var(--muted)}
 .cr-options input[type=checkbox]{appearance:auto;width:16px;height:16px;margin:0;padding:0;flex:none}
 .cr-options .cr-range span{min-width:4.6em;text-align:right;color:var(--muted);font-size:calc(12px * var(--font-scale,1));font-variant-numeric:tabular-nums}
-.cr-values{display:grid;grid-template-columns:1fr 1fr;gap:5px}
-.cr-values.cr-modes button:first-child{grid-column:1 / -1}
-.cr-values button,.cr-options section>button{border:1px solid var(--line)}
-.cr-values button[aria-pressed=true]{border-color:color-mix(in srgb,var(--cr-accent) 58%,var(--line));font-weight:600}
-.cr-options section>button.cr-save,.cr-mark button.cr-save,.cr-options section>button.cr-save:hover,.cr-mark button.cr-save:hover{color:var(--ui-on-accent);background:var(--cr-accent);font-weight:600}
-.cr-swatches{display:flex;gap:9px;align-items:center}
-.cr-swatches button,.cr-swatches input[type=color]{width:30px;height:30px;border:1px solid var(--line);border-radius:100%;padding:0;overflow:hidden;cursor:pointer}
-.cr-swatches button[aria-pressed=true]{outline:2px solid var(--cr-accent);outline-offset:2px}
-.cr-status,.comic-reader button.cr-status{max-width:min(90vw,620px);overflow-wrap:anywhere;white-space:normal;line-height:1.6;z-index:5;position:absolute;bottom:64px;left:50%;transform:translateX(-50%);border-radius:12px;padding:8px 16px;background:var(--card);color:var(--ink);box-shadow:0 2px 8px #0002}
-@media(min-width:1100px){
-  .comic-reader .cr-top .folio-title{position:absolute;left:50%;translate:-50% 0;margin:0;max-width:min(35vw,calc(100vw - 31em - 330px));text-align:center}
+.cr-options>section>input[type=range]{flex:none;margin:0}
+.cr-values,.cr-stepper{
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+  border:1px solid var(--line);border-radius:4px;overflow:hidden
 }
-@media(min-width:760px){
-  .comic-reader .cr-bottom{max-width:770px;left:50%;right:auto;width:calc(100% - 36px);translate:-50% 0;border:1px solid var(--line);border-radius:10px 10px 0 0;box-shadow:0 -2px 20px #0001}
-  .comic-reader .cr-bottom.cr-single-page{width:max-content;max-width:calc(100% - 36px)}
-  .cr-bottom.cr-single-page .cr-space{min-width:16px}
+.cr-values button,.cr-stepper button{
+  min-width:0;gap:4px;padding:4px 2px;border-radius:0;
+  color:var(--muted);border-right:1px solid var(--line)
+}
+.cr-values button:last-child,.cr-stepper button:last-child{border-right:none}
+.cr-values.cr-modes button{flex-direction:column;min-height:52px}
+.cr-values.cr-modes svg{width:18px;height:18px}
+.cr-options .cr-values button[aria-pressed=true]{color:var(--selected-ink);background:var(--cr-selected)}
+.cr-values.cr-papers button{min-height:43px;gap:6px}
+.cr-papers i{height:20px;width:18px;border:1px solid color-mix(in srgb,var(--muted) 56%,transparent);border-radius:2px;flex:none}
+.cr-stepper{grid-auto-columns:30px auto 30px}
+.cr-stepper button{min-height:28px;color:var(--ink)}
+.cr-stepper button:nth-child(2){font-size:13px}
+.cr-options section>button{border:1px solid var(--line)}
+.cr-swatches{display:flex;gap:10px;align-items:center;color:var(--muted)}
+.cr-swatches button,.cr-color input[type=color]{width:26px;height:26px;min-width:0;min-height:0;border:1px solid var(--line);border-radius:3px;padding:0;overflow:hidden;cursor:pointer}
+.cr-swatches button[aria-pressed=true]{outline:2px solid var(--cr-accent);outline-offset:2px}
+.cr-swatches button:focus-visible{box-shadow:0 0 0 3px var(--cr-accent)}
+.cr-color input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.cr-color input[type=color]::-webkit-color-swatch{border:0}
+.cr-defaults{border-top:1px solid var(--line);padding:10px 12px;gap:4px}
+.cr-defaults small{margin-right:auto;color:var(--muted);font-size:12px}
+.cr-defaults button{font-size:13px;padding-inline:5px}
+.cr-defaults button.cr-save,.cr-mark button.cr-save{color:var(--selected-ink);background:var(--cr-selected);font-weight:600;padding-inline:9px}
+.cr-defaults button.cr-save:hover,.cr-mark button.cr-save:hover{color:var(--cr-accent)}
+.cr-guide{padding-block:2px;color:var(--muted)}
+.cr-guide summary{line-height:2.3;cursor:pointer;color:var(--ink)}
+.cr-guide summary:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
+.cr-guide dl{display:grid;grid-template-columns:auto 1fr;gap:7px 14px;margin-block:12px}
+.cr-guide dd{margin:0}
+.cr-guide dt{color:var(--ink)}
+.cr-status,.comic-reader button.cr-status{
+  max-width:min(90vw,620px);overflow-wrap:anywhere;white-space:normal;line-height:1.6;z-index:5;
+  position:absolute;bottom:calc(var(--foot) + 12px);left:50%;transform:translateX(-50%);border-radius:5px;
+  padding:8px 16px;background:var(--card);color:var(--ink);box-shadow:0 2px 8px #0002;border:1px solid var(--line)
+}
+@media(min-width:1600px){
+  .cr-bottom{padding-inline:max(32px,calc((100vw - 1510px)/2))}
+}
+@media(max-width:1179px){
+  .cr-nav,.cr-actions{gap:3px}
+  .cr-nav button,.cr-actions button{padding-inline:7px}
+  .cr-chapter-nav>button:not(.cr-current) span{display:none}
+  .cr-chapter-nav>.cr-current svg{display:block}
+  .cr-top{grid-template-columns:1fr minmax(0,29%) 1fr}
+  .cr-top .cr-return span{display:none}
 }
 @media(max-width:950px){
-  .cr-top,.cr-bottom{gap:3px;padding-inline:8px}
+  .cr-top,.cr-bottom{gap:4px;padding-inline:9px}
+  .cr-top .folio-title{font-size:calc(15px * var(--font-scale,1));gap:6px}
+  .cr-top strong small::before{padding-right:6px}
   .cr-zoom{padding-inline:3px;margin-inline:2px}
-  .cr-bottom .cr-current{max-width:19vw}
+  .cr-bottom .cr-current{max-width:16vw}
+  .cr-inline-mode span{display:none}
+  .cr-options{padding-inline:13px}
+  .cr-swatches{gap:8px}
+  .cr-defaults{padding-inline:10px}
+  .cr-nav button,.cr-actions button{padding-inline:5px}
 }
-@media(max-width:700px){
+@media(max-width:785px){
   .cr-top button span,.cr-current span{display:none}
-  .cr-top,.cr-bottom{gap:1px;padding:0 3px}
+  .cr-top,.cr-bottom{gap:2px;padding-inline:5px}
   .cr-bottom button{padding-inline:4px}
-  .cr-top strong{max-width:50vw}
+  .cr-top{grid-template-columns:1fr minmax(0,41%) 1fr}
+  .cr-chapter-nav{max-width:none;flex:none;padding-right:3px}
+  .cr-zoom button:nth-child(2){min-width:3.6em}
 }
-@media(max-width:559px){.comic-reader button.cr-pin{display:none}}
-@media(prefers-reduced-motion:reduce){.cr-top,.cr-bottom,.comic-reader button{transition:none}}
+@media(max-width:559px){
+  .comic-reader{--panel-left:min(280px,78vw);--panel-right:min(280px,78vw)}
+  .comic-reader button.cr-pin,.cr-inline-mode,.cr-zoom{display:none}
+  .cr-top{display:flex}
+  .cr-top .folio-title{flex:1}
+}
+@media(max-height:670px){
+  .comic-reader{--bar:40px;--foot:38px}
+  .cr-head,.cr-defaults{padding-block:5px}
+  .cr-options section{gap:4px;padding-block:7px}
+  .cr-values button{min-height:29px}
+  .cr-values.cr-modes button{min-height:42px;gap:3px;padding-block:3px}
+  .cr-values.cr-modes svg{width:16px;height:16px}
+  .cr-values.cr-papers button{min-height:31px}
+  .cr-papers i{height:17px;width:16px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .cr-top,.cr-bottom{transition:opacity .14s ease,transform .14s ease}
+  .comic-reader button,.cr-inline-mode{transition:color .12s,background-color .12s}
+  .comic-reader button:enabled:active{transition-duration:50ms;background-color:var(--line)}
+  .cr-drawer,.cr-status,.cr-confirm[open]{animation:cr-enter .14s ease-out both}
+  @keyframes cr-enter{from{opacity:0}to{opacity:1}}
+}
+@media(forced-colors:active){
+  .comic-reader button[aria-pressed=true],.comic-reader button[aria-current=true]{outline:2px solid Highlight;outline-offset:-2px}
+}
 </style>

@@ -1,20 +1,23 @@
 <script setup lang="ts">
-import brandIcon from '../../desktop/loading/icon.svg?inline'
 import {computed,defineAsyncComponent,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {ArrowRight,BookOpen,Clock3,GalleryVerticalEnd,LibraryBig,PanelLeft,PenLine,Settings2,X} from 'lucide-vue-next'
+import {BookOpen,X} from 'lucide-vue-next'
 import {ApiError,api,native} from './api'
 import {workbenchApi,requestId} from './workbench'
 import type {Book} from './book_types'
 import type {Comic} from './comic_pages'
 import {recentTime} from './book_shelf'
 import {UnsavedWriting,type WritingProject,type WritingReference,type ProjectSummary} from './writing'
-import {flushPreferences,hydratePreferencesFromDatabase,pausePreferenceSync,preferenceWarning} from './preferences_sync'
+import {flushPreferences,hydratePreferencesFromDatabase,pausePreferenceSync,preferenceWarning,syncPreference} from './preferences_sync'
 import WritingLibrary from './components/WritingLibrary.vue'
 import RecentPage from './components/RecentPage.vue'
+import WindowNavigation,{windowTabs,type WindowTab as Tab} from './components/WindowNavigation.vue'
+import LibrarySearch from './components/LibrarySearch.vue'
+import HomeImport from './components/HomeImport.vue'
 import AppTooltip from './components/AppTooltip.vue'
 import {activePlatform,clearPlatforms,hydratePlatforms} from './platforms'
 import PlatformTabs from './components/PlatformTabs.vue'
 import DataPanel from './components/DataPanel.vue'
+import SettingsPanel,{type SettingsTab} from './components/SettingsPanel.vue'
 import LibraryRecovery,{type Recovery} from './components/LibraryRecovery.vue'
 import LibraryListStatus from './components/LibraryListStatus.vue'
 import {useLibraryList} from './library_list'
@@ -25,34 +28,18 @@ const Editor=defineAsyncComponent(()=>import('./components/WritingStudio.vue'))
 const BookAssistant=defineAsyncComponent(()=>import('./components/BookAssistantPanel.vue'))
 const ModelSettings=defineAsyncComponent(()=>import('./components/IndependentAssistantSettings.vue'))
 
-const tabs=[
-  {id:'recent',name:'最近',icon:Clock3},{id:'shelf',name:'书架',icon:LibraryBig},
-  {id:'comics',name:'漫画',icon:GalleryVerticalEnd},{id:'writing',name:'写作',icon:PenLine},
-] as const
-type Tab=typeof tabs[number]['id']|'settings'
-type Page={flush:()=>Promise<void>;requestSourceLeave?:(next:()=>void)=>void;requestExit?:(exit:()=>void)=>void}
+type Section='shelf'|'discover'|'platforms'|'updates'|'downloads'|'sources'
+type Opening={detail?:string;locate?:string;imported?:string[];section?:Section;query?:string;importComic?:boolean}
+type Page={flush:()=>Promise<void>;open?:(id:string)=>Promise<void>;requestSourceLeave?:(next:()=>void)=>void;requestExit?:(exit:()=>void)=>void}
 const tab=ref<Tab>('recent'),generation=ref(''),root=ref(''),busy=ref(false),notice=ref(''),ready=ref(false)
-const narrow=ref(false),reading=ref(false),bookId=ref(''),comicId=ref('')
-const compactRail=window.matchMedia('(max-width:1020px)')
-const wide=ref(!compactRail.matches)
-const useRail=computed(()=>!narrow.value&&wide.value)
-const temporaryRail=ref(false),rail=ref<HTMLElement>(),railButton=ref<HTMLButtonElement>()
-const railExpanded=computed(()=>wide.value?!narrow.value:temporaryRail.value)
-function resizeRail(){
-  const nextWide=!compactRail.matches
-  if(nextWide===wide.value)return
-  wide.value=nextWide
-  temporaryRail.value=false
-}
-function toggleRail(){
-  // WebView2 调整窗口时，CSS 已切换但 change 可能晚于首次点击或按键。
-  resizeRail()
-  if(wide.value)narrow.value=!narrow.value
-  else temporaryRail.value=!temporaryRail.value
-}
-function outsideRail(e:Event){
-  if(temporaryRail.value&&e.target instanceof Node&&!rail.value?.contains(e.target))temporaryRail.value=false
-}
+const reading=ref(false),bookId=ref(''),comicId=ref('')
+const section=ref<Section>('shelf'),opening=ref<Opening>({}),entryKey=ref(0)
+const currentTab=computed(()=>tab.value==='shelf'&&section.value!=='shelf'?'find':tab.value)
+const searchOpen=ref(false)
+const lastSearch=ref<{query:string;target:'shelf'|'comics';id:string}>()
+const homeImport=ref<InstanceType<typeof HomeImport>>()
+const homePreview=ref('')
+let savedHomeTop=0,returnControl=''
 const projectId=ref(''),chapterId=ref(''),sourceBookId=ref(''),references=ref<WritingReference[]>([]),editing=ref(false)
 const localBooks=ref<Book[]>([]),onlineBooks=ref<Book[]>([]),comics=ref<Comic[]>([]),projects=ref<ProjectSummary[]>([])
 const workQuery=ref('')
@@ -60,9 +47,9 @@ const view=ref<Page>(),assistant=ref<Page&{refreshStatus:()=>Promise<void>}>(),h
 const config=ref<{unsaved:boolean;busy:boolean;requestLeave:(next:()=>void)=>void}>()
 const modelDialog=ref<HTMLDialogElement>()
 const immersive=computed(()=>reading.value||editing.value)
-const theme=ref(localStorage.getItem('inkdesk.theme')||'light')
+const readTheme=()=>localStorage.getItem('inkdesk.theme')==='dark'?'dark':'light'
+const theme=ref<string>(readTheme())
 const archive=ref<{busy:boolean}>()
-type SettingsTab='appearance'|'data'|'models'
 const settings=ref<SettingsTab>('appearance'),modelOpen=ref(false)
 const createDialog=ref<HTMLDialogElement>(),name=ref(''),goal=ref('')
 const titleLength=computed(()=>Array.from(name.value.trim()).length)
@@ -70,7 +57,13 @@ const goalLength=computed(()=>Array.from(goal.value.trim()).length)
 const canCreate=computed(()=>titleLength.value>0&&titleLength.value<=200&&goalLength.value<=2000)
 let creation:{generation:string;title:string;goal:string;request_id:string}|undefined
 let off:(()=>void)|undefined
-watch(theme,v=>{document.documentElement.dataset.theme=v;localStorage.setItem('inkdesk.theme',v)},{immediate:true})
+watch(theme,v=>{
+  document.documentElement.dataset.theme=v
+  if(v!==readTheme()){
+    localStorage.setItem('inkdesk.theme',v)
+    syncPreference('inkdesk.theme',v)
+  }
+},{immediate:true})
 let blockedWriting:UnsavedWriting|undefined
 function writingSaved(id:string){
   if(blockedWriting?.projectId===id&&notice.value===blockedWriting.message)notice.value=''
@@ -95,17 +88,58 @@ const comicList=useLibraryList('漫画',signal=>api<{items:Comic[]}>('/comics',u
     ||b.created_at.localeCompare(a.created_at))})
 const workList=useLibraryList('作品',signal=>workbenchApi<ProjectSummary[]>('/writing/projects'+(tab.value==='writing'?'?catalog=true':''),undefined,signal),
   works=>{projects.value=works.sort((a,b)=>b.updated_at.localeCompare(a.updated_at))})
-const lists=[localList,onlineList,comicList,workList]
+const searchLists=[localList,onlineList,comicList]
+const lists=[...searchLists,workList]
 const books=computed(()=>[...localBooks.value,...onlineBooks.value].sort((a,b)=>recentTime(b).localeCompare(recentTime(a))
   ||Number(b.progress>0)-Number(a.progress>0)||b.created_at.localeCompare(a.created_at)))
-const allLoaded=computed(()=>lists.every(list=>list.state.value==='ready'))
-function load(){
-  localBooks.value=[];onlineBooks.value=[];comics.value=[];projects.value=[]
-  for(const list of lists)void list.reload()
+const canImport=computed(()=>localList.state.value==='ready'&&!homeImport.value?.working)
+const settled=computed(()=>lists.every(list=>list.state.value!=='loading'))
+const incomplete=computed(()=>lists.some(list=>list.state.value==='failed'))
+function loadCollection(){
+  localBooks.value=[];onlineBooks.value=[];comics.value=[]
+  for(const list of searchLists)void list.reload()
 }
+function load(){
+  loadCollection()
+  projects.value=[]
+  void workList.reload()
+}
+function showSearch(){
+  if(!ready.value||busy.value||archive.value?.busy||homeImport.value?.working||immersive.value||document.querySelector('dialog[open],[aria-modal=true]'))return
+  if(tab.value!=='recent')loadCollection()
+  searchOpen.value=true
+}
+function clearSearch(){
+  searchOpen.value=false
+  lastSearch.value=undefined
+}
+function selectResult(where:'shelf'|'comics',id:string,query:string){
+  searchOpen.value=false
+  lastSearch.value={query,target:where,id}
+  // 在本书架内查书沿用当前分组和浏览位置，跨工作区仍走完整的离开保护。
+  const read=where===currentTab.value&&!activePlatform.value&&view.value?.open
+  if(read)void run(async()=>{await flush();await read(id)})
+  else open(where,id)
+}
+watch(settled,async loaded=>{
+  if(!loaded||tab.value!=='recent'||(!savedHomeTop&&!returnControl))return
+  await nextTick()
+  const root=home.value
+  if(!root)return
+  root.scrollTop=savedHomeTop
+  if(returnControl){
+    const button=Array.from(root.querySelectorAll<HTMLButtonElement>('[data-inspect]')).find(b=>b.dataset.inspect===returnControl)
+    button?.focus({preventScroll:true})
+    button?.scrollIntoView({block:'nearest',inline:'nearest'})
+  }
+  returnControl=''
+  savedHomeTop=0
+},{flush:'post'})
 let restoreNotice='',unconfirmedGeneration=''
 async function initialize(){
   ready.value=false
+  clearSearch()
+  savedHomeTop=0;returnControl=''
   pausePreferenceSync()
   for(const list of lists)list.cancel()
   recovery.value=undefined
@@ -120,6 +154,12 @@ async function initialize(){
   if(typeof info.generation!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(info.generation))
     throw new Error('无法核实当前书库，请重新加载。')
   const switched=!!restoreNotice&&unconfirmedGeneration!==info.generation
+  if(generation.value&&generation.value!==info.generation){
+    // 暂存输入只在原资料库中复用，避免旧库的作品、预览和引用出现在另一书库。
+    name.value=goal.value=workQuery.value=projectId.value=chapterId.value=sourceBookId.value=''
+    homePreview.value=bookId.value=comicId.value=''
+    references.value=[];creation=undefined;opening.value={}
+  }
   if(switched)await clearPlatforms()
   root.value=info.data_root;generation.value=info.generation
   let warning=''
@@ -128,6 +168,7 @@ async function initialize(){
     const reason=e instanceof Error?e.message:String(e)
     throw new Error((switched?'数据已切换，请重新加载书架偏好。':'无法读取书架偏好。')+reason)
   }
+  theme.value=readTheme()
   hydratePlatforms()
   load()
   if(restoreNotice){
@@ -139,9 +180,16 @@ async function initialize(){
   ready.value=true
 }
 async function flush(){
+  if(homeImport.value?.working)throw new Error('请先结束文件选择、扫描或导入。')
   if(config.value?.unsaved||config.value?.busy)throw new Error('请先保存或取消模型设置。')
   await assistant.value?.flush()
   await view.value?.flush()
+}
+// 普通换页可后台同步，备份和切库前必须确认最后一次修改已写入当前书库。
+async function flushBeforeArchive(){
+  await flush()
+  try{await flushPreferences()}
+  catch{throw new Error('偏好尚未同步到书库，请重试。同步成功前不会创建备份或切换书库。')}
 }
 function retryPreferences(){void flushPreferences().catch(()=>{})}
 const closePreferenceDialog=ref<HTMLDialogElement>()
@@ -149,10 +197,16 @@ function leaveWithLocalPreferences(){
   closePreferenceDialog.value?.close()
   void run(()=>close(true))
 }
-async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source=''){
+async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='',entry:Opening={}){
   await flush()
   retryPreferences()
-  if(tab.value==='recent'||tab.value==='writing')for(const list of lists)list.cancel()
+  if(home.value)savedHomeTop=home.value.scrollTop
+  if(id&&(where==='shelf'||where==='comics'))homePreview.value=''
+  for(const list of lists)list.cancel()
+  section.value=entry.section||(where==='find'?'discover':'shelf')
+  opening.value={...entry,section:section.value}
+  entryKey.value++
+  if(where==='find')where='shelf'
   activePlatform.value=0
   editing.value=false;reading.value=false
   bookId.value=where==='shelf'?id:''
@@ -169,20 +223,36 @@ async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='
   if(where==='recent')load()
   if(where==='writing'&&!editing.value)void workList.reload()
   await nextTick()
-  if(home.value)home.value.scrollTop=0
+  if(home.value&&!savedHomeTop)home.value.scrollTop=0
 }
 function leaveSettings(next:()=>void){
   if(config.value)config.value.requestLeave(next)
   else next()
 }
-function open(where:Tab,id='',chapter=''){
-  temporaryRail.value=false
-  if(!ready.value||archive.value?.busy||busy.value||(where==='settings'&&tab.value==='settings'))return
-  leaveSettings(()=>{
-    const next=()=>void run(()=>go(where,id,chapter))
-    if(where!==tab.value&&view.value?.requestSourceLeave)view.value.requestSourceLeave(next)
-    else next()
-  })
+async function leaveSource(next:()=>void){
+  // 离开确认属于本地工作区。先收起覆盖在它上面的原生官网窗口。
+  if(activePlatform.value){
+    activePlatform.value=0
+    await nextTick()
+  }
+  if(view.value?.requestSourceLeave)view.value.requestSourceLeave(next)
+  else next()
+}
+function open(where:Tab,id='',chapter='',entry:Opening={}){
+  if(!ready.value||archive.value?.busy||busy.value||homeImport.value?.working)return
+  if(where===currentTab.value&&!id&&!Object.keys(entry).length&&!immersive.value){
+    if(activePlatform.value)activePlatform.value=0
+    else if(where==='recent')home.value?.scrollTo(0,0)
+    return
+  }
+  leaveSettings(()=>void leaveSource(()=>void run(()=>go(where,id,chapter,[],'',entry))))
+}
+function inspect(kind:'shelf'|'comics',id:string){open(kind,'','',{detail:id})}
+function returnFromPreview(){
+  const id=opening.value.detail
+  if(!id)return
+  returnControl=(tab.value==='comics'?'comic-':'book-')+id
+  open('recent')
 }
 function switchSettings(section:SettingsTab){
   if(settings.value!==section)leaveSettings(()=>{settings.value=section})
@@ -208,6 +278,11 @@ function afterRestore(message:string,uncertain=false){
 function showCreation(){
   notice.value=''
   createDialog.value?.showModal()
+}
+function submitCreation(event:KeyboardEvent){
+  if(event.isComposing||event.repeat)return
+  event.preventDefault()
+  if(canCreate.value&&!busy.value)void run(newProject)
 }
 function cancelCreation(){
   if(busy.value)return
@@ -255,12 +330,12 @@ function closeEditor(id?:string){
 }
 function requestExit(){
   if(busy.value)return
-  leaveSettings(()=>{
+  if(searchOpen.value)clearSearch()
+  leaveSettings(()=>void leaveSource(()=>{
     const exit=()=>void run(close)
-    const next=()=>{if(view.value?.requestExit)view.value.requestExit(exit);else exit()}
-    if(view.value?.requestSourceLeave)view.value.requestSourceLeave(next)
-    else next()
-  })
+    if(view.value?.requestExit)view.value.requestExit(exit)
+    else exit()
+  }))
 }
 async function readyDesktop(){
   if(window.__TAURI__){
@@ -269,65 +344,53 @@ async function readyDesktop(){
   }
 }
 function shortcut(e:KeyboardEvent){
-  if(e.key==='Escape'&&temporaryRail.value){
-    temporaryRail.value=false;railButton.value?.focus();e.preventDefault();return
-  }
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229||immersive.value||!e.ctrlKey||e.altKey||e.shiftKey||e.metaKey||!['1','2','3','4'].includes(e.key))return
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||immersive.value||!e.ctrlKey||e.altKey||e.shiftKey||e.metaKey)return
+  if(document.querySelector('dialog[open],[aria-modal=true]'))return
   const target=e.target
-  if(target instanceof HTMLElement&&(target.isContentEditable||target.closest('input,textarea,select,[role="textbox"],[role="combobox"]')))return
-  e.preventDefault()
-  if(!document.querySelector('dialog[open],[aria-modal=true]'))open(tabs[Number(e.key)-1].id)
+  if(target instanceof HTMLElement&&(target.isContentEditable||target.closest('input,textarea,select,[role="textbox"],[role="combobox"]:not([aria-expanded="false"]),[role="listbox"]')))return
+  if(e.key.toLowerCase()==='k'){e.preventDefault();showSearch();return}
+  const page=windowTabs[Number(e.key)-1]
+  if(page){e.preventDefault();open(page.id)}
 }
 onMounted(async()=>{
-  compactRail.addEventListener('change',resizeRail)
   window.addEventListener('keydown',shortcut)
-  window.addEventListener('pointerdown',outsideRail,true)
-  window.addEventListener('focusin',outsideRail,true)
   await run(initialize)
   try{await readyDesktop()}catch(e){notice.value=String(e)}
 })
 onUnmounted(()=>{
   off?.()
-  compactRail.removeEventListener('change',resizeRail)
   window.removeEventListener('keydown',shortcut)
-  window.removeEventListener('pointerdown',outsideRail,true)
-  window.removeEventListener('focusin',outsideRail,true)
 })
 </script>
 
 <template>
   <AppTooltip/>
-  <div class="frame ink-window">
-    <nav v-show="!immersive" ref="rail" class="ui nav-rail" :class="{narrow:wide&&narrow,'force-open':temporaryRail,'temporary-rail':temporaryRail&&!activePlatform&&!immersive}" aria-label="导航">
-      <div class="brand"><button ref="railButton" class="compact" :title="railExpanded?'收起侧栏':'展开侧栏'" :aria-expanded="railExpanded" :aria-label="railExpanded?'收起侧栏':'展开侧栏'" @click="toggleRail"><img :src="brandIcon" alt=""></button><b>光猫阅读</b></div>
-      <button v-for="n in tabs" :key="n.id" class="nav-link" :class="{active:n.id===tab}" :aria-current="n.id===tab?'page':undefined" :title="n.name" :aria-label="n.name" :disabled="!ready||busy||archive?.busy" @click="open(n.id)">
-        <component :is="n.icon"/><span>{{n.name}}</span>
-      </button>
-      <div id="shelf-navigation" v-show="(tab==='shelf'||tab==='comics')&&!reading&&useRail&&!activePlatform"/>
-      <div class="foot"><button class="nav-link" :class="{active:tab==='settings'}" :aria-current="tab==='settings'?'page':undefined" aria-label="设置" title="设置" :disabled="!ready||busy||archive?.busy" @click="open('settings')"><Settings2/><span>设置</span></button></div>
-    </nav>
+  <div class="frame ink-window" data-edition="folio-5217">
+    <WindowNavigation v-show="!immersive" :active="currentTab" :disabled="!ready||busy||!!archive?.busy||!!homeImport?.working"
+      :can-import="canImport" @navigate="open" @search="showSearch" @import="homeImport?.start('file')"/>
     <div class="content">
-      <PlatformTabs :visible="ready&&!immersive&&(tab==='shelf'||tab==='comics')" :comic="tab==='comics'"/>
+      <PlatformTabs :return-label="section==='shelf'?'书架':'返回找书'" :visible="ready&&!searchOpen&&!immersive&&(tab==='shelf'||tab==='comics')" :comic="tab==='comics'"/>
       <LibraryRecovery v-if="recovery" :recovery="recovery" :busy="busy" @retry="run(initialize)" @close="requestExit"/>
       <div v-else-if="!ready" class="ui panel"><div class="blank"><BookOpen/><h2>{{busy?'正在打开书库':'无法打开书库'}}</h2><button v-if="!busy" @click="run(initialize)">重新加载</button></div></div>
       <main v-else-if="tab==='recent'" ref="home" class="ui panel ink-home">
         <LibraryListStatus :lists="lists"/>
-        <div v-if="allLoaded&&!books.length&&!comics.length&&!projects.length" class="blank ink-first">
-          <BookOpen/><h1>从一本书开始</h1>
-          <p>在书架导入 TXT、EPUB 或 PDF。<br>再打开时，接着上次的地方读。</p>
-          <div class="row wrap"><button class="primary" @click="open('shelf')"><LibraryBig/>打开书架</button><button @click="open('comics')"><GalleryVerticalEnd/>打开漫画书架</button><button @click="showCreation"><PenLine/>写一部作品</button></div>
-        </div>
-        <RecentPage v-else-if="books.length||comics.length||projects.length" :books="books" :comics="comics" :projects="projects" @open="open"/>
+        <RecentPage v-if="books.length||comics.length||projects.length||(settled&&localList.state.value==='ready')"
+          v-model:preview-key="homePreview" :incomplete="incomplete" :books="books" :comics="comics" :projects="projects"
+          :can-import="canImport" @open="open" @inspect="inspect" @import-comic="open('comics','','',{importComic:true})"
+          @create="showCreation" @import="homeImport?.start($event)"/>
       </main>
       <div class="tools-page" v-show="!activePlatform" v-else-if="tab==='shelf'">
-        <Books :use-rail="useRail" :key="generation+'-'+bookId" ref="view" :generation="generation" :initial-book-id="bookId" :assistant-before-close="async()=>{await assistant?.flush()}" @view-change="reading=$event">
-          <template #assistant="{book,chapter:pos,page,offset,selection,jump,close:hide,initialIntent,refreshNotes}">
-            <BookAssistant v-if="book" ref="assistant" :generation="generation" bank-id="" :book="book" :chapter="pos" :page="page" :position-offset="offset" :selection="selection" :jump="jump" :close="hide" :initial-intent="initialIntent" @note-saved="refreshNotes" @profile-changed="value=>Object.assign(book,value)" @model-settings="showModels" @writing="refs=>run(()=>go('writing','','',refs,book.id))"/>
+        <Books :key="entryKey" ref="view"
+          :generation="generation" :initial-book-id="bookId" :initial-section="opening.section"
+          @close-preview="returnFromPreview" :initial-query="opening.query" :initial-detail-id="opening.detail" :initial-imported-ids="opening.imported" :initial-locate-id="opening.locate"
+          :assistant-before-close="async()=>{await assistant?.flush()}" @section-change="section=$event" @view-change="reading=$event">
+          <template #assistant="{book,chapter:pos,page,offset,selection,clearSelection,jump,close:hide,initialIntent,refreshNotes}">
+            <BookAssistant v-if="book" ref="assistant" :generation="generation" bank-id="" :book="book" :chapter="pos" :page="page" :position-offset="offset" :selection="selection" :clear-selection="clearSelection" :jump="jump" :close="hide" :initial-intent="initialIntent" @note-saved="refreshNotes" @profile-changed="value=>Object.assign(book,value)" @model-settings="showModels" @writing="refs=>run(()=>go('writing','','',refs,book.id))"/>
           </template>
         </Books>
       </div>
       <div class="tools-page" v-show="!activePlatform" v-else-if="tab==='comics'">
-        <Comics :use-rail="useRail" :generation="generation" :key="generation+'-'+comicId" ref="view" :initial-comic-id="comicId" @view-change="reading=$event"/>
+        <Comics :generation="generation" :key="entryKey" :initial-detail-id="opening.detail" @close-preview="returnFromPreview" :initial-import="opening.importComic" :initial-sources="opening.section==='sources'" ref="view" :initial-comic-id="comicId" @view-change="reading=$event"/>
       </div>
       <div v-else-if="editing" class="tools-page">
         <Editor ref="view" :generation="generation" :initial-project-id="projectId" :initial-chapter-id="chapterId" :source-book-id="sourceBookId" :source-references="references" @references-consumed="references=[]" @saved="writingSaved" @close="closeEditor"/>
@@ -338,30 +401,22 @@ onUnmounted(()=>{
       </main>
       <WritingLibrary v-else-if="tab==='writing'" v-model:query="workQuery" v-model:project-id="projectId"
         :projects="projects" :generation="generation" @create="showCreation" @open="(id,chapter)=>open('writing',id,chapter)"/>
-      <main v-else class="ui panel">
-        <div class="settings-body stack">
-          <h1>设置</h1>
-          <div class="switcher">
-            <button :disabled="busy||archive?.busy||config?.busy" :class="{active:settings==='appearance'}" :aria-pressed="settings==='appearance'" @click="switchSettings('appearance')">外观</button>
-            <button :disabled="busy||archive?.busy||config?.busy" :class="{active:settings==='data'}" :aria-pressed="settings==='data'" @click="switchSettings('data')">数据与备份</button>
-            <button :disabled="busy||archive?.busy||config?.busy" :class="{active:settings==='models'}" :aria-pressed="settings==='models'" @click="switchSettings('models')">阅读与写作助手</button>
-          </div>
-          <template v-if="settings==='appearance'">
-            <div class="option-row"><div>窗口外观<small>正文的字号、背景和翻页方式在阅读器中单独设置。</small></div>
-              <select aria-label="窗口外观" v-model="theme"><option value="light">浅色</option><option value="dark">深色</option></select>
-            </div>
-            <div class="option-row"><div>漫画联网<small>来源默认关闭。可以在漫画中添加来源、开启订阅和管理离线下载。</small></div>
-            <button @click="open('comics')">管理漫画<ArrowRight :size="16" aria-hidden="true"/></button></div>
-            <div class="option-row"><div>光猫阅读<small>版本 0.2.2　·　Ctrl + 1 至 4 切换主要页面</small></div></div>
-          </template>
-          <DataPanel v-else-if="settings==='data'" ref="archive" :generation="generation" :root="root" :flush="flush" @restored="afterRestore"/>
-          <div class="embedded-models" v-else><ModelSettings ref="config" :generation="generation"/></div>
-        </div>
-      </main>
+      <SettingsPanel v-else :section="settings" :busy="!!(busy||archive?.busy||config?.busy)" v-model:theme="theme"
+        @change="switchSettings" @open="open" @sources="kind=>open(kind,'','',{section:'sources'})">
+        <template #data>
+          <DataPanel ref="archive" :generation="generation" :root="root" :flush="flushBeforeArchive" @restored="afterRestore"/>
+        </template>
+        <template #models><ModelSettings ref="config" :generation="generation"/></template>
+      </SettingsPanel>
     </div>
   </div>
-  <dialog ref="createDialog" class="ui new-work" aria-labelledby="create-heading" @cancel.prevent="cancelCreation">
-    <form class="sheet" @submit.prevent="run(newProject)">
+  <HomeImport v-if="ready&&tab==='recent'" :key="generation" ref="homeImport" :generation="generation"
+    @error="notice=$event" @changed="localList.reload()" @read="open('shelf',$event)"
+    @locate="open('shelf','','',{locate:$event})" @imported="open('shelf','','',{imported:$event})"/>
+  <LibrarySearch v-if="searchOpen" :lists="searchLists" :books="books" :comics="comics" :initial="lastSearch"
+    @close="clearSearch" @open="selectResult" @discover="clearSearch();open('find','','',{section:'discover',query:$event})"/>
+  <dialog ref="createDialog" class="ui new-work create-manuscript" aria-labelledby="create-heading" @cancel.prevent="cancelCreation">
+    <form class="sheet" @submit.prevent="run(newProject)" @keydown.ctrl.enter.exact="submitCreation">
       <div class="sheet-top">
         <h2 id="create-heading">新建作品</h2>
         <button type="button" class="compact" aria-label="关闭" :disabled="busy" @click="cancelCreation"><X/></button>
@@ -372,15 +427,16 @@ onUnmounted(()=>{
           <input v-model="name" aria-label="作品名称" :aria-invalid="titleLength>200" :disabled="busy" required autofocus placeholder="书名">
         </label>
         <label>
-          <span>创作想法 <small :class="{'error-text':goalLength>2000}">{{goalLength}} / 2,000</small></span>
-          <textarea v-model="goal" aria-label="创作想法" :aria-invalid="goalLength>2000" :disabled="busy" rows="4" placeholder="可选，写下故事梗概或一个场景"></textarea>
+          <span>创作想法 <em>选填</em><small :class="{'error-text':goalLength>2000}">{{goalLength}} / 2,000</small></span>
+          <textarea v-model="goal" aria-label="创作想法" :aria-invalid="goalLength>2000" :disabled="busy" rows="4" placeholder="写下故事梗概、角色，或脑海里的第一个场景"></textarea>
         </label>
         <p v-if="titleLength>200||goalLength>2000" class="error-text" role="alert">{{titleLength>200?'作品名称最多 200 字。':'创作想法最多 2,000 字。'}}请缩短后再创建。</p>
         <p v-else-if="notice" class="error-text" role="alert">{{notice}}</p>
+        <p v-else class="creation-help">取消后可在当前书库接着填写。退出程序或切换书库会清空输入。</p>
       </div>
       <div class="sheet-actions">
         <button type="button" :disabled="busy" @click="cancelCreation">取消</button>
-        <button :disabled="!canCreate||busy" class="primary">{{busy?'正在创建…':'创建作品'}}</button>
+        <button :disabled="!canCreate||busy" class="primary" aria-keyshortcuts="Control+Enter" title="创建作品　Ctrl + Enter">{{busy?'正在创建…':'创建作品'}}</button>
       </div>
     </form>
   </dialog>

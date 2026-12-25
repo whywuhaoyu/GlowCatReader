@@ -1,6 +1,9 @@
 /** 原创写作资料、候选和确认契约；章节正文继续复用现有笔记。
  * @author why
  */
+import {preferenceCacheKey,syncPreference,writingPosition} from './preferences_sync'
+import {localLocations,type WritingLocation} from './writing_locations'
+
 export type MemoryKind='fact'|'summary'|'character'|'event'|'foreshadow'
 export interface CharacterCard {id:string;name:string;aliases:string;role:string;goal:string;secret:string;knowledge:string}
 export interface ChapterPlan {chapter_id:string;title:string;events:string;character_ids:string[];conflict:string;actions:string;hook:string;exclude_characters?:boolean}
@@ -46,22 +49,16 @@ export interface WritingExport {filename:string;content:string;format:'md'|'txt'
 export const memoryLabels:Record<MemoryKind,string>={fact:'明确事实',summary:'本章摘要',character:'人物状态',event:'已发生事件',foreshadow:'伏笔'}
 export const reviewLabels:Record<ReviewFinding['category'],string>={causality:'因果',time:'时间',motivation:'人物动机',knowledge:'知情范围',setting:'设定冲突',repetition:'重复内容'}
 
-// 本机按书库代次记录光标。保留旧版最近一次的位置字段，不写入标题或正文。
-type WritingLocation={project:string;chapter:string;scroll:number;caret:number}
-const locationKey=(generation:string)=>'inkdesk.writing.location.'+generation
+const locationKey=(generation:string)=>preferenceCacheKey(writingPosition,generation)
 export function writingLocations(generation:string):WritingLocation[]{
-  try{
-    const saved=JSON.parse(localStorage.getItem(locationKey(generation))||'null')
-    if(!saved)return []
-    return [saved,...(Array.isArray(saved.history)?saved.history:[])]
-      .filter(item=>typeof item?.project==='string'&&typeof item.chapter==='string')
-      .map(({project,chapter,scroll,caret})=>({project,chapter,scroll:Number(scroll)||0,caret:Number(caret)||0}))
-  }catch{return []}
+  try{return localLocations(localStorage.getItem(locationKey(generation)))}catch{return []}
 }
 export function saveWritingLocation(generation:string,current:WritingLocation){
   const history=writingLocations(generation).filter(item=>item.project!==current.project||item.chapter!==current.chapter)
-  try{localStorage.setItem(locationKey(generation),JSON.stringify({...current,history}))}
-  catch{/* 界面位置无法写入时，仍然允许保存正文。 */}
+  const value={...current,history}
+  try{localStorage.setItem(locationKey(generation),JSON.stringify(value))}
+  catch{/* 浏览器不可写时，仍可通过书库的偏好接口保存位置。 */}
+  syncPreference(writingPosition,value,generation)
 }
 export function resumeChapter<T extends Pick<WritingChapter,'id'|'updated_at'>>(work:{id:string;chapters?:T[]},locations:WritingLocation[]){
   const last=locations.find(item=>item.project===work.id)

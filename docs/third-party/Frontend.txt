@@ -1,4 +1,4 @@
-Frontend  /  GlowCat Reader 0.2.2  ·  Windows x64
+Frontend  /  GlowCat Reader 0.2.3  ·  Windows x64
 
 以下清单包含运行时组件和部分构建工具。同一许可原文列出一次，其上方注明适用的组件。原文版权归各自权利人所有。
 

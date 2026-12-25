@@ -60,24 +60,24 @@ async function run() {
   const click = (name,scope) => button(name,scope).click()
 
   if (config.requestedScale===1 && config.systemScale===1) {
-    record('宽窗收起侧栏后，跨过 1020 像素边界立刻使用键盘展开')
+    record('跨过 1020 像素边界，键盘搜索、取消并恢复焦点')
     const originalWidth = await app.evaluate(()=>innerWidth)
     const setWidth = async clientWidth=>{
       await probe('resize',{clientWidth})
       await app.waitForFunction(w=>innerWidth===w,clientWidth)
     }
     await setWidth(1021)
-    await click('收起侧栏')
+    await button('搜索藏书').press('Enter')
     await setWidth(1020)
-    await button('展开侧栏').press('Enter')
-    await app.locator('.nav-rail.temporary-rail .brand b').waitFor()
-    await delay(1500)
-    assert(await app.locator('.nav-rail.temporary-rail .brand b').isVisible())
+    const search=app.getByRole('combobox',{name:'搜索藏书'})
+    await search.waitFor()
+    assert(await search.evaluate(el=>el===document.activeElement))
+    await search.fill('雾港')
+    await app.locator('#found-books [role=option]').filter({hasText:'雾港来信'}).waitFor()
     await app.keyboard.press('Escape')
-    await app.waitForFunction(()=>document.activeElement===document.querySelector('.brand button'))
+    await app.waitForFunction(()=>document.activeElement===document.querySelector('.folio-masthead .quick-search'))
     await setWidth(1021)
-    await app.waitForFunction(()=>document.querySelector('.nav-rail.narrow'))
-    await click('展开侧栏')
+    await app.locator('.folio-masthead .folio-nameplate b').waitFor()
     await setWidth(originalWidth)
   }
 
@@ -90,7 +90,7 @@ async function run() {
   record('书页边线与缩放')
   await click('继续阅读')
   await app.locator('.book-chapter').waitFor()
-  const options = {engine:'WebView2',theme:'浅色',systemScale:config.systemScale}
+  const options = {engine:'WebView2',theme:'浅色',systemScale:config.systemScale,shadow:false}
   const light = await checkPageEdge(app,options)
   if (config.requestedScale) assert(Math.abs(light.dpr-config.requestedScale)<0.01)
   await rejectBrokenEdges(app,options)
@@ -101,13 +101,15 @@ async function run() {
   const night = {...options,theme:'黑夜'}
   assert.notEqual((await checkPageEdge(app,night)).expectedColor,light.expectedColor)
   const shadow = app.getByRole('checkbox',{name:'书页阴影'})
-  await shadow.uncheck()
-  await checkPageEdge(app,{...night,shadow:false})
+  assert(!await shadow.isChecked())
   await shadow.check()
+  await checkPageEdge(app,{...night,shadow:true})
+  await shadow.uncheck()
   await checkPageEdge(app,night)
   await click('收起排版')
   await app.mouse.move(480,5)
   await click('返回书架')
+  await click('找书')
   const nav = app.locator('.novel-nav')
   const strip = app.getByRole('navigation',{name:'官网标签'})
   const pane = app.locator('.platform-pane')
@@ -163,7 +165,7 @@ async function run() {
   }
   async function back() {
     record('返回本地界面后官网宿主不再遮挡')
-    await click('书架',strip)
+    await click('返回找书',strip)
     await pane.waitFor({state:'hidden'})
     await delay(300)
     await probe('shelf')
@@ -185,8 +187,36 @@ async function run() {
   await waitFor(()=>button('起点中文网',strip).getAttribute('aria-current').then(v=>v==='page'))
   assert(matches(await probe('pixels',{bounds:await bounds()}),palettes[1]))
   await back()
+  record('官网前台离开书源导入时，先显示本地草稿确认')
+  await click('书源管理',nav)
+  await click('批量导入')
+  await click('粘贴文本')
+  const editor = app.locator('.online-page textarea:visible').first()
+  try {
+    await editor.fill('离线示例草稿')
+    for (const search of [false,true]) {
+      await click('起点中文网',strip)
+      await pane.waitFor()
+      if (search) {
+        await click('搜索藏书',app.locator('.folio-masthead'))
+        const input=app.getByRole('combobox',{name:'搜索藏书'})
+        await input.fill('雾港来信')
+        await app.locator('#found-books [role=option]').first().click()
+      } else await click('最近',app.locator('.folio-masthead'))
+      const guard = app.getByRole('dialog',{name:'核对未完成的导入'})
+      await guard.waitFor()
+      await pane.waitFor({state:'hidden'})
+      await delay(300)
+      await probe('shelf')
+      await click('留在此处',guard)
+      assert.equal(await editor.inputValue(),'离线示例草稿')
+    }
+  } finally {
+    if(await button('返回管理').isVisible())await click('返回管理')
+    if(await button('放弃并离开').isVisible())await click('放弃并离开')
+  }
   record('回到书架后搜索并核对唯一可见的样书')
-  await click('我的书架',nav)
+  await click('书架',app.locator('.folio-masthead'))
   await app.getByLabel('搜索书架',{exact:true}).fill('雾港来信')
   const cards=app.locator('.books-grid [data-book],.shelf-list [data-book]')
   await waitFor(async()=>await cards.count()===1 && await cards.first().isVisible() && (await cards.first().innerText()).includes('雾港来信'))

@@ -109,7 +109,7 @@ onBeforeUnmount(()=>observer?.disconnect())
           <button :disabled="busy" @click="relink"><FolderSearch/>批量修复目录</button>
           <button :disabled="busy" @click="clearCache">清空内存缓存</button>
         </div>
-        <strong>离线漫画 · {{groups.length}} 部</strong>
+        <strong class="cs-section">离线漫画 · {{groups.length}} 部</strong>
         <code>{{downloadPath}}</code>
         <div v-if="groups.length" class="cs-scroll">
           <details v-for="series in groups" :key="series.id">
@@ -123,7 +123,7 @@ onBeforeUnmount(()=>observer?.disconnect())
             </div>
           </details>
         </div>
-        <strong>本地备份</strong>
+        <strong class="cs-section">本地备份</strong>
         <p>保存书库、阅读记录、复制入库的文件和已下载的漫画。{{summary.linked&&!linked?'引用原位置的漫画只保存位置，原件请另存。':''}}</p>
         <label v-if="summary.linked"><input type="checkbox" v-model="linked" :disabled="busy"/>同时打包原位置引用的漫画原件（{{summary.linked_bytes===null?'部分原件待确认，大小未知':size(summary.linked_bytes)}}）</label>
         <button class="cs-export" :disabled="busy" @click="backup"><Archive/>创建备份</button>
@@ -141,19 +141,22 @@ onBeforeUnmount(()=>observer?.disconnect())
 .comic-storage code{font-size:12px}
 .comic-storage label,.cs-actions{display:flex;flex-direction:row;gap:8px;align-items:center;flex-wrap:wrap}
 .cs-actions>strong{margin-right:auto}
+.cs-actions>strong,.cs-section{font:600 17px/1.5 var(--ink-serif)}
+.cs-section{border-top:1px solid var(--ui-line);padding-top:16px;margin-top:6px}
 .comic-storage label input[type=checkbox]{appearance:auto;width:15px;height:15px;accent-color:var(--ui-ink);margin:0;padding:0}
-.comic-storage button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:auto;width:fit-content;min-height:32px;padding:6px 10px;color:var(--ui-ink);background:var(--ui-control);border:1px solid var(--ui-line);border-radius:6px;font:inherit;cursor:pointer;white-space:normal}
+.comic-storage button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:auto;width:fit-content;min-height:32px;padding:6px 10px;color:var(--ui-ink);background:var(--ui-control);border:1px solid var(--ui-line);border-radius:4px;font:inherit;cursor:pointer;white-space:normal}
 .comic-storage button:hover:not(:disabled){background:var(--ui-hover)}
 .comic-storage button:disabled{opacity:.5;cursor:default}
 .comic-storage button svg{width:15px;height:15px}
-.cs-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));gap:10px}
-.cs-metrics span{padding:9px 12px;background:var(--ui-surface);border-radius:6px;color:var(--ui-muted);font-size:12px}
-.cs-metrics strong{display:block;color:var(--ui-ink);font-size:14px}
+.cs-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:13px 0;padding-block:4px}
+.cs-metrics span{padding:2px 15px;border-left:1px solid var(--ui-line);color:var(--ui-muted);font-size:13px}
+.cs-metrics span:first-child{padding-left:0;border:0}
+.cs-metrics strong{display:block;color:var(--ui-ink);font-weight:600;font-size:16px;font-variant-numeric:tabular-nums}
 .cs-scroll{max-height:min(36vh,310px);min-height:52px;overflow:auto;overscroll-behavior:contain;padding:0 8px;border:1px solid var(--ui-line);border-radius:6px}
 .cs-entry{display:flex;flex-direction:column;gap:5px;padding:9px 6px;border-top:1px solid var(--ui-line)}
 .comic-storage summary{cursor:pointer;padding:7px 2px}
-.comic-storage button.cs-remove,.comic-storage [role=alert]{color:#bb403a}
+.comic-storage button.cs-remove,.comic-storage [role=alert]{color:var(--danger)}
 .comic-storage button.cs-export{background:var(--ui-accent);color:var(--ui-on-accent)}
-.comic-storage button.cs-export:hover{color:var(--ui-ink)}
+.comic-storage button.cs-export:hover:not(:disabled){background:color-mix(in srgb,var(--ui-accent) 90%,var(--ui-ink));color:var(--ui-on-accent)}
 .cs-message{user-select:text}
 </style>

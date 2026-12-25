@@ -1,10 +1,33 @@
 /** 漫画翻页、跨话和图像尺寸计算。页码从 0 开始。 */
 export type Comic={id:string;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;new_count:number;current_title:string|null;mixed_source:number;completed:number|null;progress:{page?:number}}
+export function comicSource(c:Comic){
+  if(c.mixed_source)return '漫画 · 混合来源'
+  if(c.source==='network')return '网络漫画'
+  return c.source==='local'?'漫画 · 原位置引用':c.source==='copy'?'漫画 · 已入库':'漫画'
+}
 export function pageLabel(c:Comic){
   const page=c.progress?.page
   return c.current_title&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页':''
 }
 export type Chapter={id:string; title:string; page_count:number; is_read:boolean; downloaded?:boolean}
+
+/** 纯数字匹配完整话数，#序号定位原目录第几项。卷号、番外等仍可按原章名搜索。 */
+export function chapterMatcher(query:string){
+  const normalized=(text:string)=>text.normalize('NFKC').toLowerCase().replace(/\s+/g,'')
+  const term=normalized(query)
+  const ordinal=term.match(/^#(\d+)$/)
+  if(ordinal)return (_:Chapter,index:number)=>index+1===Number(ordinal[1])
+  if(/^\d+$/.test(term)){
+    const number=Number(term)
+    return (c:Chapter)=>{
+      const title=normalized(c.title)
+      const episode=title.match(/第?(\d+)(?:话|話|回|章|集)/)
+      return episode?Number(episode[1])===number:title.match(/\d+/g)?.some(n=>Number(n)===number)??false
+    }
+  }
+  return (c:Chapter)=>!term||normalized(c.title).includes(term)
+}
+
 export type Page={chapter:number; page:number}
 export type Picture={width:number; height:number; left:number; top:number; right:number; bottom:number}
 export type Layout='auto'|'strip'|'single'|'spread'|'horizontal'

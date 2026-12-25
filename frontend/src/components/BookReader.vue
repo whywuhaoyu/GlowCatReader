@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
-import {ArrowLeft,Bookmark,BookmarkCheck,Check,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Clock3,Copy,Download,Highlighter,List,Maximize,MessageCircle,Minimize,MousePointer2,Search,Settings2,X} from 'lucide-vue-next'
+import {ArrowLeft,Bookmark,BookmarkCheck,BookmarkPlus,Check,CornerUpLeft,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Clock3,Download,Highlighter,List,Maximize,MessageCircle,Minimize,MousePointer2,Search,Settings2,Unplug,X} from 'lucide-vue-next'
 import {locatePassage,novelPath,passage} from '../online'
 import {api,ApiError,native} from '../api'
 import type {PdfLocation,ReaderPosition,ReaderSelection} from '../pdf_reader'
@@ -14,20 +14,21 @@ import {contrastRatio,dimColor,readerThemes,toHexColor,type ReaderTheme} from '.
 import {readerSystemFonts,storedReaderSystemFont,type ReaderSystemFont} from '../reader_fonts'
 import Cover from './Cover.vue'
 import PdfReader from './PdfReader.vue'
+import ReaderOptions from './ReaderOptions.vue'
+import ReaderSelectionActions from './ReaderSelectionActions.vue'
+import ReaderMarginTools from './ReaderMarginTools.vue'
 import AppSelect from './AppSelect.vue'
 import '../reader-polish.css'
 import '../reader-tools.css'
 import '../reader-navigation.css'
 import '../reader-options.css'
 
-const props=defineProps<{bookId:string;generation:string;groups?:BookGroup[];initialSourcePage?:number;initialSourceChapter?:string;initialSourceOffset?:number;initialAnnotation?:BookAnnotation;initialImage?:ImageAnchor;initialAssistantIntent?:'question'|'outline'|'draft';assistantBeforeClose?:()=>Promise<void>}>()
-const emit=defineEmits<{back:[];changed:[];'open-material':[id:string]}>()
+const props=defineProps<{bookId:string;backLabel?:string;generation:string;groups?:BookGroup[];initialSourcePage?:number;initialSourceChapter?:string;initialSourceFragment?:string;initialSourceOffset?:number;initialAnnotation?:BookAnnotation;initialImage?:ImageAnchor;initialAssistantIntent?:'question'|'outline'|'draft';assistantBeforeClose?:()=>Promise<void>}>()
+const emit=defineEmits<{back:[];changed:[];'open-material':[id:string,book?:BookDetail]}>()
 const online=props.bookId.startsWith('web-')
 const highlights=CSS.highlights as HighlightRegistry & Pick<Map<string,Highlight>,'set'|'delete'>
 const book=ref<BookDetail|null>(null),content=ref<ChapterContent|null>(null),chapter=ref(0),page=ref(1),pdfState=reactive<ReaderPosition>({page:1,zoom:1,scroll:0})
 const left=ref<'toc'|'bookmarks'|'notes'|'search'|'sessions'|null>(null),right=ref<'settings'|'assistant'|null>(!online&&props.initialAssistantIntent?'assistant':null),scope=ref<'global'|'book'>('global')
-const optionTabs=[{id:'theme',label:'主题'},{id:'layout',label:'排版'},{id:'font',label:'字体'},{id:'more',label:'更多'}] as const
-const settingsTab=ref<typeof optionTabs[number]['id']>('theme')
 const settings=reactive<ReaderSettings>({...defaultReaderSettings}),fontList=ref<BookFont[]>([]),fontFamilies=reactive<Record<string,string>>({})
 // 单书纸色独立于应用主题。先取窗口的实际颜色，再为阅读控件选择明暗底，避免「跟随」反向引用控件配色。
 const windowStyle=getComputedStyle(document.documentElement)
@@ -45,10 +46,16 @@ const palette=computed(()=>{
 })
 const themeStyle=computed(()=>{
   const {paper,ink,display}=palette.value
-  return {'--reader-paper':paper,'--reader-ink':ink,'--reader-display':display,'--reader-brightness':settings.brightness/100}
+  // 亮度只作用在原文。不改变读者的纸墨，用实际可见的纸色检查独立工具文字。
+  const black=contrastRatio(display,'#000000')>contrastRatio(display,'#ffffff')
+  const safest=black?'#000000':'#ffffff'
+  const chrome=contrastRatio(display,ink)>=5.5?ink:safest
+  const quiet=contrastRatio(display,chrome)>=8?'color-mix(in srgb,var(--reader-tools) 80%,var(--reader-display))':chrome
+  const accent=black?'#205949':'#9ccab6'
+  return {'--reader-paper':paper,'--reader-ink':ink,'--reader-display':display,'--reader-brightness':settings.brightness/100,
+    '--reader-tools':chrome,'--reader-calm':quiet,'--reader-action':contrastRatio(display,accent)>=4.5?accent:chrome}
+
 })
-const paperChoices=[['白色','#ffffff'],['浅灰','#eeefed'],['夜色','#232624'],['暖黄','#ebd9bb'],['浅绿','#c6e6cf']]
-const inkChoices=[['墨黑','#191919'],['灰白','#f1f2ed'],['褐色','#55412f'],['深绿','#254335'],['藏青','#233954']]
 const colorNotice=computed(()=>{
   if(palette.value.contrast>=4.5)return ''
   return contrastRatio(palette.value.paper,palette.value.ink)<4.5
@@ -64,8 +71,9 @@ const pendingFontChoice=ref<string|null>(null)
 const scopeBusy=ref(false)
 let fontChoiceVersion=0
 function cancelPendingFontChoice(){pendingFontChoice.value=null;return ++fontChoiceVersion}
+const pdfViewTarget=ref<HTMLElement>()
 const scroll=ref<HTMLElement>(),body=ref<HTMLElement>(),pdf=ref<InstanceType<typeof PdfReader>>(),selection=ref<BookSelection|null>(null)
-const readingSurface=ref<HTMLElement>(),selectionToolbar=ref<HTMLElement>(),selectionToolbarPosition=reactive({left:'8px',top:'8px'})
+const readingSurface=ref<HTMLElement>(),selectionToolbar=ref<InstanceType<typeof ReaderSelectionActions>>(),selectionToolbarPosition=reactive({left:'8px',top:'8px'})
 
 const readerWidth=ref(0),columnWidth=ref(0)
 const lineCapacity=computed(()=>Math.max(1,Math.floor(columnWidth.value/(settings.fontSize+settings.letterSpacing))))
@@ -119,7 +127,19 @@ const pageNavigation=reactive({page:1,total:1,atStart:true,atEnd:true})
 const loading=ref(true),chapterLoading=ref(false),error=ref(''),notice=ref(''),saving=ref(false),search=ref(''),tocSearch=ref(''),results=ref<{chapter:number;offset:number;quote:string;continued?:boolean}[]>([])
 const modal=ref<'annotation'|'font-preview'|null>(null),annotationBody=ref(''),fontBusy=ref(false),searchBusy=ref(false)
 const fontPreview=ref<BookFont|null>(null),fontSample=ref('阅读是一场缓慢而持久的积累。\n山河远阔，人间烟火。\n0123456789')
-const fontImportButton=ref<HTMLButtonElement>(),fontPreviewInput=ref<HTMLTextAreaElement>()
+const fontImportButton=ref<HTMLButtonElement>(),fontPreviewInput=ref<HTMLTextAreaElement>(),fontDialog=ref<HTMLDialogElement>()
+// 本地切章大多只需一帧，慢章节保留可读原文，在原有页脚提示进度。
+const waitingForChapter=ref(false)
+watch(chapterLoading,(busy,_,cleanup)=>{
+  waitingForChapter.value=false
+  if(!busy||!content.value)return
+  const id=window.setTimeout(()=>{waitingForChapter.value=true},320)
+  cleanup(()=>clearTimeout(id))
+})
+const searched=ref(''),inChapter=ref(false),searchedChapter=ref<number>()
+// 编辑期间保留上次查阅的原处和选中项，迟到的结果也只在输入词相同时显示。
+const searchEdited=computed(()=>search.value.trim()!==searched.value||
+  (inChapter.value?chapter.value:undefined)!==searchedChapter.value)
 const searchSkipped=ref<string[]>([])
 const searchId=ref(''),searchProgress=ref({completed:0,total:0}),searchFinished=ref(false),searchCancelling=ref(false)
 const relatedNotes=ref<MaterialItem[]>([]),sessions=ref<{id:string;started_at:string;updated_at:string;duration_seconds:number}[]>([])
@@ -129,14 +149,33 @@ const immersive=computed(()=>!!book.value&&!isPdf.value&&!loading.value)
 const leftPane=ref<HTMLElement>(),rightPane=ref<HTMLElement>()
 const panelTriggers:{left?:HTMLElement;right?:HTMLElement}={}
 let lastPanel:'left'|'right'='right'
-const singlePanel=computed(()=>(readerWidth.value||window.innerWidth)<1000)
+// 查阅只借用空白页边。调整排版独立留出预览区域，窄窗改为底栏。
+const panelSizes={left:308,settings:330,assistant:364}
+const panelGap=26,outerGap=0
+const availableWidth=computed(()=>readerWidth.value||window.innerWidth)
+const paperInset=computed(()=>settings.margin==='wide'?64:settings.margin==='compact'?24:44)
+const textGutter=computed(()=>Math.floor(Math.max(16+paperInset.value,(availableWidth.value-settings.width)/2)-6))
+const leftReserve=panelSizes.left+outerGap+panelGap
+function reserveRight(panel:'assistant'|'settings'|null){
+  return panel==='assistant'?panelSizes.assistant+panelGap:panelSizes.settings+outerGap+panelGap
+}
+const singlePanel=computed(()=>availableWidth.value<1100||textGutter.value*2<leftReserve+reserveRight(right.value))
 const showLeft=computed(()=>!!left.value&&!(immersive.value&&singlePanel.value&&right.value))
-const drawerOpen=computed(()=>{
-  if(!immersive.value)return false
-  const inset=settings.margin==='wide'?64:settings.margin==='compact'?24:44
-  const gutter=Math.max(16,((readerWidth.value||window.innerWidth)-settings.width-88)/2)+inset-8
-  return !!((showLeft.value&&gutter<220)||(right.value&&gutter<(right.value==='assistant'?310:256)))
+const panelLayout=computed(()=>{
+  if(!immersive.value||!showLeft.value&&!right.value)return {drawer:false,preview:false,shift:0}
+  if(right.value==='settings'&&!showLeft.value)return {drawer:false,preview:true,shift:0}
+  const gutter=textGutter.value,space=paperInset.value+8
+  const min=(showLeft.value?leftReserve:space)-gutter,max=gutter-(right.value?reserveRight(right.value):space)
+  // 以剩余可读区域为中心，避免版芯贴着单侧面板、另一侧却留下大块空白。
+  if(min<=max)return {drawer:false,preview:false,shift:Math.round((min+max)/2)}
+  return {drawer:true,preview:false,shift:0}
 })
+const drawerOpen=computed(()=>panelLayout.value.drawer)
+const panelStyle=computed(()=>({
+  '--reader-shift':panelLayout.value.shift+'px','--reader-outer':outerGap+'px','--reader-inset':paperInset.value+'px',
+  '--reader-left-size':panelSizes.left+'px','--reader-settings-size':panelSizes.settings+'px',
+  '--reader-assistant-size':panelSizes.assistant+'px'
+}))
 function rememberPanelTrigger(side:'left'|'right'){
   lastPanel=side
   const active=document.activeElement
@@ -147,8 +186,10 @@ function focusOpenPanel(side:'left'|'right'){
   void nextTick(()=>{
     const pane=side==='left'?leftPane.value:rightPane.value
     const close=pane?.querySelector<HTMLButtonElement>('header button[aria-label^="收起"],header button[aria-label^="关闭"]')
-    const focusTarget=close||pane
+    const input=side==='left'&&left.value==='search'?pane?.querySelector<HTMLInputElement>('.book-search-form input'):null
+    const focusTarget=input||close||pane
     focusTarget?.focus({preventScroll:true})
+    input?.select()
   })
 }
 function dismissPanel(side:'left'|'right'){
@@ -159,6 +200,7 @@ function dismissPanel(side:'left'|'right'){
       scroll.value.focus({preventScroll:true})
       return
     }
+    if(showLeft.value&&side==='right'){focusOpenPanel('left');return}
     const pane=right.value?rightPane.value:leftPane.value
     ;(pane||panelTriggers[side])?.focus({preventScroll:true})
   })
@@ -187,12 +229,13 @@ const finishing=ref(false),finishError=ref(''),joinFinished=ref(false)
 const finishedGroup=computed(()=>online?undefined:props.groups?.find(group=>group.name==='已读完'&&!book.value?.group_ids.includes(group.id)))
 const pdfReadable=ref(false)
 const offerFinish=computed(()=>endVisible.value&&(!isPdf.value||pdfReadable.value)&&canReadChapter.value&&(!imageChapter.value||imageStatus.value==='ready')&&!finishDismissed.value&&book.value?.status!=='read'&&!loading.value&&!chapterLoading.value)
-const toolsOpen=computed(()=>!immersive.value||panelOpen.value||toolsPinned.value||pointerAtTools.value)
+const toolsOpen=computed(()=>!immersive.value||!!right.value||!!left.value||operationsOpen.value||!!modal.value||!!error.value||toolsPinned.value||pointerAtTools.value)
 const briefNotice=computed(()=>immersive.value&&notice.value.length>0&&notice.value.length<=9&&!conflict.value)
 function trackToolEdge(event:PointerEvent){
   if(!immersive.value||event.pointerType==='touch'||event.buttons)return
   const target=event.target as Element,rect=(event.currentTarget as HTMLElement).getBoundingClientRect()
-  pointerAtTools.value=!!target.closest('.book-reader-toolbar,.book-page-actions')||event.clientY-rect.top<=28||rect.bottom-event.clientY<=28
+  if(target.closest('.book-resting-tools,.book-resting-footer'))return
+  pointerAtTools.value=!!target.closest('.book-reader-toolbar,.book-page-actions')||event.clientY-rect.top<=6||rect.bottom-event.clientY<=22
 }
 function togglePaperTools(event:MouseEvent){
   if(event.detail>1||panelOpen.value||!window.getSelection()?.isCollapsed)return
@@ -201,10 +244,15 @@ function togglePaperTools(event:MouseEvent){
   pointerAtTools.value=false
   toolsPinned.value=!toolsPinned.value
 }
+function showReadingTools(){
+  toolsPinned.value=true
+  void nextTick(()=>topTools.value?.querySelector<HTMLButtonElement>('.book-tool')?.focus({preventScroll:true}))
+}
 function revealKeyboardTools(event:KeyboardEvent){
   if(event.key==='Escape'&&selection.value&&!modal.value&&!panelOpen.value){clearSelection();event.preventDefault();return}
-  if(immersive.value&&event.key==='Tab')toolsPinned.value=true
+  if(immersive.value&&event.key==='Tab'&&!panelOpen.value)toolsPinned.value=true
   if(event.key==='Escape'&&immersive.value&&!panelOpen.value){
+    if(toolsPinned.value)event.preventDefault()
     toolsPinned.value=false
     pointerAtTools.value=false
     if((event.target as Element).closest('.book-reader-toolbar,.book-page-actions'))scroll.value?.focus({preventScroll:true})
@@ -255,13 +303,34 @@ watch([activeEntry,showLeft,tocSearch],()=>{
   const volume=activeEntry.value&&volumes.value.get(activeEntry.value.index)
   if(volume!==undefined&&!tocSearch.value)collapsedVolumes.value.delete(volume)
 })
+const markedChapters=computed(()=>new Set(book.value?.bookmarks.map(item=>item.chapter)))
 const filteredChapters=computed(()=>{
-  const query=tocSearch.value.trim().toLocaleLowerCase()
-  return query?directoryEntries.value.filter(item=>item.title.toLocaleLowerCase().includes(query)||String(item.index+1)===query):directoryEntries.value.filter(item=>{
+  const query=tocSearch.value.normalize('NFKC').trim().toLocaleLowerCase()
+  return query?directoryEntries.value.filter(item=>item.title.normalize('NFKC').toLocaleLowerCase().includes(query)||String(item.index+1)===query):directoryEntries.value.filter(item=>{
     const volume=volumes.value.get(item.index)
     return volume===undefined||volume===item.index||!collapsedVolumes.value.has(volume)
   })
 })
+function findChapter(event:KeyboardEvent){
+  if(event.isComposing||!tocList.value)return
+  const items=Array.from(tocList.value.querySelectorAll<HTMLButtonElement>('button:not(.reader-volume):enabled'))
+  if(!items.length)return
+  const input=event.target instanceof HTMLInputElement
+  const current=items.indexOf(event.target as HTMLButtonElement)
+  if(input&&event.key==='Enter'){
+    const number=tocSearch.value.normalize('NFKC').trim()
+    const entry=/^[0-9]+$/.test(number)?filteredChapters.value.find(c=>c.index===Number(number)-1):undefined
+    const row=entry?items[filteredChapters.value.indexOf(entry)]:items[0]
+    if(row&&(items.length===1||entry))row.click()
+    else row?.focus()
+  }else if(input||current>=0){
+    const next=input?items.find(button=>button.hasAttribute('aria-current'))||items[0]:
+      items[current+(event.key==='ArrowUp'?-1:1)]
+    if(next)next.focus()
+    else if(current===0)leftPane.value?.querySelector<HTMLInputElement>('.book-side-input')?.focus()
+  }else return
+  event.preventDefault()
+}
 // 只移动目录的滚动容器。靠近首尾时由浏览器钳位，正文仍停在原来的行或页。
 function revealCurrentChapter(){
   const list=tocList.value, row=list?.querySelector<HTMLElement>('[aria-current="location"]')
@@ -286,8 +355,13 @@ const canGoForward=computed(()=>chapter.value+1<(book.value?.chapter_count||0))
 const firstPosition=computed(()=>!canGoBack.value&&(settings.mode==='scroll'||pageNavigation.atStart))
 const lastPosition=computed(()=>!canGoForward.value&&(settings.mode==='scroll'||pageNavigation.atEnd))
 const chapterHtml=computed(()=>{
-  const html=settings.style==='original'?(content.value?.original_html||content.value?.html):content.value?.html
+  let html=settings.style==='original'?(content.value?.original_html||content.value?.html):content.value?.html
   if(book.value?.format!=='txt'&&!online)return html||''
+  if(settings.style==='original'&&html){
+    // 保留作者用连续空行隔开的场景，不把每段之间的单个空行再叠加到个人段距上。
+    html=html.replace(/(?:<p><\/p><span hidden aria-hidden="true">(?:&#1[03];)+<\/span>){2,}(?=<p>[ \t\u3000\u00a0]*\S)/g,
+      (group,at)=>at>0?group.replace('<p>','<p class="book-scene-break">'):group)
+  }
   if(settings.style==='original'&&settings.align==='default'&&settings.indent){
     // 已排好段首的原文保留空格、数量和偏移，只去掉软件额外的两字缩进。
     return (html||'').replace(/<p>(?=[ \t]*[\u3000\u00a0])/g,'<p class="book-source-indent">')
@@ -295,7 +369,13 @@ const chapterHtml=computed(()=>{
   // 隐藏 TXT 自带的段首空白，保留原文本节点，使个人排版不会叠加缩进或改变原文偏移。
   return (html||'').replace(/<p>([ \t\u3000\u00a0]+)/g,(_,spaces:string)=>'<p><span hidden aria-hidden="true">'+spaces+'</span>')
 })
-const headingParts=computed(()=>(content.value?.title||'').split(/(?<=[，：；])(?=[^”’」』])/u))
+// 仅拆分有明确分隔的章序。空格和标点仍属于原题，不改动目录、复制和定位用的文本。
+const heading=computed(()=>{
+  const title=content.value?.title||''
+  const prefix=title.match(/^(?:第\s*[〇零一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟0-9０-９]+\s*[章节卷回部篇]|(?:chapter|part|book)\s+(?:\d{1,5}|[ivxlcdm]{1,10}))(?=\s+\S|[：:、·]\s*\S)[：:、·]?/iu)?.[0]||''
+  const name=title.slice(prefix.length)
+  return {prefix,name,separated:/[：:、·]$/.test(prefix)||/^\s*[：:、·]/.test(name)}
+})
 const titleOnly=computed(()=>book.value?.format==='txt'&&!!content.value&&!content.value.text.trim())
 const imageChapter=computed(()=>book.value?.format==='epub'&&!!content.value&&!content.value.text.trim()&&chapterHtml.value.includes('<img'))
 const imageStatus=ref<'loading'|'failed'|'ready'>('ready')
@@ -310,7 +390,11 @@ const showChapterHeading=computed(()=>{
   return !(first&&first===title&&normalize(document.body.textContent||'').startsWith(first))
 })
 const readerFontOptions=computed(()=>{
-  const installed=localFonts.value.map(({value,label})=>({value,label,description:value==='default'?'SimSun':value.slice(7)}))
+  const installed=localFonts.value.map(({value,label})=>{
+    const name=value==='default'?'SimSun':value.slice(7)
+    const compact=label.endsWith('（'+name+'）')?label.slice(0,-name.length-2):label
+    return {value,label:compact,description:compact.includes(name)?'':name}
+  })
   if(!installed.some(font=>font.value==='default'))installed.unshift({value:'default',label:'默认书刊字体',description:'SimSun'})
   const saved=storedReaderSystemFont(settings.font)
   if(saved&&!installed.some(font=>font.value===saved.value))installed.push({value:saved.value,label:saved.label,description:'已保存的系统字体'})
@@ -320,7 +404,7 @@ const readerFontOptions=computed(()=>{
   return [...installed,...fontList.value.map(font=>({value:font.id,label:font.name,description:'已导入字体'}))]
 })
 const fontStyle=computed(()=>localFonts.value.find(font=>font.value===settings.font)?.family||storedReaderSystemFont(settings.font)?.family||fontFamilies[settings.font]||'"Songti SC",SimSun,STSong,serif')
-const pageClass=computed(()=>['book-paper','theme-'+settings.theme,'margin-'+settings.margin,{'is-paged':settings.mode==='page','book-custom-style':settings.style==='custom','image-chapter':imageChapter.value,'reader-colors':book.value?.format==='epub'&&(palette.value.dark||!!settings.inkColor||!!settings.paperColor),'has-personal-alignment':settings.align!=='default'}])
+const pageClass=computed(()=>['book-paper','theme-'+settings.theme,'margin-'+settings.margin,{'is-paged':settings.mode==='page','book-prose':book.value?.format==='txt'||online,'book-custom-style':settings.style==='custom','image-chapter':imageChapter.value,'reader-colors':book.value?.format==='epub'&&(palette.value.dark||!!settings.inkColor||!!settings.paperColor),'has-personal-alignment':settings.align!=='default'}])
 const contentStyle=computed(()=>({'--reader-font':fontStyle.value,'--reader-size':settings.fontSize+'px','--reader-line':settings.lineHeight,'--reader-width':settings.width+'px','--reader-letter':settings.letterSpacing+'px','--reader-paragraph':(settings.paragraphSpacing*settings.lineHeight)+'em','--reader-indent':settings.indent?'2em':'0','--reader-align':settings.align==='default'?'start':settings.align}))
 const currentPosition=reactive({chapter:0,offset:0,page:1,zoom:1,scroll:0,pdf_y:undefined as number|undefined})
 const fullscreen=ref(false),bookmarkBusy=ref(false),sessionSeconds=ref(0),seekPreview=ref<number|null>(null)
@@ -466,7 +550,9 @@ watch(()=>currentPosition.offset,(offset,previous)=>{
 watch([settings,left,right,chapterLoading,readerWidth],resetReadingSample,{flush:'sync'})
 let saveTimer:ReturnType<typeof setTimeout>|undefined,settingsTimer:ReturnType<typeof setTimeout>|undefined,activityTimer:ReturnType<typeof setInterval>|undefined
 let settingsVersion=0,sequence=0,restoring=false,disposed=false,positionRevision=0,savedRevision=0,writing:Promise<void>|null=null,pendingSeconds=0,lastActivity=Date.now(),lastTick=Date.now()
-let pendingSettings:{book_id:string|null;settings:ReaderSettings}|null=null,settingsWriting:Promise<void>|null=null
+// 收起全局预览会立刻恢复单书。两种作用范围各保留最后一份未落盘的调整，写入失败也不互相覆盖。
+const pendingSettings=new Map<string|null,ReaderSettings>()
+let settingsWriting:Promise<void>|null=null
 // 是否显示加载动画与是否已恢复到可读位置是两件事。详情、排版和首屏都就绪才计时。
 let openSequence=0,positionReady=false
 function beginReading(){
@@ -560,7 +646,7 @@ async function recoverPending(){
   }
 }
 let resizeObserver:ResizeObserver|undefined,lastWidth=0,lastHeight=0
-type ViewAnchor={offset:number;top:number;image?:ImageAnchor}
+type ViewAnchor={offset:number;top:number;image?:ImageAnchor;start?:boolean}
 let viewAnchor:ViewAnchor|null=null,restoreRevision=0
 let chapterEndScroll:number|null=null
 const path=()=>novelPath(props.bookId)
@@ -587,7 +673,7 @@ async function setRight(panel:'settings'|'assistant'){
     if(right.value==='assistant')await checkAssistant()
     if(right.value===panel){dismissPanel('right');return}
     rememberPanelTrigger('right')
-    if(isPdf.value?window.innerWidth<1000:singlePanel.value)left.value=null
+    if(isPdf.value?window.innerWidth<1000:availableWidth.value<1100||textGutter.value*2<leftReserve+reserveRight(panel))left.value=null
     right.value=panel
     focusOpenPanel('right')
   }catch(e){error.value=fail(e)}
@@ -606,6 +692,10 @@ async function setLeft(panel:'toc'|'bookmarks'|'notes'|'search'|'sessions'){
     if(panel==='sessions')void loadSessions()
     focusOpenPanel('left')
   }catch(e){error.value=fail(e)}
+}
+function openTextSearch(){
+  if(left.value==='search'&&showLeft.value)focusOpenPanel('left')
+  else void setLeft('search')
 }
 let relatedLoad=0
 const relatedBusy=ref(false),relatedError=ref('')
@@ -640,12 +730,33 @@ async function loadSystemFonts(requestAccess=false){
   catch(e){if(!disposed)systemFontError.value=fail(e)}
   finally{if(!disposed)systemFontBusy.value=false}
 }
-async function loadSettings(){
+type SettingsResponse={settings:Partial<ReaderSettings>;global_settings:Partial<ReaderSettings>;book_settings:Partial<ReaderSettings>|null}
+// 分开保存原始覆盖字段和合并后的显示值。撤销首次单书调整应恢复继承关系。
+const rawSettings=ref<Partial<ReaderSettings>>({}),bookStyle=ref<Partial<ReaderSettings>>({})
+const hasBookStyle=computed(()=>Object.keys(bookStyle.value).length>0)
+const previousStyles=ref<Partial<Record<'book'|'global',Partial<ReaderSettings>>>>({})
+function rememberStyle(){
+  if(right.value==='settings'&&!previousStyles.value[scope.value])previousStyles.value[scope.value]={...rawSettings.value}
+}
+watch(right,panel=>{
+  if(panel!=='settings'){previousStyles.value={};return}
+  rememberStyle()
+})
+const canRestoreStyle=computed(()=>{
+  const initial=previousStyles.value[scope.value]
+  return initial!==undefined&&JSON.stringify(initial)!==JSON.stringify(rawSettings.value)
+})
+async function loadSettings(saved?:SettingsResponse){
   const suffix=scope.value==='book'?'?book_id='+encodeURIComponent(props.bookId):''
-  const response=await api<{settings:Partial<ReaderSettings>;global_settings:Partial<ReaderSettings>;book_settings:Partial<ReaderSettings>|null}>('/books/settings'+suffix)
+  const response=saved||await api<SettingsResponse>('/books/settings'+suffix)
   if(disposed)return
-  const value=scope.value==='book'?response.settings:response.global_settings||response.settings
+  const single=scope.value==='book',value=single?response.settings:response.global_settings||response.settings
+  rawSettings.value={...(single?response.book_settings:value)}
+  if(single)bookStyle.value=rawSettings.value
   Object.assign(settings,defaultReaderSettings,value||{})
+  // 未选过字体的新书优先使用本机思源宋体。已保存的宋体、系统字族和导入字体均按原标识加载。
+  if(!value?.font&&localFonts.value.some(font=>font.value==='system:Noto Serif SC'))settings.font='system:Noto Serif SC'
+  rememberStyle()
   await resolveSavedFont()
 }
 async function resolveSavedFont(){
@@ -707,17 +818,18 @@ async function load(choice?:'saved'|'pending'){
     await recoverPending()
     if(!active())return
     // 书籍详情决定能否开书。导入字体暂不可用时保留原选择，允许单独重读。
-    const [detail,fonts]=await Promise.all([api<BookDetail>(path()),api<{items:BookFont[]}>('/books/fonts').catch(()=>null)])
+    const [detail,fonts,saved]=await Promise.all([
+      api<BookDetail>(path()),api<{items:BookFont[]}>('/books/fonts').catch(()=>null),
+      api<SettingsResponse>('/books/settings?book_id='+encodeURIComponent(props.bookId))
+    ])
     if(!active())return
     const savedPosition={...detail.state}
     if(detail.format!=='pdf')await loadSystemFonts()
     if(!active())return
     book.value=detail;fontListFailed.value=!fonts;fontList.value=fonts?.items||[]
     attachReaderFonts(fontList.value)
-    const saved=await api<{book_settings:Partial<ReaderSettings>}>('/books/settings?book_id='+encodeURIComponent(props.bookId))
-    if(!active())return
     scope.value=saved.book_settings&&Object.keys(saved.book_settings).length?'book':'global'
-    await loadSettings()
+    await loadSettings(saved)
     if(!active())return
     Object.assign(currentPosition,{chapter:savedPosition.chapter,offset:savedPosition.offset,page:savedPosition.page,zoom:savedPosition.zoom,scroll:savedPosition.scroll,pdf_y:savedPosition.pdf_y})
     const requested=online&&props.initialSourceChapter?detail.chapters.find(c=>c.id===props.initialSourceChapter):undefined
@@ -728,7 +840,7 @@ async function load(choice?:'saved'|'pending'){
     const target=requested?requested.index+1:props.initialSourcePage&&props.initialSourcePage>=1&&props.initialSourcePage<=detail.chapter_count?props.initialSourcePage:null
     chapter.value=target&&detail.format!=='pdf'?target-1:savedPosition.chapter||0
     page.value=target&&detail.format==='pdf'?target:savedPosition.page||1
-    Object.assign(pdfState,{page:page.value,zoom:savedPosition.zoom||1,scroll:target?0:savedPosition.scroll||0,pdf_y:target?undefined:savedPosition.pdf_y})
+    Object.assign(pdfState,{page:page.value,updated_at:savedPosition.updated_at,zoom:savedPosition.zoom||1,scroll:target?0:savedPosition.scroll||0,pdf_y:target?undefined:savedPosition.pdf_y})
     loading.value=false
     // PDF 只有在 PdfReader 绘制并定位成功后才发出 state。
     if(detail.format==='pdf'){
@@ -749,7 +861,9 @@ async function load(choice?:'saved'|'pending'){
       undefined,false,target?{image:props.initialImage}:savedPosition)
     if(!landed||!active())return
     beginReading()
+    if(document.activeElement===document.body&&!panelOpen.value)scroll.value?.focus({preventScroll:true})
     if(target){
+      if(props.initialSourceFragment)revealFragment(props.initialSourceFragment)
       if(savedPosition.chapter!==chapter.value||savedPosition.offset!==currentPosition.offset||savedPosition.scroll!==currentPosition.scroll){
         rememberPlace({chapter:savedPosition.chapter,...stableChapter(savedPosition.chapter),
           offset:savedPosition.offset,scroll:savedPosition.scroll,top:42,anchor:savedPosition.anchor})
@@ -843,29 +957,59 @@ function offsetFor(node:Node,offset:number){
 function pageWidth(host:HTMLElement){return body.value?.parentElement?.getBoundingClientRect().width||Math.max(1,host.clientWidth)}
 function textViewport(host:HTMLElement){
   const frame=host.getBoundingClientRect()
+  if(settings.mode==='scroll'&&body.value){
+    const column=body.value.getBoundingClientRect()
+    return new DOMRect(column.left,frame.top,column.width,frame.height)
+  }
   if(settings.mode!=='page')return frame
   const width=pageWidth(host)
   return new DOMRect(frame.left+(frame.width-width)/2,frame.top,width,frame.height)
 }
-// 仅在程序恢复位置时露出被上边缘截断的整行。保留原锚点，反复改字号时不累积微调量。
-function revealFirstLine(el:HTMLElement,frame:DOMRect){
-  if(!(book.value?.format==='txt'||online)||el.scrollTop<1||el.scrollTop+el.clientHeight>=el.scrollHeight-1)return
-  const range=document.caretRangeFromPoint?.(frame.left+frame.width/2,frame.top+1)
-  if(!range||!body.value?.contains(range.startContainer)||range.startContainer.nodeType!==Node.TEXT_NODE)return
-  const rect=range.getBoundingClientRect()
-  if(rect.top<frame.top-1&&rect.bottom>frame.top+1)el.scrollTop-=Math.ceil(frame.top-rect.top)+1
+// 只在程序恢复位置时对齐首行，不干预手动滚动。靠近章尾时，缩减等量留白，仍用实际滚动尽头判断翻章。
+function revealFirstLine(el:HTMLElement,frame:DOMRect,target:Range,all:Text[]){
+  const column=body.value?.parentElement
+  if(!column||el.scrollTop<1||imageChapter.value)return
+  const caret=document.caretRangeFromPoint?.(frame.left+frame.width/2,frame.top+1)
+  if(!caret||!body.value?.contains(caret.startContainer)||!(caret.startContainer instanceof Text))return
+  // 混排 EPUB 仅在普通文字行上对齐，表格、图注及预格式内容沿用原始布局。
+  const epub=book.value?.format==='epub'
+  if(epub&&caret.startContainer.parentElement?.closest('table,figure,pre,svg'))return
+  const row=caret.getBoundingClientRect()
+  if(row.top>=frame.top-1||row.bottom<=frame.top+1)return
+  const shift=Math.ceil(frame.top-row.top)+2
+  if(target.getBoundingClientRect().bottom+shift>frame.bottom-2)return
+  if(el.scrollTop+el.clientHeight>=el.scrollHeight-2){
+    if(epub||parseFloat(getComputedStyle(column).paddingBottom)<shift+2)return
+    for(let i=all.length-1;i>=0;i--){
+      const node=all[i],end=node.data.trimEnd().length
+      if(!end||node.parentElement?.closest('[hidden]'))continue
+      const last=document.createRange()
+      last.setStart(node,end);last.collapse(true)
+      const tail=last.getBoundingClientRect()
+      if(!tail.height||tail.bottom+shift>frame.bottom-2)return
+      column.style.setProperty('--reader-end-trim',shift+'px')
+      el.scrollTop=el.scrollHeight
+      return
+    }
+    return
+  }
+  el.scrollTop-=shift
 }
 function restoreAnchor(anchor:ViewAnchor,landing?:'start'|'end'){
   if(!body.value||!scroll.value)return;restoring=true;const revision=++restoreRevision,offset=anchor.offset
+  if(!landing&&anchor.start)landing='start'
+  // 每次重排从未调整的页尾开始，避免反复打开排版面板时累计位移。
+  const column=body.value.parentElement
+  if(column?.style.getPropertyValue('--reader-end-trim')&&(landing!=='end'||chapterLoading.value))column.style.removeProperty('--reader-end-trim')
   const all=chapterLength.value?nodes():[];let remaining=Math.max(0,offset),target:Text|null=null,index=0
   for(const node of all){if(remaining<node.length||(remaining===node.length&&node===all.at(-1))){target=node;index=remaining;break}remaining-=node.length}
   if(target?.parentElement?.closest('[hidden]')){const at=all.indexOf(target);const visible=all.slice(at+1).find(node=>!node.parentElement?.closest('[hidden]'))||all.slice(0,at).reverse().find(node=>!node.parentElement?.closest('[hidden]'));if(visible){index=all.indexOf(visible)>at?0:visible.length;target=visible}}
   if(target){const range=document.createRange();range.setStart(target,index);range.collapse(true);const rect=range.getBoundingClientRect(),host=textViewport(scroll.value)
     if(settings.mode==='page'){const width=host.width,absolute=scroll.value.scrollLeft+rect.left-host.left;scroll.value.scrollLeft=landing==='start'?0:landing==='end'?scroll.value.scrollWidth:Math.max(0,Math.floor(absolute/width)*width)}
     else if(landing)scroll.value.scrollTop=landing==='start'?0:scroll.value.scrollHeight
-    else scroll.value.scrollTop+=rect.top-host.top-anchor.top
+    else scroll.value.scrollTop+=rect.top-host.top-Math.min(anchor.top,Math.max(0,host.height-rect.height-2))
     viewAnchor={offset,top:range.getBoundingClientRect().top-scroll.value.getBoundingClientRect().top}
-    if(!landing&&settings.mode==='scroll')revealFirstLine(scroll.value,host)
+    if(settings.mode==='scroll'&&(!landing||landing==='end'&&chapterLoading.value))revealFirstLine(scroll.value,host,range,all)
   }else if(!chapterLength.value){
     const host=scroll.value,paged=settings.mode==='page'
     const result=pendingImageScroll===undefined&&anchor.image&&alignImage(body.value,host,textViewport(host),paged,anchor.image)
@@ -911,15 +1055,40 @@ function readImage(){
 }
 function readAnchor():ViewAnchor{
   if(!body.value||!scroll.value)return {offset:currentPosition.offset,top:42}
+  if(chapterLength.value&&(settings.mode==='page'?scroll.value.scrollLeft:scroll.value.scrollTop)<1)return {offset:0,top:0,start:true}
   const rect=textViewport(scroll.value),x=Math.min(rect.right-15,Math.max(rect.left+15,rect.left+rect.width/2)),y=rect.top+Math.min(90,rect.height/3)
   const doc=document as Document&{caretRangeFromPoint?:(x:number,y:number)=>Range|null;caretPositionFromPoint?:(x:number,y:number)=>{offsetNode:Node;offset:number}|null}
   const anchorFor=(node:Node,index:number)=>{const range=document.createRange();range.setStart(node,index);range.collapse(true);return {offset:offsetFor(node,index),top:range.getBoundingClientRect().top-rect.top}}
   const range=doc.caretRangeFromPoint?.(x,y);if(range&&body.value.contains(range.startContainer)&&!range.startContainer.parentElement?.closest('[hidden]'))return anchorFor(range.startContainer,range.startOffset)
   const pos=doc.caretPositionFromPoint?.(x,y);if(pos&&body.value.contains(pos.offsetNode)&&!pos.offsetNode.parentElement?.closest('[hidden]'))return anchorFor(pos.offsetNode,pos.offset)
-  for(const node of nodes()){if(node.parentElement?.closest('[hidden]'))continue;const range=document.createRange();range.selectNodeContents(node);const r=range.getBoundingClientRect();if(r.bottom>rect.top+10&&r.top<rect.bottom&&r.right>rect.left&&r.left<rect.right)return anchorFor(node,0)}
+  // 缩进、插图和分栏留白可能没有插入点。在命中可见行的段落内二分，不能把跨屏长段退回段首。
+  const probe=document.createRange(),paged=settings.mode==='page'
+  for(const node of nodes()){
+    if(!node.length||node.parentElement?.closest('[hidden]'))continue
+    probe.selectNodeContents(node)
+    const box=probe.getBoundingClientRect()
+    if(box.bottom<=rect.top+1||box.top>=rect.bottom||box.right<=rect.left||box.left>=rect.right)continue
+    let lo=0,hi=node.length-1
+    while(lo<hi){
+      const mid=(lo+hi)>>>1
+      probe.setStart(node,mid);probe.setEnd(node,mid+1)
+      const line=probe.getBoundingClientRect()
+      if(paged?line.right<=rect.left:line.bottom<=rect.top+1)lo=mid+1
+      else hi=mid
+    }
+    probe.setStart(node,lo);probe.setEnd(node,lo+1)
+    const hit=probe.getBoundingClientRect()
+    if(hit.height&&hit.bottom>rect.top&&hit.top<rect.bottom&&hit.right>rect.left&&hit.left<rect.right)return anchorFor(node,lo)
+  }
   return viewAnchor||{offset:currentPosition.offset,top:42}
 }
-function layoutAnchor(){const anchor=viewAnchor||readAnchor();viewAnchor={...anchor};currentPosition.offset=anchor.offset;restoring=true;restoreRevision++;return {...anchor}}
+function layoutAnchor():ViewAnchor{
+  const anchor=viewAnchor||readAnchor(),host=scroll.value
+  const start=!!host&&!!chapterLength.value&&anchor.offset===0&&host.scrollTop<1&&host.scrollLeft<1
+  viewAnchor={...anchor,start};currentPosition.offset=anchor.offset
+  restoring=true;restoreRevision++
+  return {...viewAnchor}
+}
 function windowResized(){if(!body.value||!scroll.value)return;const anchor=layoutAnchor();void nextTick(()=>restoreAnchor(anchor))}
 function captureOffset(){return (viewAnchor||readAnchor()).offset}
 function syncImages(){
@@ -977,21 +1146,22 @@ function syncPageNavigation(){
   nearChapterEnd.value=pageNavigation.atEnd
   endVisible.value=!!finalChapter&&pageNavigation.atEnd
 }
-// 只淡出滚动视口底部未显示完整的文字。整页蒙版会使 WebView2 的清晰文字变灰。
-const clippedLine=ref<HTMLElement>()
+// 手动滚动不吸附位置。只处理上下边缘的残行，避免整页蒙版让 WebView2 文字发灰。
+const clippedLine=ref<HTMLElement>(),clippedStart=ref<HTMLElement>()
 function updateClippedLine(frame:DOMRect){
-  const edge=clippedLine.value
-  if(!edge||!body.value)return
-  const caret=document.caretRangeFromPoint?.(frame.left+frame.width/2,frame.bottom-1)
-  const row=caret&&caret.startContainer instanceof Text&&body.value.contains(caret.startContainer)&&caret.getBoundingClientRect()
-  if(!row||row.bottom<=frame.bottom||row.top>=frame.bottom){
-    edge.style.height='0px'
-    return
+  const end=clippedLine.value,start=clippedStart.value,root=body.value
+  if(!end||!start||!root)return
+  const rowAt=(y:number)=>{
+    const caret=document.caretRangeFromPoint?.(frame.left+frame.width/2,y)
+    return caret&&caret.startContainer instanceof Text&&root.contains(caret.startContainer)?caret.getBoundingClientRect():null
   }
-  const width=body.value.getBoundingClientRect().width
-  edge.style.width=(width+8)+'px'
-  edge.style.height=Math.ceil(frame.bottom-row.top+1)+'px'
-  edge.style.opacity=String(Math.min(1,2*(row.bottom-frame.bottom)/row.height))
+  const first=rowAt(frame.top+1),last=nearChapterEnd.value?null:rowAt(frame.bottom-1)
+  // 字框会落在小数像素上，边界相差不足半像素时保留完整行。
+  const above=first&&first.top<frame.top-.5&&first.bottom>frame.top?first.bottom-frame.top:0
+  const below=last&&last.bottom>frame.bottom+.5&&last.top<frame.bottom?frame.bottom-last.top:0
+  start.style.width=end.style.width=(frame.width+8)+'px'
+  start.style.height=above?Math.ceil(above+1)+'px':'0px'
+  end.style.height=below?Math.ceil(below+1)+'px':'0px'
 }
 function updateAnalysisOffset(currentOffset=readAnchor().offset){
   const host=scroll.value;if(!host||!body.value)return
@@ -1084,7 +1254,7 @@ async function finishBook(){
         book.value=fresh
         chapter.value=currentPosition.chapter=content.value.index=same.index
         content.value.title=same.title
-        results.value=[];searchFinished.value=false;failedNavigation.value=null
+        results.value=[];activeResult.value=-1;searchFinished.value=false;failedNavigation.value=null
         finishDialog.value?.close()
         notice.value='目录已更新，仍停在原章。请从目录选择要继续阅读的章节。'
         tocSearch.value='';left.value='toc'
@@ -1096,34 +1266,57 @@ async function finishBook(){
   finally{finishing.value=false}
 }
 function pdfSelection(value:ReaderSelection|null){selection.value=value?{quote:value.quote,offset:value.offset,chapter:value.page-1,pdf_anchor:value.pdf_anchor}:null}
+const explainingSelection=ref(false)
+const showSelectionActions=computed(()=>modal.value!=='annotation'&&(right.value!=='assistant'||!drawerOpen.value&&!explainingSelection.value))
+function explainSelection(){
+  explainingSelection.value=true
+  if(right.value!=='assistant')void setRight('assistant')
+  else rightPane.value?.querySelector<HTMLTextAreaElement>('.compose textarea')?.focus({preventScroll:true})
+}
 function clearSelection(){selection.value=null;window.getSelection()?.removeAllRanges()}
 function positionSelectionToolbar(){
-  const panel=selectionToolbar.value,host=readingSurface.value,viewport=scroll.value,picked=window.getSelection()
+  const panel=selectionToolbar.value?.$el as HTMLElement|undefined,host=readingSurface.value,viewport=scroll.value,picked=window.getSelection()
   if(!panel||!host||!viewport||!picked?.rangeCount||!body.value?.contains(picked.anchorNode))return
   const surface=host.getBoundingClientRect(),paper=textViewport(viewport),rects=Array.from(picked.getRangeAt(0).getClientRects()).filter(rect=>rect.width&&rect.bottom>paper.top&&rect.top<paper.bottom&&rect.right>paper.left&&rect.left<paper.right)
   if(!rects.length){panel.style.visibility='hidden';return}panel.style.visibility=''
   const first=rects[0],last=rects.at(-1)!,width=panel.offsetWidth,height=panel.offsetHeight
   const minTop=paper.top-surface.top+8,maxTop=Math.max(minTop,paper.bottom-surface.top-height-8)
   const above=first.top-surface.top-height-8,below=last.bottom-surface.top+8
-  selectionToolbarPosition.left=Math.max(8,Math.min((first.left+first.right)/2-surface.left-width/2,surface.width-width-8))+'px'
-  selectionToolbarPosition.top=Math.max(minTop,Math.min(above>=minTop?above:below,maxTop))+'px'
+  const minX=Math.max(8,(leftPane.value?.getBoundingClientRect().right??surface.left)-surface.left+8)
+  const rightBox=rightPane.value?.getBoundingClientRect()
+  const limit=rightBox&&rightBox.top<paper.bottom&&rightBox.bottom>paper.top?rightBox.left:surface.right
+  const maxX=Math.min(surface.right,limit)-surface.left-width-8
+  selectionToolbarPosition.left=Math.max(minX,Math.min((first.left+first.right)/2-surface.left-width/2,maxX))+'px'
+  const heading=viewport.querySelector('.book-chapter > h1')?.getBoundingClientRect()
+  const crossesTitle=heading&&heading.bottom>above+surface.top&&heading.top<above+height+surface.top
+  const useBelow=above<minTop||crossesTitle&&below<=maxTop
+  selectionToolbarPosition.top=Math.max(minTop,Math.min(useBelow?below:above,maxTop))+'px'
 }
-watch(selection,()=>{void nextTick(positionSelectionToolbar)})
+watch(selection,value=>{
+  explainingSelection.value=false
+  if(!value)highlights?.delete('book-selection')
+  else void nextTick(positionSelectionToolbar)
+})
+watch([showLeft,right,()=>panelLayout.value.shift],()=>{positionSelectionToolbar();updateAnalysisOffset()},{flush:'post'})
 function selectionChanged(event:MouseEvent){
+  if((event.target as Element)?.closest?.('.book-selection-actions'))return
   const picked=window.getSelection();if(!picked||picked.isCollapsed||!body.value?.contains(picked.anchorNode)||!body.value.contains(picked.focusNode)){if(event.target instanceof Node&&body.value?.contains(event.target))selection.value=null;return}
   // 用原始 Range 取出段落间保留的 CRLF 等字符，避免浏览器复制格式替换为双换行后无法再定位。
   const range=picked.getRangeAt(0),raw=range.toString(),quote=raw.trim()
   if(!quote){selection.value=null;return}
+  // 浮条获得键盘焦点后，仍让读者看到摘录的原文范围。
+  if(highlights)highlights.set('book-selection',new Highlight(range.cloneRange()))
   selection.value={quote,offset:offsetFor(range.startContainer,range.startOffset)+raw.length-raw.trimStart().length,chapter:chapter.value}
 }
 async function copySelection(){if(selection.value)try{await navigator.clipboard.writeText(selection.value.quote);notice.value='选文已复制。'}catch{error.value='复制失败，请手动复制选文。'}}
 async function flush(checkClosing=true){
   if(checkClosing&&positionReady&&isPdf.value)pdf.value?.publishPosition()
+  if(checkClosing&&scopeBusy.value)throw new Error('正在切换或恢复排版，请稍后再离开。')
   if(checkClosing&&finishing.value)throw new Error('正在保存读完状态，请稍后再离开。')
   clearTimeout(saveTimer)
   if(checkClosing&&(annotationBusy.value||bookmarkBusy.value))throw new Error('正在保存阅读标记，请稍后再离开。')
   if(checkClosing&&reselecting.value)throw new Error('请先完成重新选文或返回原心得。')
-  if(checkClosing&&modal.value==='annotation'&&(annotationBody.value.trim()||noteId.value))throw new Error('摘录笔记尚未保存，请先保存或取消。')
+  if(checkClosing&&modal.value==='annotation'&&(annotationBody.value.trim()||noteId.value||annotationError.value))throw new Error('摘录笔记尚未保存，请先保存或取消。')
   if(checkClosing)await checkAssistant()
   if(checkClosing&&searchBusy.value&&!searchId.value)throw new Error('正在启动搜索，请稍候再离开。')
   if(checkClosing&&searchBusy.value&&searchId.value)await cancelSearch()
@@ -1176,11 +1369,14 @@ async function reviewConflict(){
 async function goBack(){try{await flush();await setReaderFullscreen(false);emit('back')}catch(e){error.value=fail(e)}}
 async function goTo(index:number,offset=0,fraction?:number,place:ChapterLanding={}){
   if(!book.value||loading.value||conflict.value||index<0||index>=book.value.chapters.length)return false
+  if(scopeBusy.value){notice.value='正在调整排版，请稍后再跳转。';return false}
   if(online&&book.value.chapters[index].missing&&!book.value.chapters[index].downloaded){
     notice.value='原站已移除此章且无可读缓存。书签与摘录仍保留在本机。'
     return false
   }
   if(!await loadChapter(index,offset,fraction,true,place))return false
+  // 转去其他章节或书签后，下一次查找应从新位置返回。此前的位置仍在查阅历史中。
+  searchOrigin.value=undefined;activeResult.value=-1
   if(!positionReady){beginReading();void reportOpened()}
   positionRevision++
   clearTimeout(saveTimer)
@@ -1212,12 +1408,28 @@ function rememberPlace(place:Lookup){
 }
 function rememberPdf(origin:ReaderPosition){rememberPlace({...currentPlace(),scroll:origin.scroll,pdf:origin})}
 const moving=ref(false)
+function placeIndex(dest:Lookup){
+  return online&&dest.chapter_id?book.value?.chapters.find(c=>c.id===dest.chapter_id)?.index:dest.chapter
+}
+function placeTitle(text:string,dest?:Lookup){
+  if(!dest)return text
+  const index=placeIndex(dest)
+  const label=dest.pdf?'第 '+dest.pdf.page+' 页':index!==undefined&&book.value?.chapters[index]?.title
+  return label?text+' · '+label:text
+}
+const backTitle=computed(()=>placeTitle('返回上一处（Alt + ←）',previousPlaces.value.at(-1)))
+async function returnToPlace(dest:Lookup){
+  const index=placeIndex(dest)
+  if(index===undefined){notice.value='跳转记录对应的章节已失效。';return false}
+  return goTo(index,dest.offset,undefined,dest)
+}
 async function revisit(back=true){
   const from=back?previousPlaces.value:nextPlaces.value,to=back?nextPlaces.value:previousPlaces.value
   const dest=from.at(-1)
   if(!dest||moving.value||chapterLoading.value)return
-  const close=drawerOpen.value||isPdf.value&&!!left.value
-  if(close&&right.value==='assistant'){
+  const collapseRight=!isPdf.value&&drawerOpen.value
+  const close=collapseRight||!!left.value
+  if((collapseRight||isPdf.value&&close)&&right.value==='assistant'){
     try{await checkAssistant()}catch(e){error.value=fail(e);return}
   }
   const current=currentPlace()
@@ -1225,18 +1437,14 @@ async function revisit(back=true){
   try{
     if(dest.pdf){
       if(!await pdf.value?.goTo(dest.pdf.page,undefined,dest.pdf))return
-    }else{
-      const index=online&&dest.chapter_id?book.value?.chapters.find(c=>c.id===dest.chapter_id)?.index:dest.chapter
-      if(index===undefined){notice.value='跳转记录对应的章节已失效。';return}
-      if(!await goTo(index,dest.offset,undefined,dest))return
-    }
+    }else if(!await returnToPlace(dest))return
     from.pop();to.push(current);savePlaces()
     if(close){
       left.value=null
-      if(!isPdf.value)right.value=null
+      if(collapseRight)right.value=null
       await nextTick()
-      scroll.value?.focus({preventScroll:true})
     }
+    if(!isPdf.value&&!drawerOpen.value)scroll.value?.focus({preventScroll:true})
   }finally{moving.value=false}
 }
 let highlightTimer:number
@@ -1297,7 +1505,37 @@ function clickText(event:MouseEvent){
     }
   }
 }
-async function jumpFromSidebar(index:number,offset=0,source:string|BookAnnotation|BookMark='',fragment?:string,fromSearch=false,continued=false){
+function revealFragment(fragment:string){
+  const target=Array.from(body.value?.querySelectorAll<HTMLElement>('[data-anchor]')||[]).find(n=>n.dataset.anchor===fragment)
+  if(!target){notice.value='已打开对应章节，未找到该脚注或小节。';return}
+  const range=document.createRange()
+  range.selectNodeContents(target)
+  restoreAnchor({offset:offsetFor(range.startContainer,range.startOffset),top:64})
+  if(scroll.value&&settings.mode==='scroll')scroll.value.scrollTop+=target.getBoundingClientRect().top-scroll.value.getBoundingClientRect().top-64
+  flash(range)
+}
+const searchOrigin=ref<Lookup>(),activeResult=ref(-1)
+const searchBackTitle=computed(()=>placeTitle('回到查找前',searchOrigin.value))
+watch([activeResult,left,searchEdited],()=>{
+  if(left.value==='search'&&activeResult.value>=0)leftPane.value?.querySelector('.book-result-list button[aria-current]')?.scrollIntoView({block:'nearest'})
+},{flush:'post'})
+async function returnFromSearch(){
+  const dest=searchOrigin.value
+  if(!dest||moving.value||chapterLoading.value)return
+  const current=currentPlace()
+  moving.value=true
+  try{
+    if(!await returnToPlace(dest))return
+    rememberPlace(current)
+    dismissPanel('left')
+  }finally{moving.value=false}
+}
+function chooseResult(index:number){
+  if(searchEdited.value)return
+  const item=results.value[index]
+  if(item)void jumpFromSidebar(item.chapter,item.offset,resultParts(item)[1],undefined,true,item.continued,index)
+}
+async function jumpFromSidebar(index:number,offset=0,source:string|BookAnnotation|BookMark='',fragment?:string,fromSearch=false,continued=false,resultIndex=-1){
   if(moving.value||chapterLoading.value)return
   const quote=typeof source==='string'?source:source.quote
   const close=drawerOpen.value
@@ -1314,22 +1552,20 @@ async function jumpFromSidebar(index:number,offset=0,source:string|BookAnnotatio
     return
   }
   const image=typeof source!=='string'&&'image_anchor' in source?source.image_anchor:undefined
+  const beforeSearch=searchOrigin.value||origin
   if(!await goTo(index,offset,undefined,{image}))return
   rememberPlace(origin)
+  if(fromSearch){
+    searchOrigin.value=beforeSearch
+    activeResult.value=resultIndex
+  }
   if(close){
     left.value=null;right.value=null
     await nextTick()
-    scroll.value?.focus({preventScroll:true})
   }
-  if(fragment){
-    const target=Array.from(body.value?.querySelectorAll<HTMLElement>('[data-anchor]')||[]).find(n=>n.dataset.anchor===fragment)
-    if(target){
-      const range=document.createRange();range.selectNodeContents(target)
-      restoreAnchor({offset:offsetFor(range.startContainer,range.startOffset),top:64})
-      if(scroll.value&&settings.mode==='scroll')scroll.value.scrollTop+=target.getBoundingClientRect().top-scroll.value.getBoundingClientRect().top-64
-      flash(range)
-    }else notice.value='已打开对应章节，未找到该脚注或小节。'
-  }else if(quote){
+  if(right.value!=='assistant')scroll.value?.focus({preventScroll:true})
+  if(fragment)revealFragment(fragment)
+  else if(quote){
     if(online&&content.value&&!fromSearch){
       const found=locatePassage(content.value.text,{before:'',after:quote},offset)
       if(found!==undefined&&found!==offset){
@@ -1343,7 +1579,9 @@ async function jumpFromSidebar(index:number,offset=0,source:string|BookAnnotatio
     else notice.value='已回到记录位置，未找到完整原句，请对照正文核对。'
   }
 }
-async function jump(pageNumber:number,offset=0){await jumpFromSidebar(Math.max(0,pageNumber-1),offset)}
+async function jump(pageNumber:number,offset=0,mark?:BookAnnotation){
+  await jumpFromSidebar(Math.max(0,pageNumber-1),offset,mark)
+}
 function movePage(delta:number){
   const host=scroll.value
   if(settings.mode==='page'&&host){
@@ -1398,10 +1636,18 @@ function readerKey(event:KeyboardEvent){
     if(event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){
       event.preventDefault();if(!event.repeat)void revisit(event.key==='ArrowLeft');return
     }
+    if(!isPdf.value&&event.key==='F3'&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
+      event.preventDefault()
+      if(searchEdited.value||!results.value.length)openTextSearch()
+      else if(!event.repeat){
+        const next=activeResult.value<0?(event.shiftKey?-1:0):activeResult.value+(event.shiftKey?-1:1)
+        chooseResult((next+results.value.length)%results.value.length)
+      }
+      return
+    }
     if(!isPdf.value&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'){
       event.preventDefault()
-      if(left.value!=='search'||!showLeft.value)void setLeft('search')
-      void nextTick(()=>{const field=leftPane.value?.querySelector<HTMLInputElement>('.book-search-form input');field?.focus();field?.select()})
+      openTextSearch()
       return
     }
   }
@@ -1428,7 +1674,9 @@ function readerKey(event:KeyboardEvent){
   if(edge){inputBoundary(delta,!event.repeat&&keyBoundaryDirection===delta);keyBoundaryDirection=delta;return}
   keyBoundaryDirection=0
   const line=parseFloat(getComputedStyle(body.value||host).lineHeight)||settings.fontSize*settings.lineHeight
-  const step=event.key.startsWith('Page')||settings.arrowStep==='page'?host.clientHeight*.9:settings.arrowStep==='half'?host.clientHeight*.5:line*settings.arrowLines
+  // 大字、小窗或底部排版面板打开时，翻动一屏也要留足接续被截行的空间。
+  const pageStep=Math.min(host.clientHeight*.9,Math.max(host.clientHeight/2,host.clientHeight-line))
+  const step=event.key.startsWith('Page')||settings.arrowStep==='page'?pageStep:settings.arrowStep==='half'?host.clientHeight*.5:line*settings.arrowLines
   host.scrollBy({top:delta*step,behavior:'instant'})
 }
 function readerPointer(event:PointerEvent){active();if(!(event.target as Element)?.closest('.book-operation-popover,.book-operations-trigger'))operationsOpen.value=false}
@@ -1459,6 +1707,18 @@ async function addBookmark(){
     notice.value='已添加书签。'
   }catch(e){error.value=fail(e)}finally{bookmarkBusy.value=false}
 }
+const bookmarkQuery=ref('')
+const matchingBookmarks=computed(()=>{
+  const term=normalize(bookmarkQuery.value)
+  const rows=book.value?.bookmarks||[]
+  if(!term)return rows
+  return rows.filter(item=>normalize([item.title,item.quote,bookmarkSource(item),String(item.chapter+1)].join(' ')).includes(term))
+})
+function bookmarkSource(item:BookMark){
+  const title=book.value?.chapters[item.chapter]?.title||'第 '+(item.chapter+1)+' 章'
+  if(item.title===title||item.title.startsWith(title+' · '))return ''
+  return title
+}
 const undoMark=ref<BookMark>(),annotationBusy=ref(false),annotationError=ref('')
 const noteDraft=ref<BookSelection>(),noteId=ref(''),noteQuery=ref(''),removeNote=ref<BookAnnotation>()
 const removeNoteDialog=ref<HTMLDialogElement>(),noteDialog=ref<HTMLDialogElement>()
@@ -1467,7 +1727,6 @@ const matchingNotes=computed(()=>book.value?.annotations.filter(item=>!noteTerm.
   normalize([item.quote,item.body,book.value?.chapters[item.chapter]?.title].join(' ')).includes(noteTerm.value))||[])
 const matchingRelated=computed(()=>relatedNotes.value.filter(item=>!noteTerm.value||normalize(item.title).includes(noteTerm.value)))
 let undoTimer:number,noteTimer:number,noteRequest=''
-const searched=ref('')
 watch(notice,value=>{
   clearTimeout(noteTimer)
   if(value)noteTimer=window.setTimeout(()=>{notice.value=''},value.length<=12?2400:8000)
@@ -1499,6 +1758,22 @@ async function restoreBookmark(){
 const confirmDiscardNote=ref(false)
 let originalNoteBody=''
 const reselecting=ref(false),canReselect=ref(false)
+const existingQuote=computed(()=>{
+  const picked=selection.value
+  if(!picked)return
+  return book.value?.annotations.find(item=>item.chapter===picked.chapter&&item.offset===picked.offset&&
+    item.quote===picked.quote&&item.pdf_anchor?.occurrence===picked.pdf_anchor?.occurrence)
+})
+function annotationSource(item:BookSelection){
+  return isPdf.value?'第 '+(item.chapter+1)+' 页':book.value?.chapters[item.chapter]?.title||'正文'
+}
+function showAnnotation(){
+  modal.value='annotation'
+  void nextTick(()=>{
+    if(!noteDialog.value?.open)noteDialog.value?.showModal()
+    noteDialog.value?.querySelector('textarea')?.focus({preventScroll:true})
+  })
+}
 const extraCharacters=computed(()=>selection.value&&selection.value.quote.length>20000?
   Math.max(0,Array.from(selection.value.quote).length-20000):0)
 function reselectQuote(){
@@ -1509,9 +1784,14 @@ function reselectQuote(){
 function returnToDraft(){
   reselecting.value=false
   notice.value=''
-  modal.value='annotation';void nextTick(()=>noteDialog.value?.showModal())
+  showAnnotation()
 }
-function editNote(item?:BookAnnotation){
+function editNote(item?:BookAnnotation,quick=false){
+  if(quick&&reselecting.value){returnToDraft();return}
+  if(!item&&existingQuote.value){
+    if(reselecting.value){notice.value='这段原文已有摘录，请重新选文或返回原心得。';return}
+    item=existingQuote.value
+  }
   const source=item||selection.value
   if(!source||annotationBusy.value)return
   if(item&&reselecting.value){returnToDraft();return}
@@ -1527,7 +1807,8 @@ function editNote(item?:BookAnnotation){
   reselecting.value=false;canReselect.value=false;confirmDiscardNote.value=false
   noteRequest=crypto.randomUUID();annotationError.value=''
   notice.value=''
-  modal.value='annotation';void nextTick(()=>noteDialog.value?.showModal())
+  if(quick&&!item)void saveAnnotation(true)
+  else showAnnotation()
 }
 function cancelAnnotation(){
   if(annotationBusy.value)return
@@ -1540,8 +1821,9 @@ function closeAnnotation(){
   confirmDiscardNote.value=false;originalNoteBody='';annotationError.value=''
   void nextTick(positionSelectionToolbar)
 }
-async function saveAnnotation(){
+async function saveAnnotation(quick=false){
   if(!book.value||!noteDraft.value||annotationBusy.value)return
+  const originalSelection=selection.value
   annotationBusy.value=true;annotationError.value=''
   try{
     const data={generation:props.generation,body:annotationBody.value}
@@ -1553,10 +1835,14 @@ async function saveAnnotation(){
     if(index<0)list.push(item)
     // 追更可能已在前方插章。当前阅读器仍使用打开时的目录，编辑笔记不改变它所属的章节。
     else list[index]=online?{...item,chapter:list[index].chapter}:item
-    annotationBusy.value=false;closeAnnotation();clearSelection();notice.value='已保存摘录。'
+    closeAnnotation()
+    if(originalSelection===selection.value)clearSelection()
+    notice.value='已保存摘录。'
+    if(quick&&!isPdf.value&&!panelOpen.value)scroll.value?.focus({preventScroll:true})
   }catch(e){
     annotationError.value=fail(e)
     canReselect.value=!noteId.value&&e instanceof ApiError&&e.status===422
+    if(quick)showAnnotation()
   }finally{annotationBusy.value=false}
 }
 async function rememberQuote(id:string,location:PdfLocation){
@@ -1615,11 +1901,39 @@ function resultParts({quote,offset}:{quote:string;offset:number}){
   const hit=Array.from(quote.slice(index)).slice(0,Array.from(searched.value).length).join('')
   return [quote.slice(0,index),hit,quote.slice(index+hit.length)]
 }
+const searchLocked=computed(()=>searchBusy.value||chapterLoading.value||moving.value)
+function searchHere(current:boolean){
+  if(inChapter.value===current||searchLocked.value)return
+  inChapter.value=current
+  leftPane.value?.querySelector<HTMLInputElement>('.book-search-form input')?.focus()
+  if(search.value.trim())void doSearch()
+}
+function matchesInChapter(text:string,query:string,index:number){
+  // 使用正文原始 UTF-16 位置，截取前后文时按码点计数，不拆开扩展汉字。
+  const literal=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+  const found:typeof results.value=[]
+  for(const hit of text.matchAll(new RegExp(literal,'giu'))){
+    const offset=hit.index!,end=offset+hit[0].length
+    const before=Array.from(text.slice(Math.max(0,offset-64),offset)).slice(-32).join('')
+    const after=Array.from(text.slice(end,end+96)).slice(0,48).join('')
+    found.push({chapter:index,offset,quote:before+hit[0]+after})
+    if(found.length===100)break
+  }
+  return found
+}
 async function doSearch(){
-  if(!search.value.trim()||searchBusy.value)return
+  if(!search.value.trim()||searchLocked.value)return
+  clearTimeout(highlightTimer);highlights?.delete('book-location')
   searched.value=search.value.trim()
+  searchedChapter.value=inChapter.value?chapter.value:undefined
+  activeResult.value=-1
   searchBusy.value=true;searchFinished.value=false;searchId.value='';searchProgress.value={completed:0,total:0};searchSkipped.value=[];results.value=[];error.value=''
   try{
+    if(inChapter.value){
+      results.value=matchesInChapter(content.value?.text||'',searched.value,chapter.value)
+      searchFinished.value=true
+      return
+    }
     if(online){
       const {items}=await api<{items:{chapter_id:string;offset:number;quote:string}[]}>(path()+'/search?q='+encodeURIComponent(searched.value))
       const indices=new Map(book.value?.chapters.map(item=>[item.id,item.index]))
@@ -1630,22 +1944,25 @@ async function doSearch(){
       searchFinished.value=true
       return
     }
-    const started=await api<{id:string}>(path()+'/search/start',{generation:props.generation,query:search.value.trim()})
+    const started=await api<{id:string}>(path()+'/search/start',{generation:props.generation,query:searched.value})
     searchId.value=started.id
     if(disposed){await cancelSearch();return}
+    // 短书通常在首次查询后立即完成，长书逐步恢复原有查询间隔。
+    let interval=80
     while(!disposed&&searchId.value===started.id){
       const result=await api<{status:string;items:typeof results.value;completed:number;total:number;error:string;skipped?:string[]}>(path()+'/search/'+encodeURIComponent(started.id))
       results.value=result.items;searchSkipped.value=result.skipped||[];searchProgress.value={completed:result.completed,total:result.total}
       if(['done','paused','failed'].includes(result.status)){searchFinished.value=true;if(result.status==='failed')error.value=result.error||'搜索未完成。';if(result.status==='paused')notice.value='搜索已取消，已找到的结果保留。';break}
-      await new Promise(resolve=>setTimeout(resolve,700))
+      await new Promise(resolve=>setTimeout(resolve,interval))
+      interval=Math.min(700,interval*3)
     }
   }catch(e){error.value=fail(e)}finally{searchBusy.value=false}
 }
 async function cancelSearch(){if(!searchId.value||searchCancelling.value)return;searchCancelling.value=true;try{await api(path()+'/search/'+encodeURIComponent(searchId.value)+'/cancel',{generation:props.generation})}finally{searchCancelling.value=false}}
 async function requestCancelSearch(){try{await cancelSearch()}catch(e){error.value=fail(e)}}
-async function importFont(){if(fontBusy.value||scopeBusy.value)return;try{const path=await native<string|null>('pick_font_file');if(!path)return;fontBusy.value=true;const font=await api<BookFont>('/books/fonts',{generation:props.generation,path});await loadFont(font);fontList.value=(await api<{items:BookFont[]}>('/books/fonts')).items;fontPreview.value=font;modal.value='font-preview';await nextTick();fontPreviewInput.value?.focus()}catch(e){error.value=fail(e)}finally{fontBusy.value=false}}
-function applyPreviewFont(){if(scopeBusy.value||!fontPreview.value||!fontFamilies[fontPreview.value.id])return;cancelPendingFontChoice();settings.font=fontPreview.value.id;modal.value=null;fontPreview.value=null;notice.value='已应用所选阅读字体。';void nextTick(()=>fontImportButton.value?.focus())}
-function cancelPreviewFont(){modal.value=null;fontPreview.value=null;void nextTick(()=>fontImportButton.value?.focus())}
+async function importFont(){if(fontBusy.value||scopeBusy.value)return;try{const path=await native<string|null>('pick_font_file');if(!path)return;fontBusy.value=true;const font=await api<BookFont>('/books/fonts',{generation:props.generation,path});await loadFont(font);fontList.value=(await api<{items:BookFont[]}>('/books/fonts')).items;fontPreview.value=font;modal.value='font-preview';await nextTick();fontDialog.value?.showModal();fontPreviewInput.value?.focus()}catch(e){error.value=fail(e)}finally{fontBusy.value=false}}
+function applyPreviewFont(){if(scopeBusy.value||!fontPreview.value||!fontFamilies[fontPreview.value.id])return;cancelPendingFontChoice();settings.font=fontPreview.value.id;fontDialog.value?.close();modal.value=null;fontPreview.value=null;notice.value='已应用所选阅读字体。';void nextTick(()=>fontImportButton.value?.focus())}
+function cancelPreviewFont(){fontDialog.value?.close();modal.value=null;fontPreview.value=null;void nextTick(()=>fontImportButton.value?.focus())}
 async function fontChanged(event:Event){
   if(scopeBusy.value)return
   const control=event.target as HTMLSelectElement,requested=control.value,version=cancelPendingFontChoice()
@@ -1662,31 +1979,46 @@ async function fontChanged(event:Event){
 }
 async function saveSettings(){
   clearTimeout(settingsTimer)
-  if(settingsWriting){await settingsWriting;if(pendingSettings)await saveSettings();return}
-  if(!pendingSettings)return
-  const value=pendingSettings;pendingSettings=null
-  const operation=(async()=>{try{await api('/books/settings',{generation:props.generation,...value})}catch(e){if(!pendingSettings)pendingSettings=value;throw e}})()
-  settingsWriting=operation;try{await operation}finally{if(settingsWriting===operation)settingsWriting=null}
-  if(pendingSettings)await saveSettings()
+  if(settingsWriting)await settingsWriting
+  if(!pendingSettings.size)return
+  if(!settingsWriting){
+    settingsWriting=(async()=>{
+      while(pendingSettings.size){
+        const [book_id,value]=pendingSettings.entries().next().value!
+        await api('/books/settings',{generation:props.generation,book_id,settings:value})
+        if(pendingSettings.get(book_id)===value)pendingSettings.delete(book_id)
+      }
+    })().finally(()=>{settingsWriting=null})
+  }
+  await settingsWriting
 }
 function changedSettings(){
   if(loading.value||scopeBusy.value)return
   const anchor=layoutAnchor(),v=++settingsVersion;clearTimeout(settingsTimer)
   if(!isPdf.value)void nextTick(()=>restoreAnchor(anchor))
-  pendingSettings={book_id:scope.value==='book'?props.bookId:null,settings:{...settings}}
+  rawSettings.value={...settings}
+  if(scope.value==='book')bookStyle.value=rawSettings.value
+  pendingSettings.set(scope.value==='book'?props.bookId:null,{...settings})
   settingsTimer=setTimeout(async()=>{try{await saveSettings()}catch(e){if(v===settingsVersion)error.value=fail(e)}},600)
 }
-async function switchScope(value:'global'|'book',follow=false){
-  if(scopeBusy.value||scope.value===value&&!follow)return
+async function switchScope(value:'global'|'book',replace?:Partial<ReaderSettings>){
+  if(scopeBusy.value||scope.value===value&&!replace)return
+  if(moving.value||chapterLoading.value){notice.value='正在切换章节，请稍后再调整排版。';return}
   const previous=scope.value,anchor=layoutAnchor()
   cancelPendingFontChoice();scopeBusy.value=true
   try{
     await saveSettings()
-    if(follow)await api('/books/settings',{generation:props.generation,book_id:props.bookId,settings:{}})
+    const saved=replace?await api<SettingsResponse>('/books/settings',{
+      generation:props.generation,book_id:value==='book'?props.bookId:null,settings:replace
+    }):undefined
     scope.value=value
-    await loadSettings();await nextTick();restoreAnchor(anchor)
-    if(follow)notice.value='本书已恢复跟随全局设置。'
+    await loadSettings(saved);await nextTick();restoreAnchor(anchor)
+    if(replace)notice.value=value==='book'&&!hasBookStyle.value?'本书已恢复跟随全局设置。':'已恢复之前的排版。'
   }catch(e){scope.value=previous;restoreAnchor(anchor);error.value=fail(e)}finally{scopeBusy.value=false}
+}
+function restoreStyle(){
+  const initial=previousStyles.value[scope.value]
+  if(initial&&canRestoreStyle.value)void switchScope(scope.value,initial)
 }
 async function applyLayout(layout:ReaderSettings){
   if(scopeBusy.value)return
@@ -1701,16 +2033,39 @@ async function applyLayout(layout:ReaderSettings){
 }
 function resetSettings(){if(scopeBusy.value)return;cancelPendingFontChoice();Object.assign(settings,defaultReaderSettings)}
 watch(()=>[settings.mode,settings.chapterBoundary,settings.scrollChapterBoundary],()=>{boundaryDirection=0;keyBoundaryDirection=0;wheelCrossDirection=0;lastWheelAt=0})
+// 有本书专属排版时，全局调整仅在设置面板中预览。关闭、Esc 和切换工具走同一路径。
+async function endStylePreview(){
+  const anchor=layoutAnchor(),global=rawSettings.value
+  cancelPendingFontChoice();scopeBusy.value=true
+  scope.value='book'
+  try{
+    // 与后端相同，全局值作底，本书仅覆盖确实存在的字段。关闭时不再等待第二次读库。
+    await loadSettings({global_settings:global,book_settings:bookStyle.value,settings:{...global,...bookStyle.value}})
+    await nextTick();if(!disposed)restoreAnchor(anchor)
+  }finally{scopeBusy.value=false}
+  if(!disposed)void saveSettings().catch(e=>{if(!disposed)error.value='全局排版尚未保存，已恢复本书显示。'+fail(e)})
+}
+let previewEnded=false
+watch([right,operationsOpen,scopeBusy,chapterLoading,moving],([side,ops,busy,opening,turning],[old,oldOps])=>{
+  if(side==='settings'||ops){previewEnded=false;return}
+  if(old==='settings'||oldOps)previewEnded=true
+  if(!previewEnded||busy||opening||turning||disposed)return
+  previewEnded=false
+  if(scope.value==='global'&&hasBookStyle.value)void endStylePreview()
+})
 watch(settings,changedSettings,{deep:true})
 watch(scroll,element=>{
   resizeObserver?.disconnect();lastWidth=0;lastHeight=0
   if(!element||typeof ResizeObserver==='undefined')return
   resizeObserver=new ResizeObserver(()=>{
-    // 版芯宽度固定时，窗口两侧留白仍会变化；侧栏判断使用整个阅读视口。
+    // 排版预览会缩窄读区，侧栏决策始终使用未缩窄的窗口宽度，避免来回触发重排。
     const width=element.offsetWidth,height=element.offsetHeight
-    readerWidth.value=width
+    const preview=panelLayout.value.preview
+    readerWidth.value=readingSurface.value?.parentElement?.clientWidth||width
+    if(preview!==panelLayout.value.preview)return
     if((!lastWidth&&settings.mode==='page'||lastWidth&&lastHeight&&(width!==lastWidth||height!==lastHeight))&&!loading.value&&!chapterLoading.value){
-      const anchor=layoutAnchor();void nextTick(()=>restoreAnchor(anchor))
+      const anchor=layoutAnchor()
+      void nextTick(()=>restoreAnchor(anchor))
     }
     lastWidth=width;lastHeight=height
   })
@@ -1744,7 +2099,7 @@ onBeforeUnmount(()=>{
   if(desktopWindow&&(readerOwnsFullscreen||fullscreenAction))void setReaderFullscreen(false).catch(e=>console.error(fail(e)))
   cancelAnimationFrame(mediaFrame)
   clearTimeout(highlightTimer);clearTimeout(undoTimer);clearTimeout(noteTimer)
-  highlights?.delete('book-location');highlights?.delete('book-notes')
+  highlights?.delete('book-location');highlights?.delete('book-notes');highlights?.delete('book-selection')
   document.removeEventListener('fullscreenchange',fullscreenChanged)
   window.removeEventListener('wheel',watchReadingInput,true);window.removeEventListener('keydown',watchReadingInput,true)
   window.removeEventListener('blur',resetReadingSample);window.removeEventListener('pointerdown',resetReadingSample)
@@ -1754,29 +2109,30 @@ defineExpose({flush,jump})
 </script>
 
 <template>
-<section class="book-reader" :class="[{'book-immersive':immersive,'reader-night':immersive&&palette.dark,'reader-day':immersive&&!palette.dark,'reader-pdf':isPdf,'tools-open':toolsOpen,'panel-open':panelOpen,'drawer-open':drawerOpen,'reader-flat-paper':!settings.paperShadow,'reader-dimmed':settings.brightness<100},'reader-theme-'+settings.theme]" :style="{...(isPdf?{}:themeStyle),'--reader-width':settings.width+'px','--top-tools-height':topToolsHeight+'px','--bottom-tools-height':bottomToolsHeight+'px'}" @mouseup="selectionChanged" @pointermove="trackToolEdge" @pointerleave="pointerAtTools=false" @keydown.capture="revealKeyboardTools">
+<section class="book-reader" :class="[{'book-immersive':immersive,'reader-preview':panelLayout.preview,'reader-night':immersive&&palette.dark,'reader-day':immersive&&!palette.dark,'reader-pdf':isPdf,'tools-open':toolsOpen,'panel-open':panelOpen,'drawer-open':drawerOpen,'reader-flat-paper':!settings.paperShadow,'reader-dimmed':settings.brightness<100},'reader-theme-'+settings.theme]" :style="{...(isPdf?{}:{...themeStyle,...panelStyle}),'--reader-width':settings.width+'px','--top-tools-height':topToolsHeight+'px','--bottom-tools-height':bottomToolsHeight+'px'}" @mouseup="selectionChanged" @pointermove="trackToolEdge" @pointerleave="pointerAtTools=false" @keydown.capture="revealKeyboardTools">
   <header ref="topTools" class="book-reader-toolbar" data-tauri-drag-region>
     <div class="book-reader-identity">
-      <button class="book-tool" title="返回书架" aria-label="返回书架" @click="goBack"><ArrowLeft/><span v-if="!immersive">返回书架</span></button>
+      <button class="book-tool" :title="backLabel||'返回书架'" :aria-label="backLabel||'返回书架'" @click="goBack"><ArrowLeft/><span v-if="!immersive">{{backLabel||'返回书架'}}</span></button>
       <template v-if="immersive">
         <strong class="book-toolbar-title" :title="book?.title">{{book?.title}}<template v-if="online"> · {{book?.source_name}}</template></strong>
         <button v-if="online&&book?.allow_download&&book.source_enabled&&!currentChapter?.missing&&!currentChapter?.downloaded" :disabled="addingChapter||chapterLoading" class="book-tool" title="下载当前章节" aria-label="下载当前章节" @click="downloadCurrent"><Download/></button>
-        <button class="book-tool" :class="{active:currentBookmark}" :disabled="bookmarkUnavailable" :title="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-label="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-pressed="!!currentBookmark" @click="addBookmark"><component :is="currentBookmark?BookmarkCheck:Bookmark"/></button>
+        <button class="book-tool" :class="{active:currentBookmark}" :disabled="bookmarkUnavailable" :title="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-label="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-pressed="!!currentBookmark" @click="addBookmark"><component :is="currentBookmark?BookmarkCheck:BookmarkPlus"/></button>
         <button class="book-tool" :title="fullscreen?'退出全屏':'全屏阅读'" :aria-label="fullscreen?'退出全屏':'全屏阅读'" :aria-pressed="fullscreen" @click="toggleFullscreen"><component :is="fullscreen?Minimize:Maximize"/></button>
         <div class="book-reading-time" :title="book?.title"><span v-if="readerExtras.clock">{{clockTime}}</span><span v-else>本次阅读 {{Math.floor(sessionSeconds/60)}} 分钟</span><span title="根据本次持续阅读的速度估算">本章剩余 {{remainingTime}}</span></div>
       </template>
       <template v-else><span class="book-toolbar-separator"></span><strong>{{book?.title||(conflict?'核对阅读位置':'阅读书籍')}}</strong><span class="books-muted">{{book?.author}}</span></template>
     </div>
     <nav v-if="book&&!loading&&(previousPlaces.length||nextPlaces.length)" class="book-reader-tools book-travel" aria-label="查阅历史">
-      <button v-if="previousPlaces.length" class="book-tool" title="返回原阅读位置（Alt + ←）" aria-label="返回原阅读位置" :disabled="moving" @click="revisit()"><ChevronLeft/><span>返回原处</span></button>
+      <button v-if="previousPlaces.length" class="book-tool" :title="backTitle" aria-label="返回原阅读位置" :disabled="moving||chapterLoading" @click="revisit()"><CornerUpLeft/><span>{{searchOrigin?'上一处':'返回原处'}}</span></button>
       <button v-if="nextPlaces.length" class="book-tool" title="前进（Alt + →）" aria-label="前进" :disabled="moving" @click="revisit(false)"><ChevronRight/></button>
     </nav>
     <nav v-if="book&&!loading" class="book-reader-tools book-quick-nav" aria-label="书籍工具">
-      <button v-if="offerFinish" class="book-tool active book-finish-trigger" title="已到末尾，标为已读" aria-label="标为已读" @click="finishDialog?.showModal()"><Check/>标为已读</button>
-      <button v-for="tab in navigationTabs" :key="tab.key" class="book-tool" :class="{active:left===tab.key}" :aria-expanded="showLeft&&left===tab.key" :aria-label="tab.label" :title="tab.label" @click="setLeft(tab.key)">
-        <component :is="tab.icon"/><span v-if="tab.key==='toc'">目录</span>
+      <button v-if="isPdf" class="book-tool" :class="{active:currentBookmark}" :disabled="bookmarkUnavailable" :title="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-label="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-pressed="!!currentBookmark" @click="addBookmark"><component :is="currentBookmark?BookmarkCheck:BookmarkPlus"/></button>
+      <button v-if="offerFinish&&toolsOpen" class="book-tool active book-finish-trigger" title="已到末尾，标为已读" aria-label="标为已读" @click="finishDialog?.showModal()"><Check/>标为已读</button>
+      <button v-for="tab in navigationTabs" :key="tab.key" class="book-tool" :class="{active:showLeft&&left===tab.key}" :aria-expanded="showLeft&&left===tab.key" :aria-label="tab.label" :title="tab.label" @click="setLeft(tab.key)">
+        <component :is="tab.icon"/><span v-if="tab.key==='toc'||isPdf&&tab.key!=='sessions'">{{tab.key==='notes'?'摘录':tab.label}}</span>
       </button>
-      <button v-if="!isPdf" class="book-tool" :class="{active:left==='search'}" :aria-expanded="left==='search'" aria-label="搜索" :title="online?'搜索已下载章节':'全书搜索'" @click="setLeft('search')"><Search/></button>
+      <button v-if="!isPdf" class="book-tool" :class="{active:showLeft&&left==='search'}" :aria-expanded="showLeft&&left==='search'" aria-label="搜索" :title="online?'搜索已下载章节':'全书搜索'" @click="setLeft('search')"><Search/></button>
     </nav>
     <div class="book-reader-tools book-window-tools">
       <template v-if="book&&!loading">
@@ -1784,9 +2140,13 @@ defineExpose({flush,jump})
         <button v-if="!isPdf" class="book-tool" :class="{selected:right==='settings'}" :aria-expanded="right==='settings'" aria-label="排版" title="阅读选项 · 排版" @click="setRight('settings')"><Settings2/><span>排版</span></button>
         <button v-if="!online" class="book-tool" :class="{selected:right==='assistant'}" :aria-expanded="right==='assistant'" aria-label="阅读助手" title="阅读助手" @click="setRight('assistant')"><MessageCircle/><span>阅读助手</span></button>
       </template>
+      <div v-if="isPdf" ref="pdfViewTarget" class="book-pdf-view"/>
       <slot name="window-controls"/>
     </div>
   </header>
+  <ReaderMarginTools v-if="immersive&&!toolsOpen&&book" :back-label="backLabel||'返回书架'" :title="book.title" :marked="!!currentBookmark"
+    :can-return="!!previousPlaces.length" :search-return="!!searchOrigin" :return-title="searchOrigin?searchBackTitle:backTitle" :busy="moving||chapterLoading"
+    @back="goBack" @return="searchOrigin?returnFromSearch():revisit()" @browse="setLeft" @settings="setRight('settings')" @tools="showReadingTools"/>
   <dialog ref="finishDialog" class="book-finish-dialog" aria-label="确认读完" @cancel.prevent="dismissFinish" @keydown.stop>
     <h2>读完这本书了吗？</h2>
     <p>确认后将《{{book?.title}}》标为已读，保留阅读记录和笔记。</p>
@@ -1798,16 +2158,16 @@ defineExpose({flush,jump})
     <span>另有已保存的阅读进度。本次待确认位置已留在本机，核对后再继续阅读。</span>
     <button @click="reviewConflict">核对阅读位置</button>
   </div>
-  <div v-if="error" class="books-alert" role="alert"><span>{{error}}</span><button v-if="content&&failedNavigation?.message===error" :disabled="chapterLoading" @click="goTo(failedNavigation.index,failedNavigation.offset,failedNavigation.fraction,failedNavigation.place)">重试切章</button><button class="book-feedback-close" aria-label="关闭错误提示" title="关闭提示" @click="error=''"><X/></button></div>
-  <div v-if="reselecting" class="book-reader-notice" role="status">心得已保留，重新选取原文后点击“添加摘录”。<button @click="returnToDraft">返回原心得</button></div>
+  <div v-if="error&&(content||loading||!book||isPdf||chapterLoading)" class="books-alert" role="alert"><span>{{error}}</span><button v-if="content&&failedNavigation?.message===error" :disabled="chapterLoading" @click="goTo(failedNavigation.index,failedNavigation.offset,failedNavigation.fraction,failedNavigation.place)">重试切章</button><button class="book-feedback-close" aria-label="关闭错误提示" title="关闭提示" @click="error=''"><X/></button></div>
+  <div v-if="reselecting" class="book-reader-notice" role="status">心得已保留，重新选取原文后点击“用这段原文”。<button @click="returnToDraft">返回原心得</button></div>
   <div v-if="undoMark" class="book-reader-notice" role="status"><span>已移除书签</span><button :disabled="bookmarkBusy" @click="restoreBookmark">撤销</button><button class="book-feedback-close" aria-label="关闭撤销提示" :disabled="bookmarkBusy" @click="undoMark=undefined"><X/></button></div>
   <div v-if="notice&&(!briefNotice||!toolsOpen)" :class="{'book-brief-status':briefNotice}" class="book-reader-notice book-status-float" role="status"><span>{{notice}}</span><button v-if="!briefNotice" class="book-feedback-close" aria-label="关闭提示" title="关闭提示" @click="notice=''"><X/></button></div>
-  <div v-if="loading" class="books-empty book-reader-loading">正在打开书籍…</div>
+  <div v-if="loading" class="books-empty book-reader-loading" role="status">正在打开书籍…</div>
   <div v-else-if="conflict&&!book" class="books-empty reading-choice" role="region" aria-label="核对阅读位置">
     <strong>从哪里继续阅读？</strong>
     <span>书库已保存 · {{describePosition(conflict.current,conflict.pdf)}}</span>
     <span>本机待恢复 · {{describePosition(conflict.pending,conflict.pdf)}} · 未计入 {{conflict.pending.duration_seconds+conflict.remaining}} 秒</span>
-    <span class="books-muted">继续已保存位置会放弃这条本机记录。使用待恢复位置会更新书库并补记时长。返回书架可稍后核对。</span>
+    <span class="books-muted">继续已保存位置会放弃这条本机记录。使用待恢复位置会更新书库并补记时长。也可先{{backLabel||'返回书架'}}，稍后核对。</span>
     <div class="books-empty-actions">
       <button class="primary" @click="load('saved')">继续已保存位置</button>
       <button @click="load('pending')">使用待恢复位置</button>
@@ -1817,25 +2177,30 @@ defineExpose({flush,jump})
   <main v-else-if="book" class="book-reader-main">
     <div v-if="drawerOpen" class="book-drawer-shade" aria-hidden="true" @click="dismissBackdrop"></div>
     <aside v-if="showLeft" ref="leftPane" class="book-reader-sidebar book-reader-left" tabindex="-1" aria-label="书籍导航">
-      <header class="book-nav-summary">
-        <Cover class="book-nav-cover" :book="book"/>
-        <div class="book-nav-identity">
-          <strong :title="book.title">{{book.title}}</strong><span v-if="book.author" :title="book.author">{{book.author}}</span>
-          <small :title="book.source_name"><template v-if="online">{{book.source_name}} · </template>已读 {{Math.floor(book.duration_seconds/60)}} 分钟</small>
-          <button v-if="!isPdf" class="book-nav-search" :aria-expanded="left==='search'" @click="setLeft('search')"><Search/>{{online?'搜索离线正文':'全书搜索'}}</button>
-        </div>
+      <header class="book-nav-summary" :class="{'book-nav-compact':left!=='toc'}">
+        <strong v-if="left==='search'" class="book-nav-caption">{{online?'搜索离线正文':'书中搜索'}}</strong>
+        <template v-else-if="left==='toc'">
+          <Cover class="book-nav-cover" :book="book"/>
+          <div class="book-nav-identity">
+            <strong :title="book.title">{{book.title}}</strong><span v-if="book.author" :title="book.author">{{book.author}}</span>
+            <small :title="book.source_name"><template v-if="online">{{book.source_name}} · </template>已读 {{Math.floor(book.duration_seconds/60)}} 分钟</small>
+          </div>
+        </template>
+        <strong v-else class="book-nav-caption clip" :title="book.title">{{book.title}}</strong>
+        <button v-if="!isPdf&&left!=='search'" class="book-nav-search" :aria-label="online?'搜索离线正文':'全书搜索'" :title="online?'搜索离线正文':'全书搜索'" @click="openTextSearch"><Search/></button>
         <button class="book-nav-close" aria-label="收起书籍导航" title="收起" @click="dismissPanel('left')"><X/></button>
       </header>
-      <nav class="book-nav-tabs" aria-label="书籍导航栏目">
+      <nav v-if="left!=='search'" class="book-nav-tabs" aria-label="书籍导航栏目">
         <button v-for="tab in navigationTabs" :key="tab.key" :aria-pressed="left===tab.key" @click="tab.key==='toc'?openCurrentChapter():left!==tab.key&&setLeft(tab.key)">{{tab.label}}</button>
       </nav>
       <template v-if="left==='toc'">
-        <input v-model="tocSearch" class="book-side-input" type="search" :placeholder="isPdf?'搜索目录':'搜索章节'" aria-label="搜索章节" @keydown.esc.stop="tocSearch ? tocSearch='' : dismissPanel('left')">
-        <div ref="tocList" class="book-side-list book-chapter-list" aria-label="章节列表">
+        <input v-model="tocSearch" class="book-side-input" type="search" :placeholder="isPdf?'搜索目录':'搜索章节'" aria-label="搜索章节" @keydown.enter="findChapter" @keydown.down="findChapter" @keydown.esc.stop="tocSearch ? tocSearch='' : dismissPanel('left')">
+        <div ref="tocList" class="book-side-list book-chapter-list" aria-label="章节列表" @keydown.up="findChapter" @keydown.down="findChapter">
           <template v-for="(item,index) in filteredChapters" :key="isPdf||book.navigation?.length?index:item.index">
           <button v-if="!isPdf&&!tocSearch&&volumes.get(item.index)===item.index" class="reader-volume" :aria-expanded="!collapsedVolumes.has(item.index)" @click="foldVolume(item.index)">{{collapsedVolumes.has(item.index)?'展开':'收起'}}本卷</button>
           <button :class="{active:item===activeEntry}" :aria-current="item===activeEntry?'location':undefined" @click="jumpFromSidebar(item.index,0,'',item.fragment)">
-            <span :style="item.depth?{paddingLeft:Math.min(item.depth,4)*12+'px'}:undefined" :title="book.chapters[item.index]?.error">{{item.title}}</span><small>{{book.chapters[item.index]?.error?'无法读取 · ':online&&book.chapters[item.index]?.downloaded?'离线 · ':''}}{{item.index+1}}</small>
+            <span :style="item.depth?{paddingLeft:Math.min(item.depth,4)*12+'px'}:undefined" :title="book.chapters[item.index]?.error">{{item.title}}</span>
+            <small><Bookmark v-if="markedChapters.has(item.index)" aria-label="有书签"/>{{book.chapters[item.index]?.error?'无法读取':online&&book.chapters[item.index]?.downloaded?'离线':item===activeEntry?'在读':item.index+1}}</small>
           </button>
           </template>
           <div v-if="archivedChapters.length" class="book-side-heading">历史章节 · 不计入进度</div>
@@ -1846,25 +2211,37 @@ defineExpose({flush,jump})
         </div>
       </template>
       <template v-else-if="left==='bookmarks'">
-        <button class="book-side-add" :disabled="bookmarkUnavailable" @click="addBookmark">＋ 添加当前位置</button>
-        <div v-if="!book.bookmarks.length" class="book-side-empty">还没有书签。</div>
+        <input v-if="book.bookmarks.length" v-model="bookmarkQuery" type="search" class="book-side-input" aria-label="搜索书签"
+          :placeholder="isPdf?'按页码或书签名搜索':'按章节、书签名或原文搜索'"
+          @keydown.esc.stop.prevent="bookmarkQuery?bookmarkQuery='':dismissPanel('left')">
+        <button class="book-side-add bookmark-add" :disabled="bookmarkUnavailable" @click="addBookmark">＋ 添加当前位置</button>
+        <div v-if="!book.bookmarks.length" class="book-side-empty">还没有书签。添加当前位置，稍后可以直接回到这里。</div>
         <div v-else class="book-side-list">
-          <div v-for="item in book.bookmarks" :key="item.id" class="book-side-entry">
-            <button @click="jumpFromSidebar(item.chapter,item.offset,item)">{{item.title}}<small v-if="!isPdf&&!item.image_anchor" class="book-mark-position">章内位置 {{item.offset+1}}</small></button>
-            <button aria-label="删除书签" :disabled="bookmarkBusy" @click="deleteBookmark(item)"><X/></button>
+          <div v-if="!matchingBookmarks.length" class="book-side-empty">没有匹配的书签。<button @click="bookmarkQuery=''">清空查找</button></div>
+          <div v-for="item in matchingBookmarks" :key="item.id" class="book-side-entry">
+            <button @click="jumpFromSidebar(item.chapter,item.offset,item)">
+              {{item.title}}
+              <small v-if="!isPdf&&!item.image_anchor&&bookmarkSource(item)" class="book-mark-position">{{bookmarkSource(item)}}</small>
+            </button>
+            <button title="删除书签" aria-label="删除书签" :disabled="bookmarkBusy" @click="deleteBookmark(item)"><X/></button>
           </div>
         </div>
       </template>
       <template v-else-if="left==='notes'">
         <input v-model="noteQuery" type="search" class="book-side-input" aria-label="搜索本书摘录" placeholder="搜索摘录、心得、章节或笔记名"/>
-        <button class="book-side-add" :disabled="!book.annotations.length" @click="exportNotes">导出全部摘录为 Markdown</button>
         <div class="book-side-list">
-          <div class="book-side-heading">阅读摘录 · {{matchingNotes.length}}</div>
-          <div v-if="!matchingNotes.length" class="book-side-empty">{{noteQuery?'没有匹配的摘录。':'选中正文后可保存摘录。'}}</div>
+          <div class="book-side-heading">阅读摘录 · {{matchingNotes.length}}
+            <button class="note-export" aria-label="导出全部摘录为 Markdown" title="导出全部摘录为 Markdown"
+              :disabled="!book.annotations.length" @click="exportNotes"><Download/>导出全部</button>
+          </div>
+          <div v-if="!matchingNotes.length" class="book-side-empty">{{noteQuery?'没有匹配的摘录。':'选中正文后，可直接摘录或写心得。'}}</div>
           <div v-for="item in matchingNotes" :key="item.id" class="book-side-entry book-note-entry">
-            <button @click="jumpFromSidebar(item.chapter,item.offset,item)"><strong>{{item.quote}}</strong><small>{{item.body}}</small></button>
-            <button aria-label="编辑心得" @click="editNote(item)"><Highlighter/></button>
-            <button aria-label="删除摘录" @click="requestDeleteNote(item)"><X/></button>
+            <button @click="jumpFromSidebar(item.chapter,item.offset,item)">
+              <span class="book-note-source" :title="annotationSource(item)">{{annotationSource(item)}} · {{date(item.created_at,'date')}}</span>
+              <strong>{{item.quote}}</strong><small>{{item.body}}</small>
+            </button>
+            <button title="编辑心得" aria-label="编辑心得" @click="editNote(item)"><Highlighter/></button>
+            <button title="删除摘录" aria-label="删除摘录" @click="requestDeleteNote(item)"><X/></button>
           </div>
           <template v-if="!online">
             <div class="book-side-heading">关联笔记<span v-if="!relatedBusy&&!relatedError"> · {{matchingRelated.length}}</span></div>
@@ -1872,25 +2249,64 @@ defineExpose({flush,jump})
             <div v-else-if="relatedError" class="book-side-empty" role="alert">{{relatedError}} <button @click="leftPane?.focus({preventScroll:true});loadRelatedNotes()">重试读取笔记</button></div>
             <div v-else-if="!matchingRelated.length" class="book-side-empty">{{noteTerm?'没有匹配的笔记。':'暂无关联笔记。'}}</div>
             <template v-else>
-              <button v-for="item in matchingRelated" :key="item.id" @click="emit('open-material',item.id)"><strong>{{item.title}}</strong><small>{{date(item.updated_at,'date')}}</small></button>
+              <button v-for="item in matchingRelated" :key="item.id" @click="emit('open-material',item.id,book)"><strong>{{item.title}}</strong><small>{{date(item.updated_at,'date')}}</small></button>
             </template>
           </template>
         </div>
       </template>
       <template v-else-if="left==='sessions'"><div v-if="!sessions.length" class="book-side-empty">暂无阅读记录。</div><div v-else class="book-side-list"><div v-for="item in sessions" :key="item.id" class="book-side-entry"><span>{{date(item.started_at,'full')}}<small>阅读约 {{Math.floor(item.duration_seconds/60)}} 分钟</small></span></div></div></template>
-      <template v-else><form class="book-search-form" @submit.prevent="doSearch"><input v-model="search" :placeholder="online?'只搜索已下载的章节':'搜索书中内容'" aria-label="搜索书中内容"><button :disabled="searchBusy">搜索</button></form><div v-if="searchBusy" class="book-side-empty">正在搜索<span v-if="searchProgress.total"> {{searchProgress.completed}} / {{searchProgress.total}} 章</span>… <button v-if="!online" :disabled="searchCancelling||!searchId" @click="requestCancelSearch">取消</button></div><div class="book-side-list book-result-list">
-          <small v-if="!online" class="muted">搜索结果仅本次会话可用，不进入备份。</small>
+      <template v-else>
+        <form class="book-search-form" @submit.prevent="doSearch">
+          <input v-model="search" type="search" :placeholder="inChapter?'搜索本章内容':online?'只搜索已下载的章节':'搜索书中内容'" aria-label="搜索书中内容">
+          <button :disabled="searchLocked||!search.trim()" aria-label="搜索" title="搜索"><Search/></button>
+          <div class="book-search-scope" role="group" aria-label="搜索范围">
+            <button type="button" :aria-pressed="!inChapter" :disabled="searchLocked" @click="searchHere(false)">{{online?'离线章节':'全书'}}</button>
+            <button type="button" :aria-pressed="inChapter" :disabled="searchLocked||!content?.text" @click="searchHere(true)">本章</button>
+            <small v-if="!searchEdited&&results.length">F3 下一处</small>
+          </div>
+        </form>
+        <div v-if="searchBusy" class="book-side-empty" role="status">
+          <template v-if="searchEdited">上次搜索尚未结束。</template>
+          <template v-else>正在搜索<span v-if="searchProgress.total"> {{searchProgress.completed}} / {{searchProgress.total}} 章</span>…</template>
+          <button v-if="!online" :disabled="searchCancelling||!searchId" @click="requestCancelSearch">取消</button>
+        </div>
+        <div v-if="searchOrigin||results.length&&!searchEdited" class="book-search-pager">
+          <span v-if="!searchEdited" aria-live="polite" :title="results.length>=100?'最多显示前 100 处命中':undefined">{{activeResult<0?(results.length>=100?'前 100 处':'共 '+results.length+' 处'):(activeResult+1)+' / '+results.length}}</span>
+          <button v-if="searchOrigin" :title="searchBackTitle" :disabled="moving||chapterLoading" @click="returnFromSearch">回到查找前</button>
+          <template v-if="!searchEdited&&results.length">
+            <button aria-label="上一个结果" title="上一个结果" :disabled="activeResult<=0||chapterLoading" @click="chooseResult(activeResult-1)"><ChevronLeft/></button>
+            <button aria-label="下一个结果" title="下一个结果" :disabled="activeResult>=results.length-1||chapterLoading" @click="chooseResult(activeResult+1)"><ChevronRight/></button>
+          </template>
+        </div>
+        <div v-if="!searchEdited" class="book-side-list book-result-list">
+          <small v-if="results.length>=100" class="search-limit">仅显示前 100 处，试试更具体的关键词。</small>
+          <small v-if="!online&&!results.length&&!searchFinished" class="muted">查找结果仅保留到本次阅读结束。</small>
           <details v-if="searchSkipped.length" class="book-side-empty">
             <summary>搜索不完整，已跳过 {{searchSkipped.length}} 章</summary>
             <div v-for="(reason,i) in searchSkipped" :key="i">{{reason}}</div>
           </details>
-          <button v-for="(item,i) in results" :key="i" @click="jumpFromSidebar(item.chapter,item.offset,resultParts(item)[1],undefined,true,item.continued)"><strong>{{book.chapters[item.chapter]?.title||'正文'}}</strong><small><template v-for="(part,j) in resultParts(item)" :key="j"><mark v-if="j===1">{{part}}</mark><template v-else>{{part}}</template></template></small></button><div v-if="!results.length&&!searchBusy" class="book-side-empty">{{searchFinished?(searchSkipped.length?'已搜索的章节中没有匹配内容。':'没有找到匹配内容。'):'输入关键词并搜索。'}}</div><div v-if="results.length>=100" class="book-side-empty">最多显示 100 条结果，请缩小搜索范围。</div></div></template>
+          <button v-for="(item,i) in results" :key="i" :aria-current="activeResult===i?'location':undefined" @click="chooseResult(i)">
+            <strong>{{book.chapters[item.chapter]?.title||'正文'}}</strong>
+            <small><template v-for="(part,j) in resultParts(item)" :key="j"><mark v-if="j===1">{{part}}</mark><template v-else>{{part}}</template></template></small>
+          </button>
+          <div v-if="!results.length&&!searchBusy" class="book-side-empty">{{searchFinished?(searchSkipped.length?'已搜索的章节中没有匹配内容。':'没有找到匹配内容。'):'输入关键词查找正文。'}}</div>
+          <div v-if="results.length>=100" class="book-side-empty">最多显示 100 条结果，请缩小搜索范围。</div>
+        </div>
+        <div v-else-if="!searchBusy" class="book-side-empty">{{search.trim()?'按回车搜索。':'输入关键词查找正文。'}}</div>
+      </template>
+      <button v-if="!isPdf&&previousPlaces.length&&left!=='search'" class="book-nav-return" aria-label="回到查阅前的正文"
+        :title="backTitle" :disabled="moving||chapterLoading" @click="revisit()"><ArrowLeft/>返回原处</button>
     </aside>
-    <div v-if="isPdf" class="book-pdf-host"><PdfReader ref="pdf" :initial-annotation="initialAnnotation" @lookup="rememberPdf" :book-directory-open="showLeft&&left==='toc'" @toggle-book-directory="setLeft('toc')" :url="'/api/books/'+encodeURIComponent(book.id)+'/file'" :title="book.title" :initial-state="pdfState" @readable="setPdfReadable" @end-visible="endVisible=$event" @state="pdfPosition" @selection="pdfSelection" @reveal-quote="left==='notes'&&dismissPanel('left')" @anchor="rememberQuote"/><div v-if="selection" class="book-pdf-selection book-selection-actions" role="toolbar" aria-label="选文操作" @mousedown.prevent><button @click="editNote()">{{extraCharacters?'需减少 '+extraCharacters+' 字':'添加摘录'}}</button><button @click="copySelection">复制</button><button @click="right!=='assistant'&&setRight('assistant')">解释选文</button><button class="book-selection-close" aria-label="取消选文" title="取消选文" @click="clearSelection"><X/></button></div></div>
+    <div v-if="isPdf" class="book-pdf-host">
+      <PdfReader ref="pdf" :view-target="pdfViewTarget" :selected="selection" :fullscreen="fullscreen" @toggle-fullscreen="toggleFullscreen" :initial-annotation="initialAnnotation" @lookup="rememberPdf" :book-directory-open="showLeft&&left==='toc'" @toggle-book-directory="setLeft('toc')" :url="'/api/books/'+encodeURIComponent(book.id)+'/file'" :title="book.title" :initial-state="pdfState" @readable="setPdfReadable" @end-visible="endVisible=$event" @state="pdfPosition" @selection="pdfSelection" @reveal-quote="left==='notes'&&dismissPanel('left')" @anchor="rememberQuote"/>
+      <ReaderSelectionActions v-if="selection" v-show="showSelectionActions" class="book-pdf-selection"
+        :busy="annotationBusy" :online="online" :excess="extraCharacters" :reselecting="reselecting" :duplicate="!!existingQuote"
+        @save="editNote(undefined,true)" @write="editNote()" @copy="copySelection" @clear="clearSelection" @explain="explainSelection"/>
+    </div>
     <div v-else ref="readingSurface" class="book-reading-surface" :class="'theme-'+settings.theme" @click="togglePaperTools">
       <div ref="scroll" :inert="drawerOpen" :class="pageClass" :style="contentStyle" tabindex="0" aria-label="书籍正文" @wheel="readingWheel" @scroll="markPosition()" @load.capture="chapterMediaLoaded" @error.capture="chapterMediaLoaded">
         <article v-if="content" class="book-chapter" :aria-busy="chapterLoading">
-          <h1 v-if="showChapterHeading"><span v-for="(part,i) in headingParts" :key="i">{{part}}</span></h1>
+          <h1 v-if="showChapterHeading" :key="chapter" :aria-label="content.title" :class="{'long-heading':heading.name.trim().length>18}"><span v-if="heading.prefix" class="book-chapter-number" :class="{'with-separator':heading.separated}">{{heading.prefix}}</span><span class="book-chapter-name">{{heading.name}}</span></h1>
           <div v-if="settings.style==='original'&&content.original_css" v-html="'<style>'+content.original_css+'</style>'"></div>
           <div ref="body" class="book-chapter-text book-epub-content" @click="clickText" @keydown.enter="activateLink" v-html="chapterHtml"></div>
           <div v-if="titleOnly" class="book-title-only" @click.stop>
@@ -1899,19 +2315,40 @@ defineExpose({flush,jump})
           </div>
         </article>
         <div v-else-if="chapterLoading" class="books-empty">正在打开章节…</div>
-        <div v-else class="books-empty">
-          <button v-if="!currentChapter?.missing||currentChapter?.downloaded" @click="load()">重新打开章节</button>
-          <button v-if="online" @click.stop="openCurrentChapter">从当前目录选择章节</button>
-          <button v-if="book.format==='epub'&&book.chapters.length>1" @click.stop="setLeft('toc')">选择其他章节</button>
+        <div v-else class="chapter-unavailable" @click.stop>
+          <Unplug aria-hidden="true"/>
+          <strong>本章暂时无法读取</strong>
+          <span v-if="error" class="books-alert" role="alert">{{error}}</span>
+          <span v-else>{{currentChapter?.title}}</span>
+          <button v-if="!currentChapter?.missing||currentChapter?.downloaded" class="primary" @click="load()">重新打开章节</button>
+          <div>
+            <button v-if="online" @click="openCurrentChapter">从当前目录选择章节</button>
+            <button v-else-if="book.chapters.length>1" @click="setLeft('toc')">选择其他章节</button>
+            <button :aria-label="'关闭本书并'+(backLabel||'返回书架')" @click="goBack">{{backLabel||'返回书架'}}</button>
+          </div>
         </div>
       </div>
-      <div v-if="settings.mode==='scroll'&&(book.format==='txt'||online)" ref="clippedLine" class="book-clipped-line" :hidden="!!selection||chapterLoading" aria-hidden="true"></div>
+      <template v-if="settings.mode==='scroll'&&(book.format==='txt'||online)">
+        <div ref="clippedLine" class="book-clipped-line" :hidden="!!selection||chapterLoading" aria-hidden="true"></div>
+        <div ref="clippedStart" class="book-clipped-line at-start" :hidden="!!selection||chapterLoading" aria-hidden="true"></div>
+      </template>
       <div v-if="imageChapter&&(imageStatus==='failed'||!canReadChapter&&imageStatus==='loading')" class="book-image-state" :class="{'partial-image':canReadChapter}" role="status" @click.stop>
         <template v-if="imageStatus==='failed'">{{canReadChapter?'部分插图未加载':'插图暂时无法显示'}}<button @click="retryImages">重新加载插图</button></template>
         <template v-else>正在加载插图…</template>
       </div>
-      <div v-if="selection" v-show="modal!=='annotation'" ref="selectionToolbar" :inert="drawerOpen" class="book-selection-actions" :style="selectionToolbarPosition" role="toolbar" aria-label="选文操作" @mousedown.prevent><button @click="editNote()"><Highlighter/>{{extraCharacters?'需减少 '+extraCharacters+' 字':'添加摘录'}}</button><button @click="copySelection"><Copy/>复制</button><button v-if="!online" @click="right!=='assistant'&&setRight('assistant')"><MessageCircle/>解释选文</button><button class="book-selection-close" aria-label="取消选文" title="取消选文" @click="clearSelection"><X/></button></div>
+      <ReaderSelectionActions v-if="selection" v-show="showSelectionActions" ref="selectionToolbar" :inert="drawerOpen" :style="selectionToolbarPosition"
+        :busy="annotationBusy" :online="online" :excess="extraCharacters" :reselecting="reselecting" :duplicate="!!existingQuote"
+        @save="editNote(undefined,true)" @write="editNote()" @copy="copySelection" @clear="clearSelection" @explain="explainSelection"/>
       <div v-if="readerExtras.line&&!toolsOpen" class="book-focus-line" :style="{width:livePercent+'%'}" aria-hidden="true"></div>
+      <div v-if="!toolsOpen&&!briefNotice" class="book-resting-footer">
+        <button class="book-resting-position" :title="shownTitle+' · 定位当前章节'" @click.stop="openCurrentChapter">
+          <span>{{shownTitle}}</span><i aria-hidden="true"></i><span v-if="waitingForChapter" role="status">正在打开章节…</span><span v-else>{{endVisible?(book.status==='read'?'已读完':'已到末页'):progressLabel}}</span>
+          <template v-if="settings.mode==='page'"><i aria-hidden="true"></i>{{pageNavigation.page}} / {{pageNavigation.total}} 页</template>
+        </button>
+        <button v-if="nearChapterEnd&&canGoForward&&!panelOpen" class="book-resting-next" :disabled="chapterLoading||saving"
+          :title="'下一章 · '+book.chapters[chapter+1].title" aria-label="阅读下一章" @click.stop="goTo(chapter+1)">下一章<ChevronRight/></button>
+        <button v-else-if="offerFinish" class="book-resting-next book-finish-trigger" title="保留当前位置，标记全书已读" @click.stop="finishDialog?.showModal()"><Check/>标为已读</button>
+      </div>
       <nav ref="bottomTools" class="book-page-actions" aria-label="阅读导航">
         <button class="book-nav-arrow" :disabled="chapterLoading||saving||firstPosition" :title="settings.mode==='page'?'上一页':'上一章'" :aria-label="settings.mode==='page'?'上一页':'上一章'" @click="movePage(-1)"><ChevronLeft/></button>
         <button v-if="settings.mode==='page'" class="book-chapter-arrow" :disabled="chapterLoading||saving||!canGoBack" title="上一章" aria-label="上一章" @click="goTo(chapter-1)"><ChevronsLeft/></button>
@@ -1927,12 +2364,12 @@ defineExpose({flush,jump})
           </span>
           <template v-else>
             <button class="book-location-button" :title="shownTitle+' · 定位当前章节'" :aria-expanded="left==='toc'" :aria-label="'目录 · '+shownTitle" @click="openCurrentChapter">
-              <List/><span class="book-location-title">{{shownTitle}}</span><span v-if="book.chapters[shownChapter]?.missing">历史章节</span><span v-else>{{shownChapter+1}} / {{book.chapter_count}} 章</span>
+              <List/><span class="book-location-title">{{shownTitle}}</span><span v-if="waitingForChapter" role="status">正在打开章节…</span><span v-else-if="book.chapters[shownChapter]?.missing">历史章节</span><span v-else>{{shownChapter+1}} / {{book.chapter_count}} 章</span>
             </button>
             <span v-if="settings.mode==='page'" class="book-page-count">{{pageNavigation.page}} / {{pageNavigation.total}} 页</span>
             <button v-if="nearChapterEnd&&canGoForward" class="book-next-teaser" :title="'下一章 · '+book.chapters[chapter+1].title" :disabled="chapterLoading||saving" @click="goTo(chapter+1)">下一章 · {{book.chapters[chapter+1].title}}</button>
             <button v-if="briefNotice&&toolsOpen" class="book-save-feedback" title="关闭提示" aria-label="关闭提示" @click="notice=''"><span role="status">{{notice}}</span></button>
-            <span v-else class="book-footer-save" title="本机阅读位置"><Check v-if="locationSaved&&!saving&&!conflict"/>{{conflict?'待核对':saving?'正在保存…':currentChapter?.missing&&!locationSaved?'历史查阅':locationSaved?'已保存':'待保存'}}</span>
+            <span v-else class="book-footer-save" :title="searchOrigin?'进度会随阅读位置更新。'+searchBackTitle:'本机阅读位置'"><Check v-if="locationSaved&&!saving&&!conflict"/>{{conflict?'待核对':saving?'正在保存…':currentChapter?.missing&&!locationSaved?'历史查阅':locationSaved?'已保存':'待保存'}}</span>
           </template>
         </div>
         <button v-if="settings.mode==='page'" class="book-chapter-arrow" :disabled="chapterLoading||saving||chapter+1>=book.chapter_count" title="下一章" aria-label="下一章" @click="goTo(chapter+1)"><ChevronsRight/></button>
@@ -1940,73 +2377,39 @@ defineExpose({flush,jump})
       </nav>
     </div>
     <aside v-if="right==='settings'&&!isPdf" ref="rightPane" class="book-reader-sidebar book-reader-settings reader-options" tabindex="-1" aria-label="阅读选项">
-      <header><strong>阅读选项</strong><button aria-label="收起排版" title="收起阅读选项" @click="dismissPanel('right')"><X/></button></header>
-      <nav class="reader-option-tabs" aria-label="阅读选项分类">
-        <button v-for="tab in optionTabs" :key="tab.id" :aria-pressed="settingsTab===tab.id" @click="settingsTab=tab.id">{{tab.label}}</button>
-      </nav>
-      <div :key="settingsTab" class="book-settings-content" :aria-busy="scopeBusy" :inert="scopeBusy">
-        <template v-if="settingsTab==='theme'">
-          <div class="book-setting-label"><label>背景颜色</label><button v-if="settings.paperColor" @click="settings.paperColor=''">恢复底色</button></div>
-          <div class="reader-color-row" role="group" aria-label="背景颜色">
-            <button v-for="[name,color] in paperChoices" :key="color" class="reader-color-dot" :style="{backgroundColor:color}" :aria-label="'背景颜色：'+name" :aria-pressed="palette.paper===color" :title="name" @click="settings.paperColor=color"></button>
-            <label class="reader-color-picker" title="自选背景颜色">＋<input type="color" aria-label="自选背景颜色" :value="palette.paper" @change="settings.paperColor=($event.target as HTMLInputElement).value"></label>
-          </div>
-          <div class="book-setting-label"><label>文字颜色</label><button v-if="settings.inkColor" @click="settings.inkColor=''">恢复墨色</button></div><div class="reader-color-row" role="group" aria-label="文字颜色">
-            <button v-for="[name,color] in inkChoices" :key="color" class="reader-color-dot" :style="{backgroundColor:color}" :aria-label="'文字颜色：'+name" :aria-pressed="palette.ink===color" :title="name" @click="settings.inkColor=color"></button>
-            <label class="reader-color-picker" title="自选文字颜色">＋<input type="color" aria-label="自选文字颜色" :value="palette.ink" @change="settings.inkColor=($event.target as HTMLInputElement).value"></label>
-          </div>
-
-          <label>主题</label><div class="reader-preset-grid" role="group" aria-label="阅读主题">
-            <button v-for="theme in themes" :key="theme.id" :style="{'--swatch-paper':theme.paper,'--swatch-ink':theme.ink}" :aria-pressed="settings.theme===theme.id&&!settings.paperColor&&!settings.inkColor" @click="selectReaderTheme(theme.id)">{{theme.label}}</button>
-          </div>
-          <div class="book-setting-label"><label for="reader-brightness">阅读亮度</label><span>{{settings.brightness}}%</span></div>
-          <input id="reader-brightness" v-model.number="settings.brightness" type="range" min="30" max="100" step="1">
-          <small v-if="colorNotice" class="book-settings-help reader-contrast" role="status">{{colorNotice}}</small>
-          <label class="book-check"><span>书页阴影</span><input v-model="settings.paperShadow" type="checkbox"></label>
-        </template>
-        <template v-else-if="settingsTab==='layout'">
-          <label>阅读翻页方式</label><div class="books-segments"><button :class="{active:settings.mode==='scroll'}" :aria-pressed="settings.mode==='scroll'" @click="settings.mode='scroll'">滚动阅读</button><button :class="{active:settings.mode==='page'}" :aria-pressed="settings.mode==='page'" @click="settings.mode='page'">分页翻页</button></div>
-          <div class="book-setting-label"><label>行间距</label><span>{{settings.lineHeight}} 倍</span></div><div class="book-choice"><button v-for="n in [1.5,1.7,1.9,2.2]" :key="n" :class="{active:settings.lineHeight===n}" :aria-pressed="settings.lineHeight===n" @click="settings.lineHeight=n">{{n}}</button></div>
-          <div class="book-setting-label"><label for="reader-paragraph">段间距</label><span>{{settings.paragraphSpacing}} 行</span></div><input id="reader-paragraph" v-model.number="settings.paragraphSpacing" type="range" min="0" max="2" step="0.1">
-          <div class="book-setting-label"><label for="reader-width">版芯宽度</label><span>{{settings.width}} 像素<template v-if="columnWidth"> · 每行约 {{lineCapacity}} 字</template></span></div><input id="reader-width" v-model.number="settings.width" type="range" min="480" max="960" step="20">
-          <label>页边留白</label><div class="books-segments"><button v-for="choice in [{id:'compact',label:'紧凑'},{id:'standard',label:'标准'},{id:'wide',label:'宽松'}] as const" :key="choice.id" :class="{active:settings.margin===choice.id}" :aria-pressed="settings.margin===choice.id" @click="settings.margin=choice.id">{{choice.label}}</button></div>
-          <label>文字对齐</label><AppSelect v-model="settings.align" label="文字对齐" :options="[{value:'default',label:'书籍默认'},{value:'left',label:'左对齐'},{value:'justify',label:'两端对齐'}]"/>
-          <label class="book-check"><span>首行缩进 <small>段落开头空出 2 个字符</small></span><input v-model="settings.indent" type="checkbox"></label>
-        </template>
-        <template v-else-if="settingsTab==='font'">
-          <div class="book-setting-label"><label>字号大小</label><span>{{settings.fontSize}} 像素</span></div><div class="book-stepper" role="group" aria-label="阅读字号"><button aria-label="减小字号" :disabled="settings.fontSize<=13" @click="settings.fontSize=Math.max(13,settings.fontSize-1)">−</button><span>{{settings.fontSize}}</span><button aria-label="增大字号" :disabled="settings.fontSize>=60" @click="settings.fontSize=Math.min(60,settings.fontSize+1)">＋</button></div>
-          <div class="book-setting-label"><label for="reader-letter">字距</label><span>{{settings.letterSpacing}} 像素</span></div><input id="reader-letter" v-model.number="settings.letterSpacing" type="range" min="0" max="10" step="1">
+      <ReaderOptions :settings="settings" :scope="scope" :busy="scopeBusy" :has-book-style="hasBookStyle" :can-restore="canRestoreStyle"
+        :themes="themes" :palette="palette" :color-notice="colorNotice" :capacity="columnWidth?lineCapacity:undefined"
+        @close="dismissPanel('right')" @scope="switchScope" @theme="selectReaderTheme" @adjust="Object.assign(settings,$event)"
+        @restore="restoreStyle" @reset="resetSettings" @follow="switchScope('book',{})">
+        <template #font>
           <div class="book-setting-label"><label>阅读字体</label><button ref="fontImportButton" :disabled="fontBusy||scopeBusy" @click="importFont">导入字体</button></div>
           <AppSelect :model-value="pendingFontChoice??settings.font" label="阅读字体" :options="readerFontOptions" :disabled="scopeBusy" searchable search-placeholder="搜索中文或英文字体名" count-label=" 种字体" @change="fontChanged"/>
           <small v-if="systemFontBusy" class="book-settings-help" role="status">正在读取本机字体…</small>
-          <small v-else-if="localFonts.length" class="book-settings-help">本机可用 {{localFonts.length}} 个字族</small>
           <div v-if="systemFontError||!localFonts.length&&!systemFontBusy" class="book-system-font-status"><small class="book-settings-help" role="status">{{systemFontError||'读取本机字体后，可搜索和预览系统字族。'}}</small><button :disabled="systemFontBusy||scopeBusy" @click="loadSystemFonts(true)">{{systemFontError?'重新读取':'读取系统字体'}}</button></div>
           <div v-if="fontListFailed" class="book-system-font-status"><small class="book-settings-help" role="status">导入字体列表暂不可用。</small><button :disabled="fontBusy||scopeBusy" @click="rightPane?.focus({preventScroll:true});reloadFontList()">重读字体列表</button></div>
+        </template>
+        <template #sample>
           <p class="book-font-sample" aria-label="阅读字体示例" :style="{fontFamily:fontStyle,lineHeight:settings.lineHeight,fontSize:settings.fontSize+'px',letterSpacing:settings.letterSpacing+'px'}">清风拂过书页。<br>《春晓》 · Aa 0123</p>
         </template>
-        <template v-else>
-          <label>应用范围</label><div class="books-segments"><button :class="{active:scope==='global'}" :aria-pressed="scope==='global'" @click="switchScope('global')">全部书籍</button><button :class="{active:scope==='book'}" :aria-pressed="scope==='book'" @click="switchScope('book')">仅本书</button></div>
-          <label>排版来源</label><div class="books-segments"><button :class="{active:settings.style==='original'}" :aria-pressed="settings.style==='original'" @click="settings.style='original'">尊重原书</button><button :class="{active:settings.style==='custom'}" :aria-pressed="settings.style==='custom'" @click="settings.style='custom'">使用我的排版</button></div>
-          <button v-if="scope==='book'" class="reader-option-action" @click="switchScope('book',true)">跟随全局</button>
-          <label>显示偏好</label>
+        <template #display>
+          <small class="book-settings-help">以下偏好适用于所有书籍。</small>
           <div class="reader-extra-options">
             <label><input type="checkbox" v-model="readerExtras.line">专注时显示细进度条</label>
             <label><input type="checkbox" v-model="readerExtras.chapter">显示本章进度</label>
             <label><input type="checkbox" v-model="readerExtras.clock">显示时钟</label>
             <label><input type="checkbox" v-model="readerExtras.marks">标出正文中的摘录</label>
           </div>
-          <label>常用排版</label>
+        </template>
+        <template #layouts>
           <form class="reader-layout-form" @submit.prevent="saveLayout"><input v-model="layoutName" maxlength="20" placeholder="组合名称，如夜间" aria-label="排版组合名称"><button :disabled="!layoutName.trim()">{{customLayouts.some(l=>l.name===layoutName.trim())?'覆盖':'保存'}}</button></form>
-          <div v-for="layout in customLayouts" :key="layout.name" class="reader-layout-item" style="display:flex;gap:6px;align-items:center">
-            <button class="reader-option-action" style="flex:1" :disabled="scopeBusy" @click="applyLayout(layout.settings)">{{layout.name}}</button>
+          <div v-for="layout in customLayouts" :key="layout.name" class="reader-layout-item">
+            <button class="reader-option-action" :disabled="scopeBusy" @click="applyLayout(layout.settings)">{{layout.name}}</button>
             <button type="button" class="icon" :aria-label="'删除排版组合 '+layout.name" title="删除此组合" @click="removeLayout(layout.name)"><X/></button>
           </div>
-          <button class="reader-option-action" @click="resetSettings">恢复默认</button>
         </template>
-      </div>
-      <footer role="status">{{scopeBusy?'正在读取排版设置…':(scope==='book'?'仅本书':'全部书籍')+' · 设置自动保存到本机'}}</footer>
+      </ReaderOptions>
     </aside>
-    <aside v-if="right==='assistant'" ref="rightPane" class="book-reader-assistant" tabindex="-1" aria-label="阅读助手"><slot name="assistant" :refreshNotes="loadRelatedNotes" :book="book" :chapter="chapter" :page="page" :offset="analysisOffset" :selection="selection" :initial-intent="initialAssistantIntent" :jump="jump" :close="closeAssistant"><div class="book-side-empty">阅读助手正在准备中。</div></slot></aside>
+    <aside v-if="right==='assistant'" ref="rightPane" class="book-reader-assistant" tabindex="-1" aria-label="阅读助手"><slot name="assistant" :refreshNotes="loadRelatedNotes" :book="book" :chapter="chapter" :page="page" :offset="analysisOffset" :selection="selection" :clearSelection="clearSelection" :initial-intent="initialAssistantIntent" :jump="jump" :close="closeAssistant"><div class="book-side-empty">阅读助手正在准备中。</div></slot></aside>
   </main>
   <section v-if="operationsOpen&&!isPdf" class="book-operation-popover" :aria-busy="scopeBusy" :inert="scopeBusy" role="region" aria-label="阅读操作与按键行为" @keydown.esc.stop="operationsOpen=false">
     <header><strong><Settings2/> 阅读操作与按键行为</strong><button aria-label="关闭阅读操作设置" title="关闭" @click="operationsOpen=false"><X/></button></header>
@@ -2032,14 +2435,15 @@ defineExpose({flush,jump})
   <dialog ref="noteDialog" class="book-finish-dialog book-note-dialog" aria-label="保存摘录" @cancel.prevent="cancelAnnotation" @click.self="cancelAnnotation">
     <section v-if="modal==='annotation'">
       <header><h2>{{noteId?'编辑心得':'保存摘录'}}</h2><button aria-label="关闭" :disabled="annotationBusy" @click="cancelAnnotation"><X/></button></header>
+      <div v-if="noteDraft" class="book-note-source">{{book?.title}} · {{annotationSource(noteDraft)}}</div>
       <blockquote>{{noteDraft?.quote}}</blockquote>
-      <label>笔记（可选）<textarea v-model="annotationBody" @input="confirmDiscardNote=false" autofocus rows="4" maxlength="100000" :disabled="annotationBusy" placeholder="写下你的想法"></textarea></label>
+      <label>心得（可选）<textarea v-model="annotationBody" @input="confirmDiscardNote=false" autofocus rows="4" maxlength="100000" :disabled="annotationBusy" placeholder="写下你的想法"></textarea></label>
       <p v-if="annotationError" role="alert">{{annotationError}} <button v-if="canReselect&&!confirmDiscardNote" :disabled="annotationBusy" @click="reselectQuote">保留心得并重新选文</button></p>
       <template v-if="confirmDiscardNote">
         <p role="alert">心得尚未保存，确定放弃本次修改？</p>
         <footer><button @click="confirmDiscardNote=false">继续编辑</button><button @click="closeAnnotation">放弃修改</button></footer>
       </template>
-      <footer v-else><button :disabled="annotationBusy" @click="cancelAnnotation">取消</button><button class="primary" :disabled="annotationBusy" @click="saveAnnotation">{{annotationBusy?'保存中…':'保存摘录'}}</button></footer>
+      <footer v-else><button :disabled="annotationBusy" @click="cancelAnnotation">取消</button><button class="primary" :disabled="annotationBusy" @click="saveAnnotation()">{{annotationBusy?'保存中…':'保存摘录'}}</button></footer>
     </section>
   </dialog>
   <dialog ref="removeNoteDialog" class="book-finish-dialog book-note-dialog" aria-label="确认删除摘录" @cancel.prevent="!annotationBusy&&removeNoteDialog?.close()">
@@ -2048,7 +2452,7 @@ defineExpose({flush,jump})
     <p>删除后无法撤销。</p><p v-if="annotationError" role="alert">{{annotationError}}</p>
     <footer><button autofocus :disabled="annotationBusy" @click="removeNoteDialog?.close()">取消</button><button :disabled="annotationBusy" @click="deleteAnnotation">确认删除</button></footer>
   </dialog>
-  <div v-if="modal==='font-preview'&&fontPreview" class="books-modal-backdrop book-font-preview-backdrop" @click.self="cancelPreviewFont" @keydown.esc.stop.prevent="cancelPreviewFont"><section class="books-modal books-edit-dialog book-font-preview" role="dialog" aria-modal="true" aria-label="预览阅读字体"><header><div><h2>预览阅读字体</h2><p>{{fontPreview.name}} · 确认后应用到{{scope==='book'?'本书':'全部书籍'}}</p></div><button aria-label="关闭" @click="cancelPreviewFont"><X/></button></header><label><span class="book-font-preview-label"><span>预览文字</span><small>常规体 · {{settings.fontSize}} 像素</small></span><textarea ref="fontPreviewInput" v-model="fontSample" rows="4" :style="{fontFamily:fontFamilies[fontPreview.id],fontSize:settings.fontSize+'px',lineHeight:settings.lineHeight,letterSpacing:settings.letterSpacing+'px'}" aria-label="预览文字"></textarea></label><p class="book-font-preview-hint">当前仅预览效果，确认后才更新阅读字体。</p><footer><button @click="cancelPreviewFont">取消</button><button class="primary" :disabled="scopeBusy" @click="applyPreviewFont">应用字体</button></footer></section></div>
+  <dialog v-if="modal==='font-preview'&&fontPreview" ref="fontDialog" class="books-modal-backdrop book-font-preview-backdrop" aria-label="预览阅读字体" aria-modal="true" @cancel.prevent="cancelPreviewFont" @click.self="cancelPreviewFont" @keydown.stop><section class="books-modal books-edit-dialog book-font-preview"><header><div><h2>预览阅读字体</h2><p>{{fontPreview.name}} · 确认后应用到{{scope==='book'?'本书':'全部书籍'}}</p></div><button aria-label="关闭" @click="cancelPreviewFont"><X/></button></header><label><span class="book-font-preview-label"><span>预览文字</span><small>常规体 · {{settings.fontSize}} 像素</small></span><textarea ref="fontPreviewInput" v-model="fontSample" rows="4" :style="{fontFamily:fontFamilies[fontPreview.id],fontSize:settings.fontSize+'px',lineHeight:settings.lineHeight,letterSpacing:settings.letterSpacing+'px'}" aria-label="预览文字"></textarea></label><p class="book-font-preview-hint">当前仅预览效果，确认后才更新阅读字体。</p><footer><button @click="cancelPreviewFont">取消</button><button class="primary" :disabled="scopeBusy" @click="applyPreviewFont">应用字体</button></footer></section></dialog>
 </section>
 </template>
 

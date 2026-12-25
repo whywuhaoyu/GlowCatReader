@@ -33,6 +33,19 @@ async function test(){
     assert(books.every(b=>b.title.includes('海边随笔')&&b.status==='want'&&!b.source_id))
     const ids=new Set(books.map(b=>b.id))
     const statusCount=async()=> (await list()).filter(b=>b.status==='reading').length
+    // 恰好五本时，首页为一主四次。逐本检查标题和进度，预览不能打开阅读器。
+    await page.route('**/api/books',route=>route.fulfill({json:{items:books.slice(0,5)}}),{times:1})
+    await page.goto(origin)
+    const queue=page.locator('.reading-queue')
+    await queue.locator('.recent-line').nth(3).waitFor()
+    for(const width of [830,1366]){
+      await page.setViewportSize({width,height:width===830?580:768})
+      assert(await queue.evaluate(el=>{
+        const title=el.querySelector('h2')
+        return title.scrollWidth<=title.clientWidth+1&&[...el.querySelectorAll('.ink-return')].every(row=>
+          row.querySelector('strong').clientWidth>70&&row.scrollWidth<=row.clientWidth+1)
+      }),'队列内的四个书名及进度都应可见')
+    }
     // 最近页单独覆盖长来源、首读、百分比和已读完，不改写导入的书籍。
     await page.route('**/api/books',route=>route.fulfill({json:{items:books.map((b,i)=>i<6?{
       ...b,last_opened_at:'2026-12-20T12:00:0'+(9-i),source_name:i===1?'很长的网络书籍来源用于检查省略':'',
@@ -42,15 +55,30 @@ async function test(){
     await page.locator('.ink-row-books .reading-label').first().waitFor()
     for(const width of [831,1020,1022,1160,1280]){
       await page.setViewportSize({width,height:720})
-      assert(await page.locator('.ink-row-books .reading-label').evaluateAll(rows=>rows.length===5&&rows.every(row=>{
+      assert(await page.locator('.ink-row-books .reading-label').evaluateAll(rows=>rows.length===12&&rows.every(row=>{
         const status=row.lastElementChild
         return getComputedStyle(status).whiteSpace==='nowrap'&&status.getBoundingClientRect().right<=row.getBoundingClientRect().right+1&&row.scrollWidth<=row.clientWidth+1
       })))
     }
-    const labels=await page.locator('.ink-row-books').innerText()
-    assert(labels.includes('已开始')&&labels.includes('已读 50%')&&labels.includes('已读完'))
+    const labels=await page.locator('.reading-queue').innerText()
+    assert(labels.includes('已开始')&&labels.includes('50%')&&labels.includes('已读完'))
+    assert.equal(await page.locator('.reading-queue .recent-line').count(),6)
+    assert.deepEqual(await page.locator('.ink-row-books').evaluateAll(rows=>rows.map(row=>row.children.length)),[6,6])
+    const homeIds=await page.locator('.home-book .peek').evaluateAll(buttons=>buttons.map(b=>b.dataset.inspect))
+    assert.equal(new Set(homeIds).size,12,'首页不可重复陈列相同书籍')
+    const firstTitle=await page.locator('.reading-queue strong').first().textContent()
+    await page.locator('.reading-queue .recent-line').first().hover()
+    await page.locator('.reading-queue .preview').first().click()
+    assert.equal(await page.locator('.ink-lead h1').textContent(),firstTitle)
+    assert.equal(await page.locator('.ink-sample').count(),0,'章首不应补入未读正文')
+    await page.keyboard.press('Control+k')
+    const search=page.getByRole('combobox',{name:'搜索藏书'})
+    await search.fill('海边随笔')
+    assert.equal(await page.locator('#found-books [role=option]').count(),30)
+    await page.keyboard.press('Escape')
     await click('设置')
     await page.getByLabel('窗口外观').selectOption('dark')
+    await click('阅读与来源')
     const manage=page.getByRole('button',{name:'管理漫画',exact:true})
     await manage.waitFor()
     assert.equal(await manage.locator('svg[aria-hidden=true]').count(),1)
@@ -62,6 +90,14 @@ async function test(){
     await click('书架')
     const result=page.locator('.shelf-total')
     await result.filter({hasText:'2001 本'}).waitFor()
+    const folderPanel=page.locator('#book-folders')
+    assert.equal(await page.locator('.novel-nav').count(),0,'书架中不重复展示找书导航')
+    assert(!(await folderPanel.isVisible()),'日常浏览不常驻分类树')
+    for(const [scope,count] of [['在读',0],['想读',2001],['收藏',0],['已读',0],['全部',2001]]){
+      await page.locator('.shelf-scopes').getByRole('button',{name:scope,exact:true}).click()
+      await page.waitForFunction(n=>document.querySelector('.shelf-total')?.textContent?.trim()===n+' 本',count)
+      assert.equal(await result.innerText(),count+' 本')
+    }
     await option('书籍排序','书名')
     const cards=page.locator('.books-grid [data-book],.shelf-list [data-book]')
     const initial=await cards.first().getAttribute('data-book')
@@ -104,7 +140,31 @@ async function test(){
     }
     console.log('SHELF mounted',counts)
     await click('切换宫格')
+    // 只看目录不写入阅读进度。关闭抽屉后焦点仍在原书，键盘可以继续浏览。
+    const first=cards.first(),titleTrigger=first.locator('.shelf-detail-trigger')
+    const bookPath=origin+'/api/books/'+await first.getAttribute('data-book')
+    const snapshot=await (await page.request.get(bookPath)).json()
+    await titleTrigger.press('Enter')
+    const detail=page.locator('dialog.shelf-detail[open]')
+    await detail.getByRole('button',{name:'目录',exact:true}).click()
+    const lookup=detail.locator('.detail-search input'),chapter=detail.locator('.detail-chapter')
+    await chapter.first().waitFor()
+    await lookup.fill('不存在的章节名')
+    await detail.getByText(/没有匹配的章节/).waitFor()
+    await lookup.fill('1')
+    await chapter.first().waitFor()
+    assert.equal((await chapter.first().locator('.chapter-name').innerText()).trim(),snapshot.chapters[0].title)
+    await lookup.press('Escape')
+    assert.equal(await lookup.inputValue(),'')
+    await page.keyboard.press('Escape')
+    await detail.waitFor({state:'hidden'})
+    assert(await titleTrigger.evaluate(el=>el===document.activeElement))
+    assert.equal(await page.locator('.book-reader').count(),0)
+    const afterDetail=await (await page.request.get(bookPath)).json()
+    assert.deepEqual(afterDetail.state,snapshot.state)
+    assert.equal(afterDetail.last_opened_at,snapshot.last_opened_at)
     await click('整理书架')
+    await folderPanel.waitFor({state:'visible'})
     await cards.first().locator('.books-cover').click()
     await page.keyboard.press('End')
     await cards.last().locator('.books-cover').click({modifiers:['Shift']})
@@ -155,6 +215,7 @@ async function test(){
     assert(limited.includes('1999')&&limited.includes('2000')&&limited.length<80)
     await click('停止整理')
     await page.keyboard.press('Escape')
+    await folderPanel.waitFor({state:'hidden'})
     await page.locator('.books-grid').evaluate(el=>{el.scrollTop=el.scrollHeight*.53})
     // 等 scroll 事件提交新窗口，不能把上一屏尚未卸下的缓冲行当成当前第一本。
     await page.waitForFunction(()=>{
@@ -167,6 +228,17 @@ async function test(){
       return rows.find(row=>row.getBoundingClientRect().bottom>viewport.top+64)?.dataset.book
     })
     assert(middle)
+    for(const [name,view] of [['列表','rows'],['表格','table'],['纯封面','cover'],['宫格','grid']]){
+      await click('切换'+name)
+      await page.waitForFunction(({id,view})=>{
+        const gallery=document.querySelector(view==='table'?'.shelf-list':'.books-grid[data-view="'+view+'"]')
+        const item=gallery?.querySelector('[data-book="'+CSS.escape(id)+'"]')
+        if(!gallery||!item)return false
+        const bounds=gallery.getBoundingClientRect(),box=item.getBoundingClientRect()
+        const header=gallery.querySelector('thead th')?.getBoundingClientRect().bottom||bounds.top
+        return box.bottom>header+12&&box.top<bounds.bottom-12
+      },{id:middle,view})
+    }
     await page.setViewportSize({width:831,height:720})
     await page.locator('[data-book="'+middle+'"] .books-cover').first().click()
     await page.locator('.book-chapter').first().waitFor()
@@ -176,6 +248,59 @@ async function test(){
     await page.setViewportSize({width:1280,height:720})
     await cards.first().locator('.books-cover').press('Home')
     await page.waitForFunction(()=>document.activeElement?.closest('[data-book]')===document.querySelector('[data-book]'))
+    // 最近阅读会把刚打开的书排到首位。返回时保留同屏邻书与像素位置，主动定位才跳到第一本。
+    await option('书籍排序','最近阅读')
+    const grid=page.locator('.books-grid[data-view=grid]')
+    await grid.evaluate(panel=>{
+      const row=panel.querySelector('[data-book]')
+      const stride=row.getBoundingClientRect().height+parseFloat(getComputedStyle(panel).rowGap)
+      panel.scrollTop=Math.floor(panel.scrollHeight*.42/stride)*stride
+    })
+    await page.waitForFunction(()=>{
+      const panel=document.querySelector('.books-grid')
+      return parseFloat(getComputedStyle(panel,'::before').height)>panel.scrollHeight*.36
+    })
+    const sample=await grid.evaluate(panel=>{
+      const area=panel.getBoundingClientRect()
+      const rows=Array.from(panel.querySelectorAll('[data-book]')).filter(row=>{
+        const box=row.getBoundingClientRect()
+        return box.top>=area.top&&box.bottom<=area.bottom
+      })
+      return {anchor:rows[0].dataset.book,offset:rows[0].getBoundingClientRect().top-area.top,opened:rows[1].dataset.book}
+    })
+    const openedResponse=page.waitForResponse(response=>response.url()===origin+'/api/books/'+sample.opened+'/open')
+    await grid.locator('[data-book="'+sample.opened+'"] .books-cover').press('Enter')
+    assert((await openedResponse).ok())
+    await page.mouse.move(480,5)
+    await page.getByRole('button',{name:'返回书架',exact:true}).first().press('Enter')
+    await page.waitForFunction(({anchor,offset})=>{
+      const panel=document.querySelector('.books-grid')
+      const row=panel?.querySelector('[data-book="'+CSS.escape(anchor)+'"]')
+      return row&&panel.scrollTop>panel.scrollHeight*.36&&Math.abs(row.getBoundingClientRect().top-panel.getBoundingClientRect().top-offset)<3
+    },sample)
+    await page.waitForFunction(()=>document.activeElement?.matches('.shelf-locate'))
+    await page.keyboard.press('Enter')
+    await grid.locator('[data-book="'+sample.opened+'"].shelf-just-read').waitFor()
+    assert.equal(await cards.first().getAttribute('data-book'),sample.opened)
+    await option('书籍排序','书名')
+    // 排序框已经收起，Ctrl+K 可从首屏查阅远处图书，返回不应擅自跳到检索结果。
+    await grid.evaluate(panel=>{panel.scrollTop=0})
+    await page.keyboard.press('Control+k')
+    await search.fill('海边随笔1000')
+    await page.getByRole('option').filter({hasText:'海边随笔1000'}).waitFor()
+    await search.press('Enter')
+    await page.locator('.book-chapter').first().waitFor()
+    await page.mouse.move(480,5)
+    await click('返回书架')
+    await page.waitForFunction(()=>document.activeElement?.matches('.shelf-locate'))
+    assert.equal(await grid.evaluate(panel=>panel.scrollTop),0)
+    await page.keyboard.press('Control+k')
+    await search.waitFor()
+    assert.equal(await search.inputValue(),'海边随笔1000')
+    await search.press('Escape')
+    await click('定位上本书')
+    await grid.locator('.shelf-just-read').filter({hasText:'海边随笔1000'}).waitFor()
+    assert(await grid.evaluate(panel=>panel.scrollTop>panel.scrollHeight*.4))
     // 以下只替换浏览器中的列表响应，不把模拟进度、来源或书名写入样本库。
     const title='天光集',site='山海书院'
     const local=[
@@ -239,7 +364,14 @@ async function test(){
       await result.filter({hasText:/^4 本$/}).waitFor()
     }
     await click('整理书架')
+    await page.locator('.shelf-mixed-hint').filter({hasText:'网络 1 本单独管理'}).waitFor()
+    await row(local[0]).locator('td:nth-child(2)').click()
+    await bar.filter({hasText:'已选 1 本'}).waitFor()
     await remoteName.click()
+    await page.locator('.shelf-notice').filter({hasText:'网络书籍需单独管理'}).waitFor()
+    assert.equal(await page.locator('dialog.novel-detail[open]').count(),0)
+    assert.match(await bar.innerText(),/已选 1 本/)
+    await row(remote).locator('.shelf-web-details').click()
     await page.locator('dialog.novel-detail[open]').waitFor()
     await click('关闭书籍详情')
     await click('完成整理')
@@ -248,11 +380,14 @@ async function test(){
     await sheet.getByRole('tab',{name:'来源',exact:true}).click()
     for(const name of ['本地图书',site])await sheet.getByRole('checkbox',{name,exact:true}).click()
     await click('完成筛选')
+    await click('分类与分组')
+    await folderPanel.waitFor({state:'visible'})
     assert.equal(await page.locator('.shelf-sources [aria-pressed=true]').count(),2)
     remote.removed=true
     await click('设置')
     await click('书架')
     await result.filter({hasText:/^3 本$/}).waitFor()
+    await click('分类与分组')
     await page.locator('.library-nav .books-category').filter({hasText:'回收站'}).click()
     assert(await page.getByRole('button',{name:'批量选择',exact:true}).isDisabled())
     await remoteName.click()
