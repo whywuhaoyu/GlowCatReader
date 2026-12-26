@@ -125,7 +125,7 @@ watch(theme,()=>void saveStyle())
           <slot name="models"/>
         </template>
         <template v-else>
-          <header class="pref-row"><h2>光猫阅读</h2><span>GlowCat Reader　0.2.3 · 体验版</span></header>
+          <header class="pref-row"><h2>光猫阅读</h2><span>GlowCat Reader　0.2.4</span></header>
           <article class="help">
             <h3>从哪里开始</h3>
             <p>把图书拖入书架，或在漫画中导入文件夹、压缩包和 PDF。在线找书前，先在来源中心选择可信的来源，启用后再去发现。</p>

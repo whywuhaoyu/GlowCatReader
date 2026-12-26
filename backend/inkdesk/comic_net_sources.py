@@ -250,7 +250,7 @@ def _receive(source, url, limit, method, output, progress):
                     url = url.replace('{token}', token)
                 ip = resolve_host(host, port, same and source.get('lan', False),
                                   builtin_https=archive_host or _builtin_https(source, target))
-                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.3 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
+                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.4 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
                 if method == 'PROPFIND':
                     headers['Depth'] = '1'
                 auth = None

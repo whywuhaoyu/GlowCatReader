@@ -9,7 +9,7 @@
 Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离线 · 原创写作
 
 [![CI](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml/badge.svg)](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml)
-[![当前版本](https://img.shields.io/badge/version-v0.2.3-5d6b57?style=flat-square&labelColor=252a25)](docs/releases/v0.2.3.md)
+[![当前版本](https://img.shields.io/badge/version-v0.2.4-5d6b57?style=flat-square&labelColor=252a25)](docs/releases/v0.2.4.md)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-396794?style=flat-square&labelColor=252a25)](BUILD.md)
 [![下载](https://img.shields.io/github/downloads/whywuhaoyu/GlowCatReader/total?label=downloads&style=flat-square&labelColor=252a25&color=6c5b7b)](https://github.com/whywuhaoyu/GlowCatReader/releases)
 [![许可](https://img.shields.io/badge/license-MIT-815f36?style=flat-square&labelColor=252a25)](LICENSE)
@@ -26,7 +26,7 @@ Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离�
 
 ---
 
-> 当前源码包含海岸书房第二轮改造，尚未发布。下方发行链接和历史演示图对应 v0.2.3。新版入口见[从哪里开始](docs/使用说明.md#从哪里开始)。
+> [v0.2.4](docs/releases/v0.2.4.md) 新增独立来源中心、来源组合、五种发现页陈列和封面工坊。下方演示图来自 v0.2.3。新版操作见[从哪里开始](docs/使用说明.md#从哪里开始)。
 
 ## 一打开就能接着读
 
@@ -107,17 +107,17 @@ Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离�
 
 下列步骤针对已发布版。请勿用体验文件覆盖现有安装。
 
-1. 打开 [v0.2.3 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.3)，选择 [Windows x64 安装程序](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.3/GlowCatReader-v0.2.3-windows-x64-setup.exe) 或 [Windows x64 便携包](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.3/GlowCatReader-v0.2.3-windows-x64.zip) 和同版本的 [SHA-256 校验文件](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.3/GlowCatReader-v0.2.3-SHA256SUMS.txt)。
+1. 打开 [v0.2.4 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.4)，选择 [Windows x64 安装程序](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-windows-x64-setup.exe) 或 [Windows x64 便携包](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-windows-x64.zip) 和同版本的 [SHA-256 校验文件](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-SHA256SUMS.txt)。
 2. 在 PowerShell 中执行下方命令，与校验文件中同名文件的 SHA-256 比对。使用便携包时改用 ZIP 文件名。
 3. 运行安装程序后从开始菜单打开「光猫阅读」。使用便携包时，把压缩包完整解压到新目录，保留 `backend` 和 `third-party`。启动 `GlowCatReader.exe`，程序会自动启动本机服务。
 
 ```powershell
-Get-FileHash .\GlowCatReader-v0.2.3-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\GlowCatReader-v0.2.4-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 需要 Windows x64 和 Microsoft Edge WebView2 Runtime。发布包无需另装 Python、Node.js 或 Rust。当前 Windows 包未签名。升级前请在「设置 → 数据与备份」创建备份，另存引用原位置的漫画或勾选包含原件，然后正常退出旧版。
 
-安装程序会从开始菜单或任务栏的「光猫阅读」快捷方式识别原目录，原位更新会保留 `inkdesk.env`。找不到原快捷方式时请自行核对安装目录。便携包请解压到新目录，并在首次打开前复制原有 `inkdesk.env`。详见[升级说明](docs/releases/v0.2.3.md)。
+安装程序会从开始菜单或任务栏的「光猫阅读」快捷方式识别原目录，原位更新会保留 `inkdesk.env`。找不到原快捷方式时请自行核对安装目录。便携包请解压到新目录，并在首次打开前复制原有 `inkdesk.env`。详见[升级说明](docs/releases/v0.2.4.md)。
 
 新库默认不启用网络来源、追更和模型。示例书库可按[构建说明](BUILD.md)在单独目录生成。
 
