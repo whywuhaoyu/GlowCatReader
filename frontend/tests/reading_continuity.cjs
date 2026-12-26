@@ -68,7 +68,14 @@ async function run() {
         await page.route(pattern, route => route.fulfill({ status: 503, json: { detail: '测试列表失败' } }))
         await page.goto(origin)
         await button('重试' + name + '列表').waitFor()
-        assert.equal(await enabled.count(), 6)
+        const links = await enabled.evaluateAll(nodes => nodes.map(el => [
+          el.getAttribute('aria-label') || el.textContent.trim(), el.getAttribute('aria-keyshortcuts')
+        ]))
+        assert.deepEqual(links, [
+          ['最近', 'Control+1'], ['书架', 'Control+2'], ['漫画', 'Control+3'], ['写作', 'Control+4'], ['发现', 'Control+5'],
+          ['来源中心', null], ['下载管理', null], ['设置', null]
+        ], '单项列表失败后仍应可用完整导航和对应快捷键')
+        assert.equal(await rail('搜索藏书').getAttribute('aria-keyshortcuts'), 'Control+k')
         assert.equal(await page.locator('.first-book').count(), 0)
         if (url === 'comics' || url === 'books') {
           await rail(url === 'comics' ? '漫画' : '书架').click()
@@ -84,8 +91,9 @@ async function run() {
           await back()
         }
         await rail('设置').click()
-        await button('数据与备份').waitFor()
-        await rail('最近').click()
+        await page.getByRole('navigation', { name: '设置分区' }).getByRole('button', { name: '数据与备份' }).waitFor()
+        await page.keyboard.press('Control+1')
+        await page.locator('.folio-masthead .nav-link[aria-current="page"]').filter({ hasText: '最近' }).waitFor()
         const retry = button('重试' + name + '列表')
         await retry.waitFor()
         await page.unroute(pattern)
@@ -168,6 +176,35 @@ async function run() {
         await page.setViewportSize({ width: 1550, height: 900 })
         await open()
         assert(Math.abs(await ratio() - 0.42) < 0.01, '跨宽复开必须保持页内位置')
+        const column = name => page.locator('.pdf-column-bar').getByRole('button', { name, exact: true })
+        const center = () => area.evaluate(el => {
+          const paper = el.querySelector('.pdf-paper').getBoundingClientRect()
+          return (el.getBoundingClientRect().left + el.clientWidth / 2 - paper.left) / paper.width
+        })
+        await pdfButton('分栏阅读').click()
+        await column('三栏 · 中栏').click()
+        await settledPage(1, 300)
+        assert(Math.abs(await center() - 0.5) < 0.01)
+        await column('三栏 · 右栏').click()
+        assert(Math.abs(await center() - 5 / 6) < 0.01, '同倍率切栏时移动到对应的纸面中心')
+        await column('双栏 · 右栏').click()
+        await settledPage(1, 200)
+        assert(Math.abs(await ratio() - 0.42) < 0.01, '切换分栏不可改变正在阅读的纵向位置')
+        await page.keyboard.press('Escape')
+        await page.locator('.pdf-column-bar').waitFor({ state: 'hidden' })
+        await back()
+        const atRight = (await api(book)).state
+        assert(Math.abs(atRight.pdf_x - 0.75) < 0.01 && Math.abs(atRight.pdf_y - 0.42) < 0.01)
+        await page.setViewportSize({ width: 920, height: 680 })
+        await open()
+        await settledPage(1, 200)
+        assert(Math.abs(await center() - 0.75) < 0.01 && Math.abs(await ratio() - 0.42) < 0.01,
+          '复开后应定位到相同栏与原来的阅读高度')
+        await page.setViewportSize({ width: 1550, height: 900 })
+        await settledPage(1, 200)
+        assert(Math.abs(await center() - 0.75) < 0.01, '重新展开缩略图不可横向漂移')
+        await pdfButton('适合宽度').click()
+        await settledPage(1, 100)
         const resize = async (width, height) => {
           await page.setViewportSize({ width, height })
           await settledPage(1, 100)
@@ -332,8 +369,11 @@ async function run() {
         await entry('旧摘录').click()
         await page.getByRole('button', { name: /第 3 处/ }).click()
         await assertHit(2)
-        for (let i = 0; i < 4; i++) await button('放大').click()
-        await page.locator('.pdf-rendering').waitFor({ state: 'hidden' })
+        // 独立运行摘录用例时，长页可能按首屏宽度自动缩小。先统一倍率，保证能横向滚出引文。
+        await pdfButton('适合宽度').click()
+        await settledPage(1, 100)
+        for (let i = 0; i < 4; i++) await pdfButton('放大').click()
+        await settledPage(1, 140)
         await area.evaluate(el => { el.scrollLeft = el.scrollWidth })
         assert(await area.evaluate(el => el.scrollLeft > 300))
         await showNotes()

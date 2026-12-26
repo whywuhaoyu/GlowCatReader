@@ -53,6 +53,32 @@ class PdfContinuityTests(unittest.TestCase):
             self.assertEqual(self.send(path, base_revision=3, pdf_y=invalid).status_code, 422)
         self.assertEqual(self.send(self.text + '/state', base_revision=0, pdf_y=.5).status_code, 400)
 
+    def test_horizontal_center_is_pdf_only_and_protected_by_the_receipt(self):
+        path = self.pdf + '/state'
+        body = dict(base_revision=0, request_id=str(uuid4()), zoom=2, scroll=180, pdf_x=.75, pdf_y=.23)
+        saved = self.send(path, **body)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.detail()['state']['pdf_x'], .75)
+        self.assertEqual(self.send(path, **body).json(), saved.json())
+        self.assertEqual(self.send(path, **{**body, 'pdf_x': .25}).status_code, 400)
+        self.assertNotIn('pdf_x', self.send(path, base_revision=1, pdf_y=.23).json())
+        for invalid in (-.01, 1.001, 'NaN', '0.5', True):
+            self.assertEqual(self.send(path, base_revision=2, pdf_x=invalid).status_code, 422)
+        self.assertEqual(self.send(self.text + '/state', base_revision=0, pdf_x=.5).status_code, 400)
+
+    def test_old_vertical_only_receipt_does_not_apply_twice(self):
+        from inkdesk.books_models import LocalState
+        body = dict(base_revision=0, request_id=str(uuid4()),
+                    scroll=180.0, pdf_y=.23, zoom=1.3)
+        old = LocalState(generation=self.store.generation(), **body).model_dump(
+            exclude={'generation', 'request_id', 'active_seconds', 'pdf_x'})
+        receipt = dict(page=1, scroll=180, pdf_y=.23, zoom=1.3, updated_at='2026-01-01', revision=1)
+        with self.store.transaction() as db:
+            db.execute('INSERT INTO book_state_receipts VALUES(?,?,?,?,?)',
+                       (self.pdf.split('/')[-1], body['request_id'], hashlib.sha256(dumps(old).encode()).hexdigest(),
+                        dumps(receipt), '2026-01-01'))
+        self.assertEqual(self.send(self.pdf + '/state', **body).json(), receipt)
+
     def test_first_batch_hash_without_coordinate_is_still_accepted(self):
         old = dict(chapter=0, offset=0, chapter_length=0, session_id=None, page=1,
                    zoom=1.0, scroll=123.0, duration_seconds=6, base_revision=0)
@@ -78,12 +104,13 @@ class PdfContinuityTests(unittest.TestCase):
         updated = self.send(edit, offset=0, pdf_anchor=other).json()
         self.assertEqual((updated['offset'], updated['body'], updated['quote']), (0, '后续笔记', 'The sentence'))
         self.assertEqual(self.send(url, pdf_anchor=self.anchor, **self.annotation).status_code, 400)
-        self.send(self.pdf + '/state', base_revision=0, scroll=180, pdf_y=.4)
+        self.send(self.pdf + '/state', base_revision=0, scroll=180, pdf_x=.75, pdf_y=.4, zoom=2)
         archive = self.client.post('/api/backups', json={}).json()
         response = self.send('/restore/commit', path=archive['path'], fingerprint=archive['sha256'])
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.detail()['annotations'][0], updated)
         self.assertEqual(self.detail()['state']['pdf_y'], .4)
+        self.assertEqual(self.detail()['state']['pdf_x'], .75)
 
     def test_old_marks_are_unchanged_and_other_formats_reject_anchors(self):
         legacy = self.send(self.pdf + '/annotations', **self.annotation).json()

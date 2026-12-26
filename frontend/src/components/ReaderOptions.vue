@@ -45,7 +45,9 @@ function changeScope(scope:'book'|'global'){
   emit('scope',scope)
 }
 
-const lineHeights=[1.5,1.7,1.9,2.2]
+const lineHeights=[1.5,1.6,1.7,1.9,2.2]
+const spacings=[{id:'compact',label:'紧凑'},{id:'standard',label:'标准'},{id:'wide',label:'宽松'}] as const
+const weights=[{id:400,label:'常规'},{id:500,label:'中等'},{id:600,label:'半粗'},{id:700,label:'粗体'}] as const
 const panel=ref<HTMLElement>(),body=ref<HTMLElement>()
 const basics=ref<HTMLElement>(),extras=ref<HTMLElement>(),colors=ref<HTMLElement>()
 const follow=ref<HTMLButtonElement>(),confirmation=ref<HTMLElement>()
@@ -62,6 +64,21 @@ function showDisclosure(event:Event){
   const element=event.target
   if(element instanceof HTMLDetailsElement&&element.open)reveal(element)
 }
+// 从侧栏切到底栏时保持刚才操作的字段可见，避免重新布局后只剩预览样张。
+watch(body,(host,_,cleanup)=>{
+  if(!host)return
+  let width=host.clientWidth,height=host.clientHeight
+  const observer=new ResizeObserver(()=>{
+    if(width===host.clientWidth&&height===host.clientHeight)return
+    width=host.clientWidth;height=host.clientHeight
+    const active=document.activeElement
+    if(!(active instanceof HTMLElement)||!host.contains(active))return
+    const rect=active.getBoundingClientRect(),view=host.getBoundingClientRect()
+    if(rect.top<view.top||rect.bottom>view.bottom)host.scrollTop+=rect.top-view.top-8
+  })
+  observer.observe(host)
+  cleanup(()=>observer.disconnect())
+})
 async function toggleColors(event:MouseEvent){
   const keyboard=event.detail===0
   colorsOpen.value=!colorsOpen.value
@@ -177,7 +194,7 @@ watch(()=>props.busy,async busy=>{
           <span>字号</span>
           <div class="book-stepper" role="group" aria-label="阅读字号">
             <button aria-label="减小字号" :disabled="settings.fontSize<=13" @click="emit('adjust',{fontSize:Math.max(13,settings.fontSize-1)})">A−</button>
-            <span aria-live="polite">{{settings.fontSize}}</span>
+            <span aria-live="polite">{{settings.fontSize}} px</span>
             <button aria-label="增大字号" :disabled="settings.fontSize>=60" @click="emit('adjust',{fontSize:Math.min(60,settings.fontSize+1)})">A＋</button>
           </div>
         </div>
@@ -225,6 +242,14 @@ watch(()=>props.busy,async busy=>{
                 </div>
               </div>
               <div>
+                <span>字重 <small>效果取决于字体支持</small></span>
+                <div class="books-segments" role="group" aria-label="正文字重">
+                  <button v-for="weight in weights" :key="weight.id" :style="{fontWeight:weight.id}"
+                    :class="{active:settings.fontWeight===weight.id}" :aria-pressed="settings.fontWeight===weight.id"
+                    @click="emit('adjust',{fontWeight:weight.id})">{{weight.label}}</button>
+                </div>
+              </div>
+              <div>
                 <div class="book-setting-label"><label for="reader-paragraph">段间距</label><span>{{settings.paragraphSpacing}} 行</span></div>
                 <input id="reader-paragraph" :aria-valuetext="settings.paragraphSpacing+' 行'" :value="settings.paragraphSpacing" type="range" min="0" max="2" step="0.1" @input="emit('adjust',{paragraphSpacing:rangeValue($event)})">
               </div>
@@ -233,10 +258,17 @@ watch(()=>props.busy,async busy=>{
                 <input id="reader-letter" :aria-valuetext="settings.letterSpacing+' 像素'" :value="settings.letterSpacing" type="range" min="0" max="10" step="1" @input="emit('adjust',{letterSpacing:rangeValue($event)})">
               </div>
               <div>
-                <span>页边留白</span>
+                <span>左右留白</span>
                 <div class="books-segments" role="group" aria-label="页边留白">
-                  <button v-for="choice in [{id:'compact',label:'紧凑'},{id:'standard',label:'标准'},{id:'wide',label:'宽松'}] as const" :key="choice.id"
+                  <button v-for="choice in spacings" :key="choice.id"
                     :class="{active:settings.margin===choice.id}" :aria-pressed="settings.margin===choice.id" @click="emit('adjust',{margin:choice.id})">{{choice.label}}</button>
+                </div>
+              </div>
+              <div>
+                <span>上下留白</span>
+                <div class="books-segments" role="group" aria-label="上下留白">
+                  <button v-for="choice in spacings" :key="choice.id" :class="{active:settings.verticalMargin===choice.id}"
+                    :aria-pressed="settings.verticalMargin===choice.id" @click="emit('adjust',{verticalMargin:choice.id})">{{choice.label}}</button>
                 </div>
               </div>
               <div class="reader-inline-option"><span>对齐</span><AppSelect :model-value="settings.align" label="文字对齐" :options="alignment" @update:model-value="emit('adjust',{align:$event})"/></div>

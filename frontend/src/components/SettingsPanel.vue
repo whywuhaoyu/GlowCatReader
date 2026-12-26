@@ -1,144 +1,146 @@
 <script setup lang="ts">
-import {ref,watch} from 'vue'
-import {ArrowRight,Check} from 'lucide-vue-next'
+import {computed,nextTick,ref,watch} from 'vue'
+import {Search,X,Command} from 'lucide-vue-next'
+import type {Book} from '../book_types'
+import type {CenterEntry} from '../source_center'
+import {appearance,changeAppearance} from '../appearance'
+import {flushPreferences,preferenceWarning} from '../preferences_sync'
+import CoverPreferences from './CoverPreferences.vue'
+import ReadingDefaults from './ReadingDefaults.vue'
+import ContentPreferences from './ContentPreferences.vue'
 
 const pages=[
-  {id:'appearance',name:'外观'},
-  {id:'reading',name:'阅读与来源'},
-  {id:'data',name:'数据与备份'},
-  {id:'models',name:'阅读与写作助手'}
+  {id:'appearance',name:'外观',terms:'主题 颜色 字号 密度 动效 封面 工坊 书脊 纸纹 导航栏 图标 深色 浅色 跟随系统 暖纸 窗口外观'},
+  {id:'reading',name:'阅读',terms:'字体 排版 纸色 行距 版心 缩进 翻页 段距 漫画 方向 布局'},
+  {id:'content',name:'书源与内容',terms:'来源 组合 默认 更新 追更 分级 成人 隐私 搜索 历史 联网 本地'},
+  {id:'data',name:'数据与备份',terms:'书库 位置 回收站 文件 数据 存储 恢复 迁移'},
+  {id:'models',name:'助手',terms:'模型 AI 写作 阅读 助手 外部 服务 隐私'},
+  {id:'about',name:'关于',terms:'版本 快捷键 帮助 声明 更新'}
 ] as const
 export type SettingsTab=typeof pages[number]['id']
-const props=defineProps<{section:SettingsTab;busy:boolean}>()
+const props=defineProps<{section:SettingsTab;busy:boolean;generation:string;books:Book[]}>()
 const emit=defineEmits<{
-  change:[section:SettingsTab]
-  sources:[kind:'comics'|'find']
-  open:[page:'comics'|'shelf'|'find']
+  change:[section:SettingsTab];sources:[entry:CenterEntry];busy:[value:boolean];trash:[family:'novel'|'comic']
 }>()
 const theme=defineModel<string>('theme',{required:true})
-const canvas=ref<HTMLElement>()
-const themes={light:'浅色',dark:'深色'}
-watch(()=>props.section,()=>canvas.value?.scrollTo(0,0),{flush:'post'})
+const canvas=ref<HTMLElement>(),query=ref(''),status=ref('')
+const papers={light:'纸白',paper:'柔和暖纸',dark:'暗墨深色'}
+const themes={...papers,system:'跟随系统'}
+const sizes=[{n:.94,label:'小'},{n:1,label:'标准'},{n:1.08,label:'较大'},{n:1.16,label:'大'}]
+const styleOptions=[
+  {key:'density',label:'文字密度',help:'设置书架、来源和列表的留白。',values:[['normal','舒展'],['compact','紧凑']]},
+  {key:'navigation',label:'导航栏',help:'根据窗口宽度收放文字，或始终只显示图标。',values:[['auto','随窗口调整'],['icons','仅图标']]},
+  {key:'texture',label:'封面装帧',help:'选择合成书封的书脊和纸面效果，保留原图。',values:[['print','显示纸纹'],['flat','平面']]},
+  {key:'motion',label:'界面动效',help:'控制窗口内的过渡与动画。',values:[['system','跟随系统'],['reduce','减少动效']]}
+] as const
+const matches=computed(()=>pages.filter(p=>(p.name+p.terms).toLowerCase().includes(query.value.trim().toLowerCase())))
+const visible=computed(()=>query.value.trim()?matches.value:pages)
+const shortcuts=[['搜索藏书和来源','Ctrl K'],['最近、书架、漫画、写作、发现','Ctrl 1 – 5'],['临时隐藏私密内容','Ctrl Shift H'],['返回上一页','Alt ←'],['退出弹窗或清除当前搜索','Esc']]
+function switchPage(id:SettingsTab){
+  query.value=''
+  emit('change',id)
+}
+let saveId=0
+async function saveStyle(patch?:Partial<typeof appearance.value>){
+  const id=++saveId
+  status.value='正在保存'
+  try{
+    if(patch)changeAppearance(patch)
+    await nextTick()
+    await flushPreferences()
+    if(id===saveId)status.value='已保存'
+  }catch{if(id===saveId)status.value='尚未同步'}
+}
+watch(()=>props.section,()=>{status.value='';canvas.value?.scrollTo(0,0)},{flush:'post'})
+watch(theme,()=>void saveStyle())
 </script>
 
 <template>
   <main class="ui panel preferences">
-    <div class="preference-layout">
-      <div class="preference-sidebar">
-        <h1>偏好设置</h1>
-        <nav aria-label="设置分区">
-          <button v-for="item in pages" :key="item.id" :disabled="busy"
-            :aria-current="section===item.id?'page':undefined" @click="emit('change',item.id)">
-            {{item.name}}
-          </button>
-        </nav>
-        <small>光猫阅读 0.2.3　·　Folio</small>
+    <header class="pref-heading">
+      <div><h1>偏好设置</h1><small role="status" :class="{problem:!!preferenceWarning}">{{preferenceWarning?'尚未同步':status}}</small></div>
+      <div class="field-search" role="search">
+        <Search/><input type="search" v-model="query" placeholder="搜索设置" aria-label="查找设置"
+          @keydown.enter.prevent="matches[0]&&switchPage(matches[0].id)" @keydown.esc.stop="query=''">
+        <button v-if="query" class="compact" aria-label="清空搜索" @click="query=''"><X/></button>
       </div>
-      <div ref="canvas" class="preference-content">
+    </header>
+    <nav class="top-tabs" aria-label="设置分区">
+      <button v-for="item in visible" :key="item.id" :disabled="busy" :aria-current="section===item.id?'page':undefined" @click="switchPage(item.id)">
+        {{item.name}}
+      </button>
+      <span v-if="!visible.length">没找到这项设置，试试“封面”或“分级”。</span>
+    </nav>
+    <div ref="canvas" class="preference-scroll">
+      <div class="preference-content">
         <template v-if="section==='appearance'">
-          <header class="preference-topic">
-            <h2>窗口外观</h2>
-            <select aria-label="窗口外观" v-model="theme">
-              <option v-for="(label,key) in themes" :key="key" :value="key">{{label}}</option>
-            </select>
-          </header>
-          <div class="theme-choice" role="radiogroup" aria-label="预览窗口颜色">
-            <label v-for="(label,key) in themes" :key="key">
-              <input type="radio" name="window-theme" v-model="theme" :value="key">
-              <Check v-if="theme===key" aria-hidden="true"/>
-              <span class="theme-frame" aria-hidden="true">
-                <svg class="diagram" :class="key" viewBox="0 0 336 172" fill="currentColor">
-                  <path d="M0 0h58v172H0z" opacity=".035"/>
-                  <path d="M58 0v172M58 28h278" stroke="currentColor" opacity=".14"/>
-                  <g fill="none" stroke="currentColor" stroke-linejoin="round">
-                    <path d="M11 13V8l2 1h4l2-1v5m-10 0q4 0 6 2 2-2 6-2v5q-4 0-6 2-2-2-6-2zM15 15v5"/>
-                    <circle cx="77" cy="13" r="3"/><path d="m79 15 3 3"/>
-                  </g>
-                  <g font-family="var(--font-ui)" font-size="6.5">
-                    <text x="24" y="16" font-weight="600">光猫阅读</text>
-                    <rect x="6" y="48" width="46" height="16" rx="2" opacity=".11"/>
-                    <text v-for="(item,i) in ['最近','书架','漫画','写作','找书']" :key="item" x="20" :y="41+i*17">{{item}}</text>
-                    <text x="10" y="159">偏好设置</text>
-                  </g>
-                  <path d="M88 14h46M12 39h2m-2 17h2m-2 17h2m-2 17h2m-2 17h2M245 48h34m9 0h24" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".32"/>
-                  <text x="74" y="52" font-family="var(--ink-serif)" font-size="11" font-weight="600">我的书架</text>
-                  <g transform="translate(74 67)">
-                    <rect width="40" height="60" fill="#204d44"/>
-                    <circle cx="29" cy="20" r="6" fill="#dc845b"/>
-                    <path d="M15 45l2-22h4l2 22Zm1-24v-5h6v5z" fill="#f9e9c8"/>
-                    <path d="M15 15h8l-4-4Z" fill="#c46742"/>
-                    <path d="M7 47q5-3 13 0t13 0M7 51q5-3 13 0t13 0" fill="none" stroke="#a4ccba"/>
-                  </g>
-                  <g transform="translate(125 67)">
-                    <rect width="40" height="60" fill="#e4d5b5"/>
-                    <circle cx="24" cy="21" r="9" fill="#b15537"/>
-                    <path d="M0 38 8 25l5 8 5-10 14 11 8-11v37H0Z" fill="#718878"/>
-                    <path d="M0 32 16 45l9-8 15 8v15H0Z" fill="#284238"/>
-                  </g>
-                  <g transform="translate(176 67)">
-                    <rect width="40" height="60" fill="#8b3f31"/>
-                    <path d="M8 9h24v42H8zM14 19h12m-12 4h12m-9 6h6" stroke="#f7d8ab" stroke-width="1" fill="none"/>
-                    <circle cx="20" cy="39" r="3" fill="#d9975b"/>
-                  </g>
-                  <g transform="translate(227 67)">
-                    <rect width="40" height="60" fill="#28364a"/>
-                    <circle cx="18" cy="22" r="10" fill="#f7e6c8"/>
-                    <path d="m0 40 20-7 20 8v19H0Z" fill="#597485"/>
-                    <path d="m0 44 17 3 23-6v19H0Z" fill="#142839"/>
-                  </g>
-                  <g transform="translate(278 67)">
-                    <rect width="40" height="60" fill="#d9d9c7"/>
-                    <path d="M7 51 31 12m-11 18L9 18m17 3 4-11M12 43l20-9" fill="none" stroke="#284238"/>
-                    <path d="M10 18q8 0 7 8-7 0-7-8m11 21q6-11 12-5-5 5-12 5" fill="#597565"/>
-                    <circle cx="29" cy="12" r="4" fill="#be634d"/>
-                  </g>
-                  <g v-for="i in 5" :key="i" :transform="'translate('+(74+(i-1)*51)+' 67)'">
-                    <rect width="2" height="60" fill="#000" opacity=".19"/>
-                    <rect y="66" :width="i%2?28:34" height="3" rx="1" opacity=".54"/>
-                    <rect y="74" width="18" height="2" rx="1" opacity=".23"/>
-                  </g>
-                </svg>
-              </span>
-              <span class="theme-label">{{label}}<small v-if="theme===key" aria-hidden="true">当前使用</small></span>
-            </label>
-          </div>
-          <div class="preference-topic read-topic">
-            <div><h2>阅读时的外观</h2><p>阅读时打开「排版」，可单独调整字体、纸色与翻页方式。</p></div>
-            <button class="link" :disabled="busy" aria-label="查看阅读与来源" @click="emit('change','reading')">阅读与来源<ArrowRight aria-hidden="true"/></button>
-          </div>
-          <footer class="preference-shortcuts">
-            <h2>常用快捷键</h2>
-            <div>搜索藏书<kbd>Ctrl K</kbd></div>
-            <div>依次切换到最近、书架、漫画、写作、找书<kbd>Ctrl 1 – 5</kbd></div>
-          </footer>
-        </template>
-        <template v-else-if="section==='reading'">
-          <header class="preference-topic"><div>
-            <h2>阅读与来源</h2><p>本地图书可直接阅读。需要在线找书或订阅更新时，再选择要使用的来源。</p>
-          </div></header>
-          <div class="preference-row">
-            <div><h3>小说排版</h3><p>打开一本小说，点「排版」即可边看正文边调整。选择「仅本书」可为它保留独立设置。</p></div>
-            <button :disabled="busy" @click="emit('open','shelf')">打开书架<ArrowRight aria-hidden="true"/></button>
-          </div>
-          <div class="preference-row">
-            <div><h3>网络小说</h3><p>在「找书」中搜索已启用的来源。可离线保存的范围由各书源决定。</p></div>
-            <button :disabled="busy" @click="emit('sources','find')">书源管理<ArrowRight aria-hidden="true"/></button>
-          </div>
-          <div class="preference-row">
-            <div><h3>漫画</h3><p>在漫画阅读设置中调整翻页方向、画面布局和背景。联网来源默认关闭。</p></div>
-            <div class="preference-actions">
-              <button :disabled="busy" @click="emit('open','comics')">管理漫画<ArrowRight aria-hidden="true"/></button>
-              <button :disabled="busy" @click="emit('sources','comics')">漫画源管理<ArrowRight aria-hidden="true"/></button>
+          <section class="window-theme">
+            <header class="pref-row">
+              <h2>窗口外观</h2>
+              <select aria-label="窗口外观" v-model="theme">
+                <option v-for="(label,key) in themes" :key="key" :value="key">{{label}}</option>
+              </select>
+            </header>
+            <div class="theme-choice" role="radiogroup" aria-label="预览窗口颜色">
+              <label v-for="(label,key) in papers" :key="key">
+                <input type="radio" name="window-theme" v-model="theme" :value="key">
+                <span :class="['theme-frame',key]" aria-hidden="true">
+                  <span>秋深时，书店窗外的梧桐叶落尽了。书页间夹着一张从前的船票，背面用铅笔记着归港的时间。</span>
+                  <small>第 14 页</small>
+                </span>
+                <span class="theme-label">{{label}}</span>
+              </label>
             </div>
-          </div>
+          </section>
+          <section class="appearance-choices">
+            <div class="pref-row">
+              <div><h3>界面字号</h3><p>调整导航、列表和按钮的文字大小。</p></div>
+              <div class="choice-switch" role="group" aria-label="界面字号">
+                <button v-for="s in sizes" :key="s.n" :aria-pressed="appearance.size===s.n" @click="saveStyle({size:s.n})">{{s.label}}</button>
+              </div>
+            </div>
+            <div v-for="item in styleOptions" class="pref-row" :key="item.key">
+              <div><h3>{{item.label}}</h3><p>{{item.help}}</p></div>
+              <div class="choice-switch" role="group" :aria-label="item.label">
+                <button v-for="[id,label] in item.values" :key="id" :aria-pressed="appearance[item.key]===id" @click="saveStyle({[item.key]:id})">{{label}}</button>
+              </div>
+            </div>
+          </section>
+          <CoverPreferences :books="books" :busy="busy"/>
         </template>
+        <ReadingDefaults v-else-if="section==='reading'" :generation="generation" @status="status=$event" @busy="emit('busy',$event)"/>
+        <ContentPreferences v-else-if="section==='content'" :generation="generation" @sources="emit('sources',$event)" @status="status=$event" @busy="emit('busy',$event)"/>
         <template v-else-if="section==='data'">
-          <header class="preference-topic"><h2>数据与备份</h2></header>
+          <header class="pref-row">
+            <div><h2>数据与备份</h2><p>书库包含原文、进度与笔记，备份请保存在可信位置。</p></div>
+            <div class="pref-actions">
+              <button :disabled="busy" @click="emit('trash','novel')">图书回收站</button>
+              <button :disabled="busy" @click="emit('trash','comic')">漫画回收站</button>
+            </div>
+          </header>
           <slot name="data"/>
         </template>
-        <template v-else>
-          <header class="preference-topic"><h2>阅读与写作助手</h2></header>
+        <template v-else-if="section==='models'">
+          <header class="pref-row"><div><h2>阅读与写作助手</h2><p>发送前请核对使用范围。外部服务会接收你选择提交的内容。</p></div></header>
           <slot name="models"/>
+        </template>
+        <template v-else>
+          <header class="pref-row"><h2>光猫阅读</h2><span>GlowCat Reader　0.2.3 · 体验版</span></header>
+          <article class="help">
+            <h3>从哪里开始</h3>
+            <p>把图书拖入书架，或在漫画中导入文件夹、压缩包和 PDF。在线找书前，先在来源中心选择可信的来源，启用后再去发现。</p>
+            <p>在来源中心建立组合，在发现里临时多选。组合只决定本次查询范围，单书追更在书籍详情里管理。完整规则兼容范围见随附说明。</p>
+          </article>
+          <section class="preference-shortcuts">
+            <h3><Command/>常用快捷键</h3>
+            <div v-for="[label,key] in shortcuts" :key="key">{{label}}<kbd>{{key}}</kbd></div>
+          </section>
+          <article class="help">
+            <h3>本次更新</h3>
+            <p>来源和订阅单独管理。小说与漫画共用发现、分页及内容分级。封面工坊支持多套装帧混排、单书和批量预览。</p>
+            <h3>第三方声明</h3>
+            <p>本应用使用 Vue、Tauri、PDF.js、PDFium 等开源组件。版权和许可见程序目录中的第三方声明。书籍和漫画版权归权利人所有，阅读与离线保存遵循原站许可。</p>
+          </article>
         </template>
       </div>
     </div>
@@ -147,91 +149,84 @@ watch(()=>props.section,()=>canvas.value?.scrollTo(0,0),{flush:'post'})
 
 <style scoped>
 .ink-window .ui.preferences{
-  --prefs-y:clamp(26px,5.5vh,58px);--prefs-x:clamp(32px,4.1vw,72px);
-  padding:0;overflow:hidden
+  display:flex;flex-direction:column;gap:0;--pref-w:968px;padding:0;overflow:hidden
 }
-.preference-layout{
-  height:100%;display:grid;grid-template-columns:clamp(200px,17.3vw,268px) minmax(0,1fr);
-  margin-inline:auto;max-width:1260px
+.pref-heading,.preferences .top-tabs,.preference-content{
+  box-sizing:border-box;width:100%;max-width:calc(var(--pref-w) + var(--folio-gutter)*2);margin:0 auto;
+  padding-inline:var(--folio-gutter)
 }
-.preference-sidebar{
-  display:flex;flex-direction:column;gap:28px;overflow:auto;
-  border-right:1px solid var(--ui-line);padding:var(--prefs-y) 22px var(--prefs-y) var(--folio-gutter)
-}
-.preferences .preference-sidebar h1{font:700 26px/1.4 var(--ink-serif)}
-.preference-sidebar nav{display:grid;gap:5px;margin-left:-12px}
-.preference-sidebar nav button{
-  justify-content:start;background:transparent;border:0;border-left:2px solid transparent;border-radius:0;
-  padding:11px 10px;font-size:15px;color:var(--ui-muted)
-}
-.preference-sidebar nav button:enabled:hover{background:var(--ui-hover);color:var(--ui-ink)}
-.preference-sidebar nav button[aria-current]{
-  background:var(--chosen);color:var(--ui-accent);border-left-color:currentColor;font-weight:600
-}
-.preference-sidebar small{margin-top:auto;font-size:12px}
+.pref-heading,.pref-heading>div:first-child,.pref-actions,.preferences :deep(.pref-row){display:flex;align-items:center;gap:16px}
+.pref-heading,.preferences :deep(.pref-row){justify-content:space-between}
+.pref-heading{padding-top:clamp(20px,2.7vh,32px);padding-bottom:6px}
+.pref-heading h1{font:600 calc(23px * var(--font-scale))/1.4 var(--ink-serif)}
+.pref-heading small{font-size:13px;color:var(--ui-accent)}
+.pref-heading .problem,.preferences :deep(.pref-error){color:var(--danger)}
+.preferences .top-tabs{gap:4px clamp(17px,2.1vw,31px);min-height:44px}
+.preferences .top-tabs span{color:var(--ui-muted);font-size:14px}
+.preference-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
 .preference-content{
-  overflow:auto;scrollbar-gutter:stable;overscroll-behavior:contain;
-  display:flex;flex-direction:column;gap:clamp(20px,3vh,32px);min-width:0;
-  padding:var(--prefs-y) var(--prefs-x);scroll-padding-block:12px 22px
+  display:flex;flex-direction:column;gap:var(--page-gap);padding-block:clamp(19px,3vh,32px) 54px;
+  padding-inline:var(--folio-gutter)
 }
-.preference-content>*{flex:none}
-.preference-topic,.preference-row{display:flex;justify-content:space-between;align-items:center;gap:18px}
-.preferences .preference-topic h2{font:600 21px/1.65 var(--ink-serif)}
-.preferences .read-topic h2,.preferences .preference-shortcuts h2,.preference-row h3{font:600 16px/1.5 var(--font-ui)}
-.preferences .preference-topic p,.preferences .preference-row p{
-  font-size:14px;line-height:1.8;margin:5px 0 0;color:var(--ui-muted);text-wrap:pretty
+.preference-content>*{flex:none;min-width:0}
+.preferences :deep(.pref-row h2),.preferences :deep(.content-prefs h2),.preferences :deep(.reading-defaults h2){font:600 20px/1.45 var(--ink-serif)}
+.preferences :deep(.pref-row h3),.preferences h3{font:600 16px/1.5 var(--font-ui)}
+.preferences :deep(.pref-row p),.preferences :deep(.content-prefs p),.help p{
+  font-size:var(--desk-size,14px);line-height:1.75;margin:5px 0 0;color:var(--ui-muted);text-wrap:pretty
 }
-.preference-topic select{min-width:88px;width:auto;cursor:pointer;background-color:var(--ui-page)}
-.theme-choice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,2vw,32px)}
-.theme-choice label{display:grid;position:relative;gap:11px;cursor:pointer;min-width:0}
-.theme-frame{display:block;border-radius:5px;border:1px solid var(--ui-line);overflow:hidden;transition:border-color var(--folio-tap)}
-.theme-frame svg{display:block;width:100%}
-.theme-frame .light{color:#222d29;background:#faf9f5}
-.theme-frame .dark{color:#e2e7e2;background:#191e1c}
+.pref-row select{width:auto;min-width:106px}
+.pref-actions{flex-wrap:wrap;gap:8px}
+.preferences :deep(.pref-twins){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 30px}
+.pref-heading .field-search{background:color-mix(in srgb,var(--ui-ink) 3%,var(--ui-page));border-color:transparent;border-radius:4px}
+.pref-heading .field-search:focus-within{border-color:var(--ui-focus)}
+.window-theme{display:grid;gap:18px}
+.window-theme select{min-width:120px}
+.preferences .appearance-choices>.pref-row{padding:15px 0;border-top:1px solid var(--ui-line)}
+.preferences .appearance-choices>.pref-row:last-child{padding-bottom:0}
+.preferences .appearance-choices :is(h3,p){margin:0}
+.appearance-choices .choice-switch{display:flex;align-items:stretch;gap:3px;background:var(--ui-surface);border-radius:5px;padding:4px}
+.appearance-choices .choice-switch button{background:none;border:none;min-height:29px;padding:4px 13px;border-radius:3px;color:var(--ui-muted);white-space:nowrap}
+.appearance-choices .choice-switch button:hover{color:var(--ui-accent)}
+.appearance-choices .choice-switch button[aria-pressed=true]{background:var(--ui-control);color:var(--ui-accent);box-shadow:0 1px 3px #1c302610;font-weight:600}
+.preferences :deep(.cover-preferences),.preference-shortcuts,.help{border-top:1px solid var(--ui-line);padding-top:22px}
+.help h3:not(:first-child){margin-top:23px}
+.help p+p{margin-top:10px}
+.preference-shortcuts{display:grid;gap:14px}
+.preference-shortcuts h3,.preference-shortcuts div{display:flex;align-items:center;gap:10px}
+.preference-shortcuts div{justify-content:space-between;color:var(--ui-muted)}
+.preference-shortcuts kbd{border:1px solid var(--ui-line);border-radius:4px;padding:2px 7px;white-space:nowrap;background:var(--ui-control);font:500 12px/1.5 var(--font-ui)}
+.theme-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(12px,1.55vw,20px)}
+.preferences .theme-choice label{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px 8px;position:relative;min-width:0;cursor:pointer}
+.theme-frame{
+  grid-column:1/-1;grid-row:1;display:flex;flex-direction:column;justify-content:space-between;gap:8px;
+  padding:clamp(14px,1.5vw,21px);height:clamp(154px,21vh,195px);min-width:0;
+  border-radius:5px;border:1px solid #7773;transition:border-color var(--folio-tap);
+  font:400 14px/1.75 var(--ink-serif);text-wrap:pretty;overflow:hidden
+}
+.theme-frame>span{overflow:hidden}
+.preferences .theme-frame small{color:inherit;font:400 12px/1.5 var(--font-ui);padding-top:8px;text-align:right;border-top:1px solid color-mix(in srgb,currentColor 14%,transparent)}
+.theme-frame.light{color:#222d29;background:#faf9f5}
+.theme-frame.paper{color:#332f25;background:#f1ece0}
+.theme-frame.dark{color:#e2e7e2;background:#232b28}
 .theme-choice label:hover .theme-frame{border-color:var(--ui-muted)}
 .theme-choice input:checked~.theme-frame{border-color:var(--ui-accent);box-shadow:0 0 0 1px var(--ui-accent)}
-.theme-choice input:focus-visible~.theme-frame{outline:2px solid var(--ui-accent);outline-offset:4px}
-.theme-choice label input[type=radio],.theme-choice label>svg{
-  position:absolute;top:8px;right:8px;width:19px;height:19px;padding:0;cursor:pointer
-}
-.theme-choice label input[type=radio]{appearance:none;border:0;box-shadow:none;background:none}
-.theme-choice label input[type=radio]:checked{background:var(--ui-accent);box-shadow:0 0 0 1px var(--ui-control)}
-.theme-choice label>svg{pointer-events:none;color:var(--ui-on-accent);stroke-width:2.7;padding:2px}
-.theme-label{display:flex;gap:12px;align-items:baseline;font-size:15px}
-.theme-choice input:checked~.theme-label,.theme-label small{color:var(--ui-accent);font-weight:600}
-.theme-label small{font-size:12px;font-weight:400}
-.read-topic,.preference-shortcuts,.preference-row{border-top:1px solid var(--ui-line);padding-top:clamp(18px,3vh,30px)}
-.preference-row p{max-width:34em}
-.preference-row>div:first-child{flex:1}
-.preference-actions{display:flex;flex-wrap:wrap;gap:9px;justify-content:end}
-.preference-shortcuts{display:grid;gap:14px}
-.preference-shortcuts div{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;color:var(--ui-muted)}
-.preference-shortcuts kbd{
-  background:var(--ui-control);border:1px solid var(--ui-line);color:var(--ui-ink);white-space:nowrap;
-  border-radius:3px;padding:2px 7px;font:500 12px/1.5 var(--font-ui)
-}
-@media(max-width:1060px){
-  .ink-window .ui.preferences{--prefs-x:24px}
-  .preference-layout{grid-template-columns:175px minmax(0,1fr)}
-  .preference-sidebar{padding-inline:23px 14px}
-  .preference-sidebar nav button{font-size:14px}
-  .preference-actions{flex-direction:column}
-  .preference-topic,.preference-row{gap:12px}
-}
-@media(max-height:679px){
-  .ink-window .ui.preferences{--prefs-y:21px}
-  .preference-content,.preference-sidebar{gap:16px}
-  .theme-choice label,.preference-shortcuts{gap:9px}
-  .read-topic,.preference-row,.preference-shortcuts{padding-top:16px}
-}
+.theme-choice input:focus-visible~.theme-frame{outline:2px solid var(--ui-focus);outline-offset:4px}
+.preferences .theme-choice label input[type=radio]{width:16px;height:16px;margin:0;padding:0;accent-color:var(--ui-accent);cursor:pointer}
+.theme-label{font-size:var(--desk-size)}
+.theme-choice input:checked~.theme-label{color:var(--ui-accent);font-weight:600}
+@media(max-width:920px){.preferences .top-tabs{gap:4px 17px}}
 @media(max-width:740px){
-  .preference-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-  .preference-sidebar{border-right:none;border-bottom:1px solid var(--ui-line);padding:8px 16px}
-  .preferences .preference-sidebar h1,.preference-sidebar small{display:none}
-  .preference-sidebar nav{display:flex;margin:0;overflow:auto}
-  .preference-sidebar nav button{font-size:13px;padding:6px 8px;border-left:none;border-bottom:2px solid transparent}
-  .preference-sidebar nav button[aria-current]{border-bottom-color:currentColor}
-  .preference-topic,.preference-row{align-items:start;flex-wrap:wrap}
-  .preference-row>div:first-child{min-width:min(220px,100%)}
+  .preferences :deep(.pref-row){align-items:start;flex-wrap:wrap}
+  .pref-heading h1{font-size:21px}
+  .preferences .top-tabs{gap:4px 12px}
+  .preferences :deep(.pref-twins){gap:15px}
+  .theme-frame{padding:12px;height:176px}
+}
+@media(max-width:580px){
+  .preferences :deep(.pref-twins){grid-template-columns:1fr}
+  .theme-choice{gap:8px}
+  .theme-label{font-size:13px}
+  .theme-frame{height:154px;padding:8px;font-size:13px}
+  .pref-heading{flex-wrap:wrap}
 }
 </style>

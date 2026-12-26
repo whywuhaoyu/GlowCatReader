@@ -459,7 +459,8 @@ fn mark_ready(control: State<Control>) {
 async fn finish_exit(app: tauri::AppHandle, control: State<'_, Control>) -> Result<(), String> {
     let state = control.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let deadline = Instant::now() + Duration::from_secs(15);
+        // 正在读取原站大图时，服务可能要等当前请求结束后才能安全退出。
+        let deadline = Instant::now() + Duration::from_secs(60);
         while state.child_running() {
             if Instant::now() > deadline {
                 return Err("后台仍在退出，请稍后再试".to_string());

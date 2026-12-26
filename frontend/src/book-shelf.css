@@ -1,29 +1,27 @@
-/* 搜索和导入占据与首页等高的首行。书架标题与整理分居两侧，分类按需展开。 */
+/* 状态和导入同层，分类、检索、排序与视图只占第二行。 */
 .ink-window .books-space.shelf-space{
   --shelf-gutter:max(var(--folio-gutter),calc((100vw - var(--folio-rail) - var(--folio-measure)) / 2));
-  --shelf-lead:clamp(20px,3vh,32px);
-  position:relative;padding:0 var(--shelf-gutter);gap:9px;
+  --shelf-lead:clamp(18px,2.5vh,28px);
+  position:relative;padding:0 var(--shelf-gutter);gap:12px;
   font-size:calc(14px * var(--font-scale,1));color:var(--ui-ink);background:var(--ui-page)
 }
 .ink-window .shelf-space .books-heading{
   display:grid;grid-template-columns:minmax(0,1fr) auto auto;
-  grid-template-rows:var(--folio-bar) auto;grid-template-areas:"search search import" "name tools tools";
-  align-items:center;gap:clamp(16px,2.8vh,32px) 16px;margin:0;padding:0;border:0
+  grid-template-areas:"name tools import";min-height:clamp(54px,6.3vh,62px);flex:none;
+  align-items:center;gap:12px;margin:0;padding:0;border-bottom:1px solid var(--ui-line)
 }
-.shelf-space .books-heading::before{
-  content:"";grid-area:1/1/2/-1;align-self:end;pointer-events:none;
-  height:1px;background:var(--ui-line);
-  box-shadow:var(--shelf-gutter) 0 var(--ui-line),calc(-1 * var(--shelf-gutter)) 0 var(--ui-line)
-}
-.shelf-space .shelf-heading-main{grid-area:name;display:flex;min-width:0;align-items:center;gap:14px}
+.shelf-space .shelf-heading-main{grid-area:name;display:flex;min-width:0;align-items:center;align-self:stretch;gap:16px}
 .ink-window .shelf-space .books-heading h1{
-  flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font:700 calc(29px * var(--font-scale,1))/1.42 var(--ink-serif);letter-spacing:.025em
+  min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font:700 calc(20px * var(--font-scale,1))/1.42 var(--ink-serif);letter-spacing:.025em
+}
+.shelf-space .shelf-heading-main:not(.has-location) h1{
+  position:absolute;width:1px;height:1px;clip-path:inset(50%);white-space:nowrap
 }
 .shelf-space .books-heading :is(.shelf-total,.shelf-period){
-  flex:none;color:var(--ui-muted);font-size:.94em;white-space:nowrap;font-variant-numeric:tabular-nums
+  flex:none;color:var(--ui-muted);font-size:.9em;white-space:nowrap;font-variant-numeric:tabular-nums
 }
-.shelf-space .shelf-total{padding-top:.35em}
+.shelf-space .shelf-total{padding-left:15px;border-left:1px solid var(--ui-line)}
 .shelf-space .books-heading-actions{grid-area:tools;justify-self:end;min-width:0;gap:8px;flex-wrap:nowrap}
 .shelf-space .books-heading :is(.books-import-wrap,.shelf-return){grid-area:import;justify-self:end}
 .ink-window .shelf-space .books-heading :is(.books-action,.shelf-locate){
@@ -31,21 +29,23 @@
   min-height:34px;padding:0 12px;white-space:nowrap;font-size:.97em;
   background:transparent;color:var(--ui-ink);border:1px solid var(--ui-line);border-radius:var(--radius-control)
 }
-.ink-window .shelf-space .books-heading-actions>.shelf-locate{width:32px;padding:0;border:0;color:var(--ui-muted)}
+.ink-window .shelf-space .books-heading-actions>:is(.shelf-locate,.private-toggle){width:32px;padding:0;border:0;color:var(--ui-muted)}
 .ink-window .shelf-space .books-heading :is(.books-action,.shelf-locate):is(:enabled:hover,[aria-pressed=true],[aria-expanded=true]){
   color:var(--ui-accent);border-color:var(--ui-accent);background:var(--chosen)
 }
-.ink-window .shelf-space .books-import-wrap>.primary{font-weight:600;min-width:102px}
+.ink-window .shelf-space .books-heading .books-import-wrap>.primary{
+  font-weight:600;min-width:102px;background:var(--ui-accent);border-color:transparent;color:var(--ui-on-accent)
+}
+.ink-window .shelf-space .books-heading .books-import-wrap>.primary:is(:enabled:hover,[aria-expanded=true]){
+  background:color-mix(in srgb,var(--ui-accent) 88%,var(--ui-ink))
+}
 .ink-window .shelf-space .shelf-quick-search{
-  grid-area:search;width:clamp(250px,25vw,392px);max-width:100%;min-width:0;
-  display:flex;flex-direction:row;align-items:center;gap:10px;padding:0 2px;margin:0;
-  height:36px;font-size:1em;background:transparent;border:0;color:var(--ui-muted);position:relative
+  width:clamp(186px,16vw,248px);min-width:120px;max-width:100%;flex:0 1 auto;
+  display:flex;flex-direction:row;align-items:center;gap:8px;padding:0 9px;margin:0;
+  height:34px;min-height:34px;font-size:1em;background:var(--ui-surface);border:1px solid transparent;
+  border-radius:var(--radius-control);color:var(--ui-muted);position:relative
 }
-.shelf-space .shelf-quick-search::after{
-  content:"";position:absolute;inset:auto 0 0;height:1px;pointer-events:none;background:var(--ui-line)
-}
-.shelf-space .shelf-quick-search:focus-within::after{background:var(--ui-accent);height:2px}
-.ink-window .shelf-space .shelf-quick-search:focus-within{color:var(--ui-accent)}
+.ink-window .shelf-space .shelf-quick-search:focus-within{color:var(--ui-accent);border-color:var(--ui-accent);background:var(--ui-control)}
 .ink-window .shelf-quick-search input{
   padding:0;min-width:0;height:32px;min-height:0;flex:1;border:0;box-shadow:none;background:none;color:var(--ui-ink);font:inherit
 }
@@ -55,23 +55,39 @@
   flex:none;height:26px;min-height:0;width:26px;display:grid;place-items:center;padding:0;background:none;color:inherit;border:0
 }
 .ink-window .shelf-space .books-toolbar{
-  flex-wrap:wrap;gap:5px 16px;align-items:center;min-height:44px;padding-bottom:7px;margin:0;
-  border-bottom:1px solid var(--ui-line)
+  flex-wrap:wrap;gap:6px 14px;align-items:center;min-height:36px;padding:0;margin:0;border:0
 }
 .ink-window .shelf-space .books-toolbar .books-filters{
-  flex:0 1 auto;margin-left:auto;justify-content:flex-end;font-size:.95em;gap:4px
+  flex:0 1 auto;min-width:0;margin-left:auto;justify-content:flex-end;font-size:.95em;gap:4px
 }
-.shelf-scopes{display:flex;align-items:center;margin-left:-6px;gap:clamp(6px,1vw,18px);flex-wrap:wrap}
+.shelf-scopes{display:flex;align-self:stretch;align-items:stretch;margin-left:-6px;gap:clamp(6px,1.3vw,22px);flex:none}
 .shelf-scopes button{
-  display:inline-flex;align-items:center;gap:5px;padding:0 6px;min-height:34px;white-space:nowrap;
-  color:var(--ui-muted);background:transparent;border:0;box-shadow:none;font:inherit
+  position:relative;display:inline-flex;align-items:center;padding:0 6px;min-height:34px;white-space:nowrap;
+  color:var(--ui-muted);background:transparent;border:0;box-shadow:none;font:inherit;font-weight:500
 }
-.shelf-scopes button:is(:hover,:focus-visible){color:var(--ui-ink);background:var(--ui-hover)}
-.shelf-scopes button:is([aria-pressed=true],[aria-expanded=true]){font-weight:600;color:var(--ui-accent)}
-.shelf-scopes button[aria-pressed=true]{position:relative}
-.shelf-scopes button[aria-pressed=true]::after{content:"";position:absolute;bottom:0;inset-inline:6px;height:2px;background:currentColor}
-.shelf-scopes .shelf-folders-toggle svg{width:14px;height:14px;color:var(--ui-muted)}
-.shelf-folders-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.shelf-scopes button:is(:hover,:focus-visible){color:var(--ui-accent)}
+.shelf-scopes button[aria-pressed=true]{font-weight:600;color:var(--ui-accent)}
+.shelf-scopes button[aria-pressed=true]::after{content:"";position:absolute;bottom:-1px;inset-inline:6px;height:2px;background:currentColor}
+.shelf-heading-main:not(.has-location) .shelf-scopes button:first-child{font:700 1.23em/1.5 var(--ink-serif);letter-spacing:.02em}
+.shelf-space .shelf-folders{display:flex;align-items:center;gap:8px;min-width:116px;flex:1}
+.shelf-space .shelf-folders button{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;min-height:31px;
+  padding:0 10px;color:var(--ui-muted);background:none;border:1px solid transparent;font-size:.95em
+}
+.shelf-space .shelf-folders .shelf-folders-toggle{flex:none;padding-inline:6px;color:var(--ui-ink)}
+.shelf-space .shelf-folders-toggle svg{width:15px;height:15px}
+.shelf-space .shelf-folders-toggle svg:last-child{width:13px;height:13px;color:var(--ui-muted)}
+.shelf-space .shelf-folders-toggle[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.shelf-space .shelf-categories-strip{container:quick-categories / inline-size;display:flex;flex:1;gap:6px;min-width:0}
+.shelf-space .shelf-categories-strip button{
+  display:block;max-width:7.25em;overflow:hidden;text-overflow:ellipsis;background:var(--ui-surface)
+}
+.shelf-space .shelf-folders button:is(:hover,:focus-visible){background:var(--ui-hover);color:var(--ui-ink)}
+.shelf-space .shelf-folders button:is([aria-pressed=true],[aria-expanded=true]){background:var(--chosen);color:var(--ui-accent);font-weight:600}
+@container quick-categories (max-width:505px){.shelf-space .shelf-categories-strip button:nth-child(n+5){display:none}}
+@container quick-categories (max-width:405px){.shelf-space .shelf-categories-strip button:nth-child(n+4){display:none}}
+@container quick-categories (max-width:302px){.shelf-space .shelf-categories-strip button:nth-child(n+3){display:none}}
+@container quick-categories (max-width:195px){.shelf-space .shelf-categories-strip button{display:none}}
 .ink-window .shelf-space .shelf-modes{padding:0;gap:1px;background:transparent}
 .ink-window .shelf-space .shelf-modes button{padding-inline:8px;height:32px}
 .ink-window .shelf-space .shelf-modes button[aria-pressed=true]{color:var(--ui-accent);background:var(--chosen);box-shadow:none}
@@ -257,10 +273,10 @@
 .shelf-ghost span{overflow:hidden;text-overflow:ellipsis}
 .shelf-space .shelf-thumb{width:30px;height:43px;flex:none;box-shadow:0 1px 3px #14211920;border-radius:3px}
 
-/* 宫格的书名和阅读位置各占一行，进度线不挤占文字。图库只在操作时浮出书目。 */
+/* 宫格的书名和作者各占一行，进度线不挤占文字。图库只在操作时浮出书目。 */
 .ink-window .books-space.shelf-space .books-grid{
   display:grid;grid-template-columns:repeat(var(--shelf-columns),minmax(0,1fr));
-  gap:clamp(24px,3.6vh,36px) var(--shelf-gap);padding:var(--shelf-lead) 10px 34px 2px;
+  gap:clamp(26px,4.2vh,42px) var(--shelf-gap);padding:var(--shelf-lead) 10px 34px 2px;
   justify-items:center;align-content:start;scrollbar-width:thin;scrollbar-gutter:auto
 }
 .ink-window .books-grid .books-item{
@@ -289,7 +305,7 @@
 .shelf-source-chip{
   position:absolute;left:7px;bottom:8px;max-width:calc(100% - 14px);padding:3px 7px;
   color:var(--ui-ink);font-weight:500;font-size:11px;line-height:16px;
-  background:color-mix(in srgb,var(--ui-control) 97%,transparent);border-radius:4px;overflow:hidden;
+  background:var(--ui-control);border-radius:4px;overflow:hidden;
   box-shadow:0 0 0 1px color-mix(in srgb,var(--ui-ink) 11%,transparent);
   text-overflow:ellipsis;white-space:nowrap;pointer-events:none
 }
@@ -300,7 +316,7 @@
 .shelf-cover-caption{
   inset:auto 0 0;display:flex;align-items:center;
   padding:8px 9px 55px;color:var(--ui-ink);
-  background:color-mix(in srgb,var(--ui-control) 97%,transparent);
+  background:var(--ui-control);border-top:1px solid var(--ui-line);
   font:600 calc(14px * var(--font-scale,1))/1.4 var(--ink-serif)
 }
 .shelf-cover-caption>span{
@@ -476,42 +492,48 @@
   .ink-window .books-grid[data-view=rows] .books-trash-card .books-restore{grid-area:2/3/4/4}
   .shelf-space .shelf-list .shelf-thumb{width:27px;height:39px}
 }
-@container shelf (max-width:1090px){
+@container shelf (max-width:1220px){
   .ink-window .shelf-space .shelf-modes button>span{display:none}
   .ink-window .shelf-space .shelf-modes button{width:32px;min-width:0;gap:0;padding:0}
+}
+@container shelf (max-width:1020px){
   .shelf-space .shelf-scopes{gap:7px}
+  .shelf-space .shelf-quick-search kbd{display:none}
+  .ink-window .shelf-space .shelf-quick-search{width:clamp(149px,17vw,182px)}
+  .ink-window .shelf-space .books-toolbar{column-gap:6px}
+  .ink-window .shelf-space .shelf-heading-main{gap:10px}
 }
 @container shelf (max-width:862px){
   .shelf-space .shelf-scopes{gap:3px;font-size:13px}
   .shelf-space .shelf-scopes button{padding-inline:5px}
-  .ink-window .shelf-space .books-toolbar{column-gap:5px}
   .ink-window .shelf-space .books-toolbar>.books-filters{gap:1px}
   .ink-window .shelf-space .shelf-sort::after{display:none}
   .ink-window .shelf-space .shelf-filter>button{padding-inline:4px}
   .ink-window .shelf-space .shelf-view-picker{gap:0}
   .ink-window .shelf-space .shelf-cols .app-select{width:68px}
+  .shelf-space .shelf-heading-main.has-location .shelf-total{display:none}
+  .ink-window .shelf-space .shelf-folders-toggle svg:first-child{display:none}
+  .shelf-space .shelf-folders{min-width:98px}
 }
 @container shelf (max-width:740px){
-  .ink-window .shelf-space .books-toolbar .books-filters{max-width:100%;flex-wrap:wrap;row-gap:3px}
+  .ink-window .shelf-space .books-toolbar .books-filters{max-width:100%;row-gap:3px}
   .ink-window .shelf-space .shelf-sort .app-select{width:90px}
-  .ink-window .shelf-space .shelf-scopes{margin-right:auto;gap:2px}
+  .ink-window .shelf-space .shelf-scopes{gap:2px}
   .ink-window .shelf-space .shelf-scopes button{padding-inline:4px}
   .ink-window .shelf-space .books-layout{gap:14px}
+  .ink-window .shelf-space .shelf-total{display:none}
+  .ink-window .shelf-space .shelf-folders{min-width:34px;gap:0}
+  .ink-window .shelf-space .shelf-folders-toggle svg:first-child{display:block}
+  .ink-window .shelf-space .shelf-folders-toggle span{position:absolute;width:1px;overflow:hidden;clip-path:inset(50%)}
+  .ink-window .shelf-space .books-heading .books-action:not(.private-toggle) svg{display:none}
 }
 @media(max-height:680px),(max-width:1020px){
-  .ink-window .books-space.shelf-space{--shelf-lead:16px;gap:4px}
-  .ink-window .shelf-space .books-heading{
-    grid-template-columns:minmax(0,1fr) clamp(156px,23vw,280px) auto auto;
-    grid-template-rows:max(56px,var(--folio-bar));grid-template-areas:"name search tools import";gap:12px
-  }
-  .ink-window .shelf-space .books-heading::before{display:none}
+  .ink-window .books-space.shelf-space{--shelf-lead:14px;gap:6px}
+  .ink-window .shelf-space .books-heading{gap:10px;min-height:48px}
   .ink-window .shelf-space .shelf-heading-main{gap:9px}
-  .ink-window .shelf-space .books-toolbar{min-height:38px;padding-bottom:5px}
   .ink-window .shelf-space .books-heading-actions{gap:4px}
-  .ink-window .shelf-space .books-heading .shelf-quick-search{width:100%;gap:7px;font-size:.94em}
-  .shelf-space .shelf-quick-search kbd{display:none}
-  .ink-window .shelf-space .books-heading h1{font-size:calc(24px * var(--font-scale,1))}
-  .ink-window .shelf-space .books-heading .books-action{min-width:0;gap:5px;padding-inline:10px}
+  .ink-window .shelf-space .books-heading h1{font-size:calc(18px * var(--font-scale,1))}
+  .ink-window .shelf-space .books-heading .books-action:not(.private-toggle){min-width:0;gap:5px;padding-inline:10px}
   .ink-window .shelf-space .books-grid[data-view=grid]{row-gap:22px}
   .ink-window .shelf-space .books-footer{font-size:12px;min-height:33px}
   .ink-window .shelf-space .books-batch-toolbar{gap:5px}
@@ -522,13 +544,11 @@
   .ink-window .shelf-space .books-heading .books-action{font-size:13px}
   .ink-window .shelf-space .books-heading{gap:8px}
   .ink-window .shelf-space .shelf-heading-main{gap:7px}
-  .ink-window .shelf-space .books-heading h1{font-size:calc(22px * var(--font-scale,1))}
 }
 @media(max-width:760px){
   .ink-window .books-space.shelf-space{--shelf-gutter:16px}
-  .ink-window .shelf-space .books-heading{grid-template-columns:minmax(0,1fr) minmax(98px,24%) auto auto}
   .ink-window .shelf-space .shelf-period{display:none}
-  .ink-window .shelf-space .books-heading .books-action{padding-inline:7px}
+  .ink-window .shelf-space .books-heading .books-action:not(.private-toggle){padding-inline:7px}
 }
 
 .shelf-space .shelf-no-results{gap:10px;color:var(--ui-muted);text-align:center;justify-content:safe center;line-height:1.65}

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
-import {ArrowLeft,Bookmark,BookmarkCheck,BookmarkPlus,Check,CornerUpLeft,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Clock3,Download,Highlighter,List,Maximize,MessageCircle,Minimize,MousePointer2,Search,Settings2,Unplug,X} from 'lucide-vue-next'
+import {ArrowLeft,ArrowLeftRight,Bookmark,BookmarkCheck,BookmarkPlus,Check,CornerUpLeft,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Clock3,Download,Highlighter,List,Maximize,MessageCircle,Minimize,MousePointer2,Search,Settings2,Unplug,X} from 'lucide-vue-next'
 import {locatePassage,novelPath,passage} from '../online'
 import {api,ApiError,native} from '../api'
+import {curtainOpen} from '../privacy'
 import type {PdfLocation,ReaderPosition,ReaderSelection} from '../pdf_reader'
 import {alignImage,bookmarkAt,visibleImage} from '../epub_bookmarks'
 import type {ImageAnchor,BookChapter,BookDetail,BookPosition,BookAnnotation,BookFont,BookGroup,BookMark,BookSelection,ChapterContent,Passage,ReaderSettings} from '../book_types'
@@ -24,7 +25,7 @@ import '../reader-navigation.css'
 import '../reader-options.css'
 
 const props=defineProps<{bookId:string;backLabel?:string;generation:string;groups?:BookGroup[];initialSourcePage?:number;initialSourceChapter?:string;initialSourceFragment?:string;initialSourceOffset?:number;initialAnnotation?:BookAnnotation;initialImage?:ImageAnchor;initialAssistantIntent?:'question'|'outline'|'draft';assistantBeforeClose?:()=>Promise<void>}>()
-const emit=defineEmits<{back:[];changed:[];'open-material':[id:string,book?:BookDetail]}>()
+const emit=defineEmits<{back:[];switchSource:[];changed:[];'open-material':[id:string,book?:BookDetail]}>()
 const online=props.bookId.startsWith('web-')
 const highlights=CSS.highlights as HighlightRegistry & Pick<Map<string,Highlight>,'set'|'delete'>
 const book=ref<BookDetail|null>(null),content=ref<ChapterContent|null>(null),chapter=ref(0),page=ref(1),pdfState=reactive<ReaderPosition>({page:1,zoom:1,scroll:0})
@@ -71,7 +72,7 @@ const pendingFontChoice=ref<string|null>(null)
 const scopeBusy=ref(false)
 let fontChoiceVersion=0
 function cancelPendingFontChoice(){pendingFontChoice.value=null;return ++fontChoiceVersion}
-const pdfViewTarget=ref<HTMLElement>()
+const pdfViewTarget=ref<HTMLElement>(),pdfToolTarget=ref<HTMLElement>()
 const scroll=ref<HTMLElement>(),body=ref<HTMLElement>(),pdf=ref<InstanceType<typeof PdfReader>>(),selection=ref<BookSelection|null>(null)
 const readingSurface=ref<HTMLElement>(),selectionToolbar=ref<InstanceType<typeof ReaderSelectionActions>>(),selectionToolbarPosition=reactive({left:'8px',top:'8px'})
 
@@ -150,7 +151,7 @@ const leftPane=ref<HTMLElement>(),rightPane=ref<HTMLElement>()
 const panelTriggers:{left?:HTMLElement;right?:HTMLElement}={}
 let lastPanel:'left'|'right'='right'
 // 查阅只借用空白页边。调整排版独立留出预览区域，窄窗改为底栏。
-const panelSizes={left:308,settings:330,assistant:364}
+const panelSizes={left:308,settings:308,assistant:364}
 const panelGap=26,outerGap=0
 const availableWidth=computed(()=>readerWidth.value||window.innerWidth)
 const paperInset=computed(()=>settings.margin==='wide'?64:settings.margin==='compact'?24:44)
@@ -161,19 +162,24 @@ function reserveRight(panel:'assistant'|'settings'|null){
 }
 const singlePanel=computed(()=>availableWidth.value<1100||textGutter.value*2<leftReserve+reserveRight(right.value))
 const showLeft=computed(()=>!!left.value&&!(immersive.value&&singlePanel.value&&right.value))
+// 摘录贴近读者标注的右书边。需要并排查看助手或排版时，沿用双侧布局。
+const notesRight=computed(()=>immersive.value&&left.value==='notes'&&!right.value)
+const notesWidth=computed(()=>Math.min(364,Math.max(308,Math.round(availableWidth.value*.28))))
 const panelLayout=computed(()=>{
   if(!immersive.value||!showLeft.value&&!right.value)return {drawer:false,preview:false,shift:0}
   if(right.value==='settings'&&!showLeft.value)return {drawer:false,preview:true,shift:0}
   const gutter=textGutter.value,space=paperInset.value+8
-  const min=(showLeft.value?leftReserve:space)-gutter,max=gutter-(right.value?reserveRight(right.value):space)
+  const min=(showLeft.value&&!notesRight.value?leftReserve:space)-gutter
+  const max=gutter-(notesRight.value?notesWidth.value+outerGap+panelGap:right.value?reserveRight(right.value):space)
   // 以剩余可读区域为中心，避免版芯贴着单侧面板、另一侧却留下大块空白。
   if(min<=max)return {drawer:false,preview:false,shift:Math.round((min+max)/2)}
+  if(notesRight.value&&availableWidth.value-notesWidth.value>=460)return {drawer:false,preview:true,shift:0}
   return {drawer:true,preview:false,shift:0}
 })
 const drawerOpen=computed(()=>panelLayout.value.drawer)
 const panelStyle=computed(()=>({
   '--reader-shift':panelLayout.value.shift+'px','--reader-outer':outerGap+'px','--reader-inset':paperInset.value+'px',
-  '--reader-left-size':panelSizes.left+'px','--reader-settings-size':panelSizes.settings+'px',
+  '--reader-left-size':(notesRight.value?notesWidth.value:panelSizes.left)+'px','--reader-settings-size':panelSizes.settings+'px',
   '--reader-assistant-size':panelSizes.assistant+'px'
 }))
 function rememberPanelTrigger(side:'left'|'right'){
@@ -389,6 +395,19 @@ const showChapterHeading=computed(()=>{
   const title=normalize(content.value.title),first=normalize(heading?.textContent||'')
   return !(first&&first===title&&normalize(document.body.textContent||'').startsWith(first))
 })
+// 快捷入口沿用书刊字体和已有的系统字族标识，不要求授权扫描字体目录。
+const printFaces=[
+  {id:'default',label:'宋体',family:'"Songti SC",SimSun,STSong,serif'},
+  {id:'system:KaiTi',label:'楷体',family:'KaiTi,"楷体",serif'},
+  {id:'system:SimHei',label:'黑体',family:'SimHei,"黑体",sans-serif'},
+]
+const quickFonts=computed(()=>printFaces.filter(face=>face.id==='default'||!localFonts.value.length||
+  localFonts.value.some(font=>font.value===face.id)))
+function applyPrintFace(value:string){
+  if(scopeBusy.value)return
+  cancelPendingFontChoice()
+  settings.font=value
+}
 const readerFontOptions=computed(()=>{
   const installed=localFonts.value.map(({value,label})=>{
     const name=value==='default'?'SimSun':value.slice(7)
@@ -404,9 +423,9 @@ const readerFontOptions=computed(()=>{
   return [...installed,...fontList.value.map(font=>({value:font.id,label:font.name,description:'已导入字体'}))]
 })
 const fontStyle=computed(()=>localFonts.value.find(font=>font.value===settings.font)?.family||storedReaderSystemFont(settings.font)?.family||fontFamilies[settings.font]||'"Songti SC",SimSun,STSong,serif')
-const pageClass=computed(()=>['book-paper','theme-'+settings.theme,'margin-'+settings.margin,{'is-paged':settings.mode==='page','book-prose':book.value?.format==='txt'||online,'book-custom-style':settings.style==='custom','image-chapter':imageChapter.value,'reader-colors':book.value?.format==='epub'&&(palette.value.dark||!!settings.inkColor||!!settings.paperColor),'has-personal-alignment':settings.align!=='default'}])
-const contentStyle=computed(()=>({'--reader-font':fontStyle.value,'--reader-size':settings.fontSize+'px','--reader-line':settings.lineHeight,'--reader-width':settings.width+'px','--reader-letter':settings.letterSpacing+'px','--reader-paragraph':(settings.paragraphSpacing*settings.lineHeight)+'em','--reader-indent':settings.indent?'2em':'0','--reader-align':settings.align==='default'?'start':settings.align}))
-const currentPosition=reactive({chapter:0,offset:0,page:1,zoom:1,scroll:0,pdf_y:undefined as number|undefined})
+const pageClass=computed(()=>['book-paper','theme-'+settings.theme,'margin-'+settings.margin,'vertical-'+settings.verticalMargin,{'is-paged':settings.mode==='page','book-prose':book.value?.format==='txt'||online,'book-custom-style':settings.style==='custom','image-chapter':imageChapter.value,'reader-colors':book.value?.format==='epub'&&(palette.value.dark||!!settings.inkColor||!!settings.paperColor),'has-personal-alignment':settings.align!=='default'}])
+const contentStyle=computed(()=>({'--reader-font':fontStyle.value,'--reader-weight':settings.fontWeight,'--reader-size':settings.fontSize+'px','--reader-line':settings.lineHeight,'--reader-width':settings.width+'px','--reader-letter':settings.letterSpacing+'px','--reader-paragraph':(settings.paragraphSpacing*settings.lineHeight)+'em','--reader-indent':settings.indent?'2em':'0','--reader-align':settings.align==='default'?'start':settings.align}))
+const currentPosition=reactive({chapter:0,offset:0,page:1,zoom:1,scroll:0,pdf_x:undefined as number|undefined,pdf_y:undefined as number|undefined})
 const fullscreen=ref(false),bookmarkBusy=ref(false),sessionSeconds=ref(0),seekPreview=ref<number|null>(null)
 const currentImage=ref<ImageAnchor>()
 const bookmarkUnavailable=computed(()=>bookmarkBusy.value||chapterLoading.value||
@@ -421,7 +440,7 @@ function sampleImage(){
 }
 const currentBookmark=computed(()=>book.value?.bookmarks.find(mark=>
   bookmarkAt(mark,isPdf.value?page.value-1:chapter.value,isPdf.value?0:currentPosition.offset,currentImage.value)))
-const locationSaved=computed(()=>!!book.value&&book.value.state.chapter===currentPosition.chapter&&book.value.state.offset===currentPosition.offset&&book.value.state.scroll===currentPosition.scroll&&book.value.state.pdf_y===currentPosition.pdf_y)
+const locationSaved=computed(()=>!!book.value&&book.value.state.chapter===currentPosition.chapter&&book.value.state.offset===currentPosition.offset&&book.value.state.scroll===currentPosition.scroll&&book.value.state.page===currentPosition.page&&book.value.state.zoom===currentPosition.zoom&&book.value.state.pdf_x===currentPosition.pdf_x&&book.value.state.pdf_y===currentPosition.pdf_y)
 // 原书排版可能含隐藏的缩进字符。与保存位置相同，按渲染的文本节点计数。
 const chapterLength=ref(0)
 // 切章或切换原文排版时重算。滚动取首尾位置只需查当前文字节点，不必逐帧扫描整章。
@@ -561,7 +580,7 @@ function beginReading(){
   lastActivity=lastTick=Date.now()
 }
 const activeSeconds:number[]=[]
-type StateWrite={active_seconds?:number[];base_revision?:number;pdf_y?:number;chapter_id?:string;anchor?:Passage;generation:string;request_id:string;session_id:string;chapter:number;offset:number;chapter_length:number;page:number;zoom:number;scroll:number;duration_seconds:number}
+type StateWrite={active_seconds?:number[];base_revision?:number;pdf_x?:number;pdf_y?:number;chapter_id?:string;anchor?:Passage;generation:string;request_id:string;session_id:string;chapter:number;offset:number;chapter_length:number;page:number;zoom:number;scroll:number;duration_seconds:number}
 let pendingWrite:{payload:StateWrite;revision:number}|null=null
 const pendingKey=(generation=props.generation)=>`inkdesk.book-state-pending.v1:${encodeURIComponent(generation)}:${encodeURIComponent(props.bookId)}`
 const stateRequestId=()=>globalThis.crypto?.randomUUID?.()||('state-'+Date.now()+'-'+Math.random().toString(36).slice(2))
@@ -575,7 +594,7 @@ function clearPending(requestId:string,generation=props.generation){try{const ke
 type PositionConflict={current:BookPosition&{revision:number};pending:StateWrite;remaining:number;remainingActivity?:number[];pdf:boolean}
 const conflict=ref<PositionConflict|null>(null)
 function describePosition(position:BookPosition|StateWrite,pdf:boolean){
-  if(pdf)return '第 '+position.page+' 页，页内 '+(position.pdf_y===undefined?Math.round(position.scroll)+' 像素':Math.round(position.pdf_y*100)+'%')
+  if(pdf)return '第 '+position.page+' 页，页内 '+(position.pdf_y===undefined?Math.round(position.scroll)+' 像素':Math.round(position.pdf_y*100)+'%')+(position.pdf_x===undefined?'':'，横向中心 '+Math.round(position.pdf_x*100)+'%')
   const at=position.offset?'，偏移 '+position.offset+' 字符':position.scroll?'，章内 '+Math.round(position.scroll*100)+'%':'，章首'
   return '第 '+(position.chapter+1)+' 章'+at
 }
@@ -620,9 +639,9 @@ async function recoverPending(){
     if(!Number.isSafeInteger(remaining)||remaining<0)throw new Error()
     if(!stored||stored.generation!==props.generation||typeof stored.request_id!=='string'||!stored.request_id||typeof stored.session_id!=='string'||!stored.session_id||
       ![stored.chapter,stored.offset,stored.page,stored.zoom,stored.scroll,stored.chapter_length,stored.duration_seconds].every(Number.isFinite))throw new Error()
-    if(stored.pdf_y!==undefined&&(!Number.isFinite(stored.pdf_y)||stored.pdf_y<0||stored.pdf_y>1))throw new Error()
+    for(const at of [stored.pdf_x,stored.pdf_y])if(at!==undefined&&(!Number.isFinite(at)||at<0||at>1))throw new Error()
     // 只重放接口允许的写入字段，兼容早期错误快照中多出的只读 updated_at。
-    payload={generation:stored.generation,request_id:stored.request_id,session_id:stored.session_id,chapter:stored.chapter,...(online?{chapter_id:stored.chapter_id,anchor:stored.anchor}:{base_revision:stored.base_revision,pdf_y:stored.pdf_y,active_seconds:stored.active_seconds}),offset:stored.offset,page:stored.page,zoom:stored.zoom,scroll:stored.scroll,chapter_length:stored.chapter_length,duration_seconds:stored.duration_seconds}
+    payload={generation:stored.generation,request_id:stored.request_id,session_id:stored.session_id,chapter:stored.chapter,...(online?{chapter_id:stored.chapter_id,anchor:stored.anchor}:{base_revision:stored.base_revision,pdf_x:stored.pdf_x,pdf_y:stored.pdf_y,active_seconds:stored.active_seconds}),offset:stored.offset,page:stored.page,zoom:stored.zoom,scroll:stored.scroll,chapter_length:stored.chapter_length,duration_seconds:stored.duration_seconds}
   }catch{throw new Error('阅读记录恢复信息无效，已保留原记录，请检查后重试。')}
   // 单次接口最多计 60 秒。每次先持久化下一段，再提交，重启后仍由回执保证只计一次。
   while(true){
@@ -754,6 +773,8 @@ async function loadSettings(saved?:SettingsResponse){
   rawSettings.value={...(single?response.book_settings:value)}
   if(single)bookStyle.value=rawSettings.value
   Object.assign(settings,defaultReaderSettings,value||{})
+  if(![400,500,600,700].includes(settings.fontWeight))settings.fontWeight=400
+  if(!['compact','standard','wide'].includes(settings.verticalMargin))settings.verticalMargin='standard'
   // 未选过字体的新书优先使用本机思源宋体。已保存的宋体、系统字族和导入字体均按原标识加载。
   if(!value?.font&&localFonts.value.some(font=>font.value==='system:Noto Serif SC'))settings.font='system:Noto Serif SC'
   rememberStyle()
@@ -831,7 +852,7 @@ async function load(choice?:'saved'|'pending'){
     scope.value=saved.book_settings&&Object.keys(saved.book_settings).length?'book':'global'
     await loadSettings(saved)
     if(!active())return
-    Object.assign(currentPosition,{chapter:savedPosition.chapter,offset:savedPosition.offset,page:savedPosition.page,zoom:savedPosition.zoom,scroll:savedPosition.scroll,pdf_y:savedPosition.pdf_y})
+    Object.assign(currentPosition,{chapter:savedPosition.chapter,offset:savedPosition.offset,page:savedPosition.page,zoom:savedPosition.zoom,scroll:savedPosition.scroll,pdf_x:savedPosition.pdf_x,pdf_y:savedPosition.pdf_y})
     const requested=online&&props.initialSourceChapter?detail.chapters.find(c=>c.id===props.initialSourceChapter):undefined
     if(online&&props.initialSourceChapter&&!requested){
       error.value='当前书源目录已变化，请从目录重新选择章节。'
@@ -840,13 +861,15 @@ async function load(choice?:'saved'|'pending'){
     const target=requested?requested.index+1:props.initialSourcePage&&props.initialSourcePage>=1&&props.initialSourcePage<=detail.chapter_count?props.initialSourcePage:null
     chapter.value=target&&detail.format!=='pdf'?target-1:savedPosition.chapter||0
     page.value=target&&detail.format==='pdf'?target:savedPosition.page||1
-    Object.assign(pdfState,{page:page.value,updated_at:savedPosition.updated_at,zoom:savedPosition.zoom||1,scroll:target?0:savedPosition.scroll||0,pdf_y:target?undefined:savedPosition.pdf_y})
+    Object.assign(pdfState,{page:page.value,updated_at:savedPosition.updated_at,zoom:savedPosition.zoom||1,scroll:target?0:savedPosition.scroll||0,pdf_x:target?undefined:savedPosition.pdf_x,pdf_y:target?undefined:savedPosition.pdf_y})
     loading.value=false
     // PDF 只有在 PdfReader 绘制并定位成功后才发出 state。
     if(detail.format==='pdf'){
-      if(target&&(target!==savedPosition.page||savedPosition.scroll||props.initialAnnotation)){
+      // 书签跳到当前页页首也会改变横向观察点，要能返回之前放大的局部。
+      if(target&&(target!==savedPosition.page||savedPosition.scroll||props.initialAnnotation||
+        savedPosition.pdf_x!==undefined||savedPosition.pdf_y!==undefined)){
         initialPdfPlace={chapter:savedPosition.page-1,offset:0,top:0,scroll:savedPosition.scroll,
-          pdf:{page:savedPosition.page,zoom:savedPosition.zoom,scroll:savedPosition.scroll,pdf_y:savedPosition.pdf_y}}
+          pdf:{page:savedPosition.page,zoom:savedPosition.zoom,scroll:savedPosition.scroll,pdf_x:savedPosition.pdf_x,pdf_y:savedPosition.pdf_y}}
       }
       return
     }
@@ -878,6 +901,14 @@ async function load(choice?:'saved'|'pending'){
 }
 type ChapterLanding={scroll?:number;top?:number;anchor?:Passage;image?:ImageAnchor}
 const failedNavigation=ref<{index:number;offset:number;fraction?:number;place:ChapterLanding;message:string}|null>(null)
+// 打开时原句无法核对，当前画面只供查阅。停留、重排或直接退出均不覆盖旧锚点。
+const unconfirmed=ref(false)
+function adoptPosition(){
+  unconfirmed.value=false
+  positionRevision++
+  notice.value='已按当前位置继续阅读。'
+  void flush(false).catch(e=>{error.value=fail(e)})
+}
 async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=false,place:ChapterLanding={}){
   const {image,top=42,anchor}=place
   let savedScroll=place.scroll??0
@@ -915,13 +946,17 @@ async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=f
       sectionOffsets.value=positions
     }
     if(online&&savePrevious)notice.value=currentChapter.value?.missing?'正在查阅历史离线章节，当前目录的阅读进度不变。':''
+    let ambiguous=false
     if(online&&anchor){
       const match=locatePassage(response.text,anchor,offset)
-      if(match===undefined)notice.value='原站正文有变化，未能唯一匹配原句。请核对位置，原笔记仍保留。'
+      if(match===undefined){
+        ambiguous=true
+        notice.value='原站正文有变化，未能唯一匹配原句。请核对位置，原笔记仍保留。'
+      }
       else if(match!==offset){offset=match;notice.value='原站正文有变化，已按原句恢复阅读位置。'}
     }
     if(fraction===undefined&&offset>length){
-      offset=0;savedScroll=0
+      offset=0;savedScroll=0;ambiguous=true
       notice.value='记录位置已超出本章范围，已回到章首，请重新定位。'
     }
     // 全图、空白章节没有可用的文字锚点，scroll 保存章内比例。文字章沿用字符偏移。
@@ -930,6 +965,8 @@ async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=f
     const landing=offset<0||fraction===1||length>0&&target>=length?'end':target===0?'start':undefined
     if(!body.value||!scroll.value)throw new Error('阅读区域尚未就绪，请重新打开章节。')
     restoreAnchor({offset:landing==='end'?length:Math.min(length,Math.max(0,target)),top,image},landing)
+    unconfirmed.value=online&&!savePrevious&&ambiguous
+    if(unconfirmed.value)notice.value=''
     boundaryDirection=0;keyBoundaryDirection=0;lastChapterInputAt=Date.now()
     return true
   }catch(e){
@@ -1217,7 +1254,7 @@ function pdfPosition(value:ReaderPosition){
   if(initialPdfPlace){rememberPlace(initialPdfPlace);initialPdfPlace=undefined}
   void reportOpened()
   Object.assign(pdfState,value);page.value=value.page
-  Object.assign(currentPosition,{page:value.page,zoom:value.zoom,scroll:value.scroll,pdf_y:value.pdf_y})
+  Object.assign(currentPosition,{page:value.page,zoom:value.zoom,scroll:value.scroll,pdf_x:value.pdf_x,pdf_y:value.pdf_y})
   positionRevision++;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{void flush(false).catch(e=>{error.value=fail(e)})},900)
 }
 function dismissFinish(){
@@ -1282,8 +1319,9 @@ function positionSelectionToolbar(){
   const first=rects[0],last=rects.at(-1)!,width=panel.offsetWidth,height=panel.offsetHeight
   const minTop=paper.top-surface.top+8,maxTop=Math.max(minTop,paper.bottom-surface.top-height-8)
   const above=first.top-surface.top-height-8,below=last.bottom-surface.top+8
-  const minX=Math.max(8,(leftPane.value?.getBoundingClientRect().right??surface.left)-surface.left+8)
-  const rightBox=rightPane.value?.getBoundingClientRect()
+  const navBox=leftPane.value?.getBoundingClientRect()
+  const minX=navBox&&!notesRight.value?Math.max(8,navBox.right-surface.left+8):8
+  const rightBox=notesRight.value?navBox:rightPane.value?.getBoundingClientRect()
   const limit=rightBox&&rightBox.top<paper.bottom&&rightBox.bottom>paper.top?rightBox.left:surface.right
   const maxX=Math.min(surface.right,limit)-surface.left-width-8
   selectionToolbarPosition.left=Math.max(minX,Math.min((first.left+first.right)/2-surface.left-width/2,maxX))+'px'
@@ -1321,7 +1359,7 @@ async function flush(checkClosing=true){
   if(checkClosing&&searchBusy.value&&!searchId.value)throw new Error('正在启动搜索，请稍候再离开。')
   if(checkClosing&&searchBusy.value&&searchId.value)await cancelSearch()
   await saveSettings()
-  if(!positionReady||conflict.value||(imageChapter.value&&!hasImagePosition))return
+  if(!positionReady||unconfirmed.value||conflict.value||(imageChapter.value&&!hasImagePosition))return
   if(writing){await writing;if(positionRevision!==savedRevision||pendingSeconds)await flush(checkClosing);return}
   if(!book.value||online&&!content.value||!pendingWrite&&positionRevision===savedRevision&&!pendingSeconds)return
   if(!pendingWrite){
@@ -1367,6 +1405,17 @@ async function reviewConflict(){
   }catch(e){error.value=fail(e)}
 }
 async function goBack(){try{await flush();await setReaderFullscreen(false);emit('back')}catch(e){error.value=fail(e)}}
+const switchingSource=ref(false)
+async function requestSourceChange(){
+  if(!online||switchingSource.value||loading.value||moving.value||chapterLoading.value)return
+  switchingSource.value=true
+  try{
+    await flush()
+    await setReaderFullscreen(false)
+    if(!disposed)emit('switchSource')
+  }catch(e){error.value=fail(e)}
+  finally{switchingSource.value=false}
+}
 async function goTo(index:number,offset=0,fraction?:number,place:ChapterLanding={}){
   if(!book.value||loading.value||conflict.value||index<0||index>=book.value.chapters.length)return false
   if(scopeBusy.value){notice.value='正在调整排版，请稍后再跳转。';return false}
@@ -2071,12 +2120,16 @@ watch(scroll,element=>{
   })
   resizeObserver.observe(element,{box:'border-box'})
 })
+watch(curtainOpen,hidden=>{
+  lastTick=Date.now()
+  if(!hidden)lastActivity=lastTick
+},{flush:'sync'})
 watch([canReadChapter,titleOnly],()=>{lastTick=Date.now()},{flush:'sync'})
 let activeRemainderMs=0
 function activityTick(){
   if(readerExtras.clock)clockTime.value=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
   const now=Date.now()
-  if(positionReady&&canReadChapter.value&&!titleOnly.value&&!loading.value&&!chapterLoading.value&&(!isPdf.value||pdfReadable.value)&&document.visibilityState==='visible'&&document.hasFocus()&&now-lastActivity<60000){
+  if(!curtainOpen.value&&!unconfirmed.value&&positionReady&&canReadChapter.value&&!titleOnly.value&&!loading.value&&!chapterLoading.value&&(!isPdf.value||pdfReadable.value)&&document.visibilityState==='visible'&&document.hasFocus()&&now-lastActivity<60000){
     activeRemainderMs+=Math.max(0,Math.min(10000,now-lastTick))
     const elapsed=Math.floor(activeRemainderMs/1000)
     activeRemainderMs-=elapsed*1000;pendingSeconds+=elapsed;sessionSeconds.value+=elapsed
@@ -2109,12 +2162,15 @@ defineExpose({flush,jump})
 </script>
 
 <template>
-<section class="book-reader" :class="[{'book-immersive':immersive,'reader-preview':panelLayout.preview,'reader-night':immersive&&palette.dark,'reader-day':immersive&&!palette.dark,'reader-pdf':isPdf,'tools-open':toolsOpen,'panel-open':panelOpen,'drawer-open':drawerOpen,'reader-flat-paper':!settings.paperShadow,'reader-dimmed':settings.brightness<100},'reader-theme-'+settings.theme]" :style="{...(isPdf?{}:{...themeStyle,...panelStyle}),'--reader-width':settings.width+'px','--top-tools-height':topToolsHeight+'px','--bottom-tools-height':bottomToolsHeight+'px'}" @mouseup="selectionChanged" @pointermove="trackToolEdge" @pointerleave="pointerAtTools=false" @keydown.capture="revealKeyboardTools">
+<section class="book-reader" :class="[{'book-immersive':immersive,'reader-preview':panelLayout.preview&&!notesRight,'reader-note-preview':panelLayout.preview&&notesRight,'reader-night':immersive&&palette.dark,'reader-day':immersive&&!palette.dark,'reader-pdf':isPdf,'tools-open':toolsOpen,'panel-open':panelOpen,'drawer-open':drawerOpen,'reader-flat-paper':!settings.paperShadow,'reader-dimmed':settings.brightness<100},'reader-theme-'+settings.theme]" :style="{...(isPdf?{}:{...themeStyle,...panelStyle}),'--reader-width':settings.width+'px','--top-tools-height':topToolsHeight+'px','--bottom-tools-height':bottomToolsHeight+'px'}" @mouseup="selectionChanged" @pointermove="trackToolEdge" @pointerleave="pointerAtTools=false" @keydown.capture="revealKeyboardTools">
   <header ref="topTools" class="book-reader-toolbar" data-tauri-drag-region>
     <div class="book-reader-identity">
-      <button class="book-tool" :title="backLabel||'返回书架'" :aria-label="backLabel||'返回书架'" @click="goBack"><ArrowLeft/><span v-if="!immersive">{{backLabel||'返回书架'}}</span></button>
+      <button class="book-tool" :title="backLabel||'返回书架'" :aria-label="backLabel||'返回书架'" @click="goBack"><ArrowLeft/><span :class="{'book-back-word':immersive}">{{immersive?'返回':backLabel||'返回书架'}}</span></button>
       <template v-if="immersive">
-        <strong class="book-toolbar-title" :title="book?.title">{{book?.title}}<template v-if="online"> · {{book?.source_name}}</template></strong>
+        <span class="book-toolbar-separator" aria-hidden="true"/>
+        <strong class="book-toolbar-title" :title="book?.title">{{book?.title?.startsWith('《')?book.title:'《'+book?.title+'》'}}<template v-if="online"> · {{book?.source_name}}</template></strong>
+        <span v-if="shownTitle&&shownTitle!==book?.title" class="book-toolbar-chapter" :title="shownTitle">{{shownTitle}}</span>
+        <button v-if="online&&book&&!loading" :disabled="switchingSource||moving||chapterLoading" class="book-tool" title="换源 · 保留当前阅读位置" aria-label="换源" @click="requestSourceChange"><ArrowLeftRight/></button>
         <button v-if="online&&book?.allow_download&&book.source_enabled&&!currentChapter?.missing&&!currentChapter?.downloaded" :disabled="addingChapter||chapterLoading" class="book-tool" title="下载当前章节" aria-label="下载当前章节" @click="downloadCurrent"><Download/></button>
         <button class="book-tool" :class="{active:currentBookmark}" :disabled="bookmarkUnavailable" :title="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-label="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-pressed="!!currentBookmark" @click="addBookmark"><component :is="currentBookmark?BookmarkCheck:BookmarkPlus"/></button>
         <button class="book-tool" :title="fullscreen?'退出全屏':'全屏阅读'" :aria-label="fullscreen?'退出全屏':'全屏阅读'" :aria-pressed="fullscreen" @click="toggleFullscreen"><component :is="fullscreen?Minimize:Maximize"/></button>
@@ -2126,11 +2182,12 @@ defineExpose({flush,jump})
       <button v-if="previousPlaces.length" class="book-tool" :title="backTitle" aria-label="返回原阅读位置" :disabled="moving||chapterLoading" @click="revisit()"><CornerUpLeft/><span>{{searchOrigin?'上一处':'返回原处'}}</span></button>
       <button v-if="nextPlaces.length" class="book-tool" title="前进（Alt + →）" aria-label="前进" :disabled="moving" @click="revisit(false)"><ChevronRight/></button>
     </nav>
+    <div v-if="isPdf" ref="pdfToolTarget" class="book-pdf-dock"/>
     <nav v-if="book&&!loading" class="book-reader-tools book-quick-nav" aria-label="书籍工具">
       <button v-if="isPdf" class="book-tool" :class="{active:currentBookmark}" :disabled="bookmarkUnavailable" :title="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-label="currentBookmark?'当前位置已有书签':'添加当前位置书签'" :aria-pressed="!!currentBookmark" @click="addBookmark"><component :is="currentBookmark?BookmarkCheck:BookmarkPlus"/></button>
       <button v-if="offerFinish&&toolsOpen" class="book-tool active book-finish-trigger" title="已到末尾，标为已读" aria-label="标为已读" @click="finishDialog?.showModal()"><Check/>标为已读</button>
       <button v-for="tab in navigationTabs" :key="tab.key" class="book-tool" :class="{active:showLeft&&left===tab.key}" :aria-expanded="showLeft&&left===tab.key" :aria-label="tab.label" :title="tab.label" @click="setLeft(tab.key)">
-        <component :is="tab.icon"/><span v-if="tab.key==='toc'||isPdf&&tab.key!=='sessions'">{{tab.key==='notes'?'摘录':tab.label}}</span>
+        <component :is="tab.icon"/><span v-if="tab.key==='toc'||tab.key==='bookmarks'||isPdf&&tab.key!=='sessions'" :class="{'quick-word':!isPdf&&tab.key==='bookmarks'}">{{tab.key==='notes'?'摘录':tab.label}}</span>
       </button>
       <button v-if="!isPdf" class="book-tool" :class="{active:showLeft&&left==='search'}" :aria-expanded="showLeft&&left==='search'" aria-label="搜索" :title="online?'搜索已下载章节':'全书搜索'" @click="setLeft('search')"><Search/></button>
     </nav>
@@ -2161,7 +2218,11 @@ defineExpose({flush,jump})
   <div v-if="error&&(content||loading||!book||isPdf||chapterLoading)" class="books-alert" role="alert"><span>{{error}}</span><button v-if="content&&failedNavigation?.message===error" :disabled="chapterLoading" @click="goTo(failedNavigation.index,failedNavigation.offset,failedNavigation.fraction,failedNavigation.place)">重试切章</button><button class="book-feedback-close" aria-label="关闭错误提示" title="关闭提示" @click="error=''"><X/></button></div>
   <div v-if="reselecting" class="book-reader-notice" role="status">心得已保留，重新选取原文后点击“用这段原文”。<button @click="returnToDraft">返回原心得</button></div>
   <div v-if="undoMark" class="book-reader-notice" role="status"><span>已移除书签</span><button :disabled="bookmarkBusy" @click="restoreBookmark">撤销</button><button class="book-feedback-close" aria-label="关闭撤销提示" :disabled="bookmarkBusy" @click="undoMark=undefined"><X/></button></div>
-  <div v-if="notice&&(!briefNotice||!toolsOpen)" :class="{'book-brief-status':briefNotice}" class="book-reader-notice book-status-float" role="status"><span>{{notice}}</span><button v-if="!briefNotice" class="book-feedback-close" aria-label="关闭提示" title="关闭提示" @click="notice=''"><X/></button></div>
+  <div v-if="unconfirmed" class="book-reader-notice book-status-float" role="status">
+    <span>原文有变化，无法确认上次位置。原进度已保留。</span>
+    <button @click="adoptPosition">从这里继续</button>
+  </div>
+  <div v-else-if="notice&&(!briefNotice||!toolsOpen)" :class="{'book-brief-status':briefNotice}" class="book-reader-notice book-status-float" role="status"><span>{{notice}}</span><button v-if="!briefNotice" class="book-feedback-close" aria-label="关闭提示" title="关闭提示" @click="notice=''"><X/></button></div>
   <div v-if="loading" class="books-empty book-reader-loading" role="status">正在打开书籍…</div>
   <div v-else-if="conflict&&!book" class="books-empty reading-choice" role="region" aria-label="核对阅读位置">
     <strong>从哪里继续阅读？</strong>
@@ -2176,7 +2237,7 @@ defineExpose({flush,jump})
   <div v-else-if="!book" class="books-empty"><strong>暂时无法打开书籍</strong><button @click="load()">重新打开</button></div>
   <main v-else-if="book" class="book-reader-main">
     <div v-if="drawerOpen" class="book-drawer-shade" aria-hidden="true" @click="dismissBackdrop"></div>
-    <aside v-if="showLeft" ref="leftPane" class="book-reader-sidebar book-reader-left" tabindex="-1" aria-label="书籍导航">
+    <aside v-if="showLeft" ref="leftPane" class="book-reader-sidebar book-reader-left" :class="{'book-notes-right':notesRight}" tabindex="-1" aria-label="书籍导航">
       <header class="book-nav-summary" :class="{'book-nav-compact':left!=='toc'}">
         <strong v-if="left==='search'" class="book-nav-caption">{{online?'搜索离线正文':'书中搜索'}}</strong>
         <template v-else-if="left==='toc'">
@@ -2237,8 +2298,8 @@ defineExpose({flush,jump})
           <div v-if="!matchingNotes.length" class="book-side-empty">{{noteQuery?'没有匹配的摘录。':'选中正文后，可直接摘录或写心得。'}}</div>
           <div v-for="item in matchingNotes" :key="item.id" class="book-side-entry book-note-entry">
             <button @click="jumpFromSidebar(item.chapter,item.offset,item)">
+              <strong>{{item.quote}}</strong><small v-if="item.body">{{item.body}}</small>
               <span class="book-note-source" :title="annotationSource(item)">{{annotationSource(item)}} · {{date(item.created_at,'date')}}</span>
-              <strong>{{item.quote}}</strong><small>{{item.body}}</small>
             </button>
             <button title="编辑心得" aria-label="编辑心得" @click="editNote(item)"><Highlighter/></button>
             <button title="删除摘录" aria-label="删除摘录" @click="requestDeleteNote(item)"><X/></button>
@@ -2298,7 +2359,7 @@ defineExpose({flush,jump})
         :title="backTitle" :disabled="moving||chapterLoading" @click="revisit()"><ArrowLeft/>返回原处</button>
     </aside>
     <div v-if="isPdf" class="book-pdf-host">
-      <PdfReader ref="pdf" :view-target="pdfViewTarget" :selected="selection" :fullscreen="fullscreen" @toggle-fullscreen="toggleFullscreen" :initial-annotation="initialAnnotation" @lookup="rememberPdf" :book-directory-open="showLeft&&left==='toc'" @toggle-book-directory="setLeft('toc')" :url="'/api/books/'+encodeURIComponent(book.id)+'/file'" :title="book.title" :initial-state="pdfState" @readable="setPdfReadable" @end-visible="endVisible=$event" @state="pdfPosition" @selection="pdfSelection" @reveal-quote="left==='notes'&&dismissPanel('left')" @anchor="rememberQuote"/>
+      <PdfReader ref="pdf" :view-target="pdfViewTarget" :tool-target="pdfToolTarget" :selected="selection" :fullscreen="fullscreen" @toggle-fullscreen="toggleFullscreen" :initial-annotation="initialAnnotation" @lookup="rememberPdf" :book-directory-open="showLeft&&left==='toc'" @toggle-book-directory="setLeft('toc')" :url="'/api/books/'+encodeURIComponent(book.id)+'/file'" :title="book.title" :initial-state="pdfState" @readable="setPdfReadable" @end-visible="endVisible=$event" @state="pdfPosition" @selection="pdfSelection" @reveal-quote="left==='notes'&&dismissPanel('left')" @anchor="rememberQuote"/>
       <ReaderSelectionActions v-if="selection" v-show="showSelectionActions" class="book-pdf-selection"
         :busy="annotationBusy" :online="online" :excess="extraCharacters" :reselecting="reselecting" :duplicate="!!existingQuote"
         @save="editNote(undefined,true)" @write="editNote()" @copy="copySelection" @clear="clearSelection" @explain="explainSelection"/>
@@ -2323,6 +2384,7 @@ defineExpose({flush,jump})
           <button v-if="!currentChapter?.missing||currentChapter?.downloaded" class="primary" @click="load()">重新打开章节</button>
           <div>
             <button v-if="online" @click="openCurrentChapter">从当前目录选择章节</button>
+            <button v-if="online" :disabled="switchingSource||moving" @click="requestSourceChange">尝试其他书源</button>
             <button v-else-if="book.chapters.length>1" @click="setLeft('toc')">选择其他章节</button>
             <button :aria-label="'关闭本书并'+(backLabel||'返回书架')" @click="goBack">{{backLabel||'返回书架'}}</button>
           </div>
@@ -2383,13 +2445,19 @@ defineExpose({flush,jump})
         @restore="restoreStyle" @reset="resetSettings" @follow="switchScope('book',{})">
         <template #font>
           <div class="book-setting-label"><label>阅读字体</label><button ref="fontImportButton" :disabled="fontBusy||scopeBusy" @click="importFont">导入字体</button></div>
+          <div v-if="quickFonts.length>1" class="books-segments reader-print-faces" role="group" aria-label="常用字体">
+            <button v-for="face in quickFonts" :key="face.id" type="button" :style="{fontFamily:face.family}" :disabled="scopeBusy"
+              :class="{active:settings.font===face.id}" :aria-pressed="settings.font===face.id"
+              :title="face.id==='default'||localFonts.length?face.label:face.label+' · 本机未安装时使用替代字体'"
+              @click="applyPrintFace(face.id)">{{face.label}}</button>
+          </div>
           <AppSelect :model-value="pendingFontChoice??settings.font" label="阅读字体" :options="readerFontOptions" :disabled="scopeBusy" searchable search-placeholder="搜索中文或英文字体名" count-label=" 种字体" @change="fontChanged"/>
           <small v-if="systemFontBusy" class="book-settings-help" role="status">正在读取本机字体…</small>
           <div v-if="systemFontError||!localFonts.length&&!systemFontBusy" class="book-system-font-status"><small class="book-settings-help" role="status">{{systemFontError||'读取本机字体后，可搜索和预览系统字族。'}}</small><button :disabled="systemFontBusy||scopeBusy" @click="loadSystemFonts(true)">{{systemFontError?'重新读取':'读取系统字体'}}</button></div>
           <div v-if="fontListFailed" class="book-system-font-status"><small class="book-settings-help" role="status">导入字体列表暂不可用。</small><button :disabled="fontBusy||scopeBusy" @click="rightPane?.focus({preventScroll:true});reloadFontList()">重读字体列表</button></div>
         </template>
         <template #sample>
-          <p class="book-font-sample" aria-label="阅读字体示例" :style="{fontFamily:fontStyle,lineHeight:settings.lineHeight,fontSize:settings.fontSize+'px',letterSpacing:settings.letterSpacing+'px'}">清风拂过书页。<br>《春晓》 · Aa 0123</p>
+          <p class="book-font-sample" aria-label="阅读字体示例" :style="{fontFamily:fontStyle,fontWeight:settings.fontWeight,lineHeight:settings.lineHeight,fontSize:settings.fontSize+'px',letterSpacing:settings.letterSpacing+'px'}">清风拂过书页。<br>《春晓》 · Aa 0123</p>
         </template>
         <template #display>
           <small class="book-settings-help">以下偏好适用于所有书籍。</small>
@@ -2452,7 +2520,7 @@ defineExpose({flush,jump})
     <p>删除后无法撤销。</p><p v-if="annotationError" role="alert">{{annotationError}}</p>
     <footer><button autofocus :disabled="annotationBusy" @click="removeNoteDialog?.close()">取消</button><button :disabled="annotationBusy" @click="deleteAnnotation">确认删除</button></footer>
   </dialog>
-  <dialog v-if="modal==='font-preview'&&fontPreview" ref="fontDialog" class="books-modal-backdrop book-font-preview-backdrop" aria-label="预览阅读字体" aria-modal="true" @cancel.prevent="cancelPreviewFont" @click.self="cancelPreviewFont" @keydown.stop><section class="books-modal books-edit-dialog book-font-preview"><header><div><h2>预览阅读字体</h2><p>{{fontPreview.name}} · 确认后应用到{{scope==='book'?'本书':'全部书籍'}}</p></div><button aria-label="关闭" @click="cancelPreviewFont"><X/></button></header><label><span class="book-font-preview-label"><span>预览文字</span><small>常规体 · {{settings.fontSize}} 像素</small></span><textarea ref="fontPreviewInput" v-model="fontSample" rows="4" :style="{fontFamily:fontFamilies[fontPreview.id],fontSize:settings.fontSize+'px',lineHeight:settings.lineHeight,letterSpacing:settings.letterSpacing+'px'}" aria-label="预览文字"></textarea></label><p class="book-font-preview-hint">当前仅预览效果，确认后才更新阅读字体。</p><footer><button @click="cancelPreviewFont">取消</button><button class="primary" :disabled="scopeBusy" @click="applyPreviewFont">应用字体</button></footer></section></dialog>
+  <dialog v-if="modal==='font-preview'&&fontPreview" ref="fontDialog" class="books-modal-backdrop book-font-preview-backdrop" aria-label="预览阅读字体" aria-modal="true" @cancel.prevent="cancelPreviewFont" @click.self="cancelPreviewFont" @keydown.stop><section class="books-modal books-edit-dialog book-font-preview"><header><div><h2>预览阅读字体</h2><p>{{fontPreview.name}} · 确认后应用到{{scope==='book'?'本书':'全部书籍'}}</p></div><button aria-label="关闭" @click="cancelPreviewFont"><X/></button></header><label><span class="book-font-preview-label"><span>预览文字</span><small>字重 {{settings.fontWeight}} · {{settings.fontSize}} 像素</small></span><textarea ref="fontPreviewInput" v-model="fontSample" rows="4" :style="{fontFamily:fontFamilies[fontPreview.id],fontWeight:settings.fontWeight,fontSize:settings.fontSize+'px',lineHeight:settings.lineHeight,letterSpacing:settings.letterSpacing+'px'}" aria-label="预览文字"></textarea></label><p class="book-font-preview-hint">当前仅预览效果，确认后才更新阅读字体。</p><footer><button @click="cancelPreviewFont">取消</button><button class="primary" :disabled="scopeBusy" @click="applyPreviewFont">应用字体</button></footer></section></dialog>
 </section>
 </template>
 

@@ -13,7 +13,9 @@ const props=defineProps<{
 const emit=defineEmits<{visit:[page:number]}>()
 
 // 每个预览保留相同的行高，横版、竖版与长页切换时，滚动条不会随异步绘制跳动。
-const rowHeight=154
+const maxWidth=ref(88)
+const maxHeight=computed(()=>Math.round(maxWidth.value*1.36))
+const rowHeight=computed(()=>maxHeight.value+42)
 const list=ref<HTMLElement>()
 const first=ref(1),last=ref(1),focused=ref(0)
 const visible=computed(()=>Array.from({length:last.value-first.value+1},(_,i)=>first.value+i))
@@ -44,15 +46,15 @@ let task:RenderTask|undefined
 function measure(){
   const el=list.value
   if(!el)return
-  first.value=Math.max(1,Math.floor(el.scrollTop/rowHeight))
-  last.value=Math.min(props.file.numPages,Math.ceil((el.scrollTop+el.clientHeight)/rowHeight)+1)
+  first.value=Math.max(1,Math.floor(el.scrollTop/rowHeight.value))
+  last.value=Math.min(props.file.numPages,Math.ceil((el.scrollTop+el.clientHeight)/rowHeight.value)+1)
 }
 function reveal(number:number,center=false){
   const el=list.value
   if(!el)return
-  const top=(number-1)*rowHeight,bottom=top+rowHeight+12
+  const top=(number-1)*rowHeight.value,bottom=top+rowHeight.value+12
   if(top<el.scrollTop||bottom>el.scrollTop+el.clientHeight){
-    el.scrollTop=center?top-(el.clientHeight-rowHeight-12)/2:top<el.scrollTop?top:bottom-el.clientHeight
+    el.scrollTop=center?top-(el.clientHeight-rowHeight.value-12)/2:top<el.scrollTop?top:bottom-el.clientHeight
   }
   measure()
 }
@@ -60,7 +62,7 @@ function followPage(){focused.value=0;reveal(props.page,true)}
 async function navigate(event:KeyboardEvent,number:number){
   const el=list.value
   if(!el||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return
-  const step=Math.max(1,Math.floor(el.clientHeight/rowHeight))
+  const step=Math.max(1,Math.floor(el.clientHeight/rowHeight.value))
   let next=number
   switch(event.key){
     case 'ArrowUp':next--;break
@@ -91,7 +93,7 @@ async function drawVisible(){
         if(disposed||props.paused)break
         if(!canvas.isConnected)continue
         const original=source.getViewport({scale:1})
-        const scale=Math.min(88/original.width,112/original.height)
+        const scale=Math.min(maxWidth.value/original.width,maxHeight.value/original.height)
         const viewport=source.getViewport({scale})
         const ratio=Math.min(2,window.devicePixelRatio||1)
         canvas.width=Math.max(1,Math.ceil(viewport.width*ratio))
@@ -109,10 +111,17 @@ async function drawVisible(){
 }
 
 watch(()=>props.page,followPage,{flush:'post'})
-watch([first,last,()=>props.paused],drawVisible,{flush:'post'})
+watch(maxWidth,()=>{if(!disposed&&list.value)reveal(props.page,true)},{flush:'post'})
+watch([first,last,maxWidth,()=>props.paused],drawVisible,{flush:'post'})
 onMounted(()=>{
   followPage()
-  observer=new ResizeObserver(measure)
+  observer=new ResizeObserver(()=>{
+    const el=list.value
+    if(!el||disposed)return
+    const width=Math.min(el.clientWidth-32,Math.floor(el.clientHeight*.22))
+    maxWidth.value=Math.max(72,Math.min(178,Math.floor(width/4)*4))
+    measure()
+  })
   if(list.value)observer.observe(list.value)
   void drawVisible()
 })
@@ -120,7 +129,7 @@ onBeforeUnmount(()=>{disposed=true;observer?.disconnect();task?.cancel()})
 </script>
 
 <template>
-  <nav ref="list" class="pdf-thumbnails" aria-label="文档缩略图" @scroll.passive="measure">
+  <nav ref="list" class="pdf-thumbnails" :style="{'--mini-height':maxHeight+'px'}" aria-label="文档缩略图" @scroll.passive="measure">
     <div :style="{height:file.numPages*rowHeight+'px'}">
       <button v-for="number in visible" :key="number" class="pdf-thumbnail" :data-page="number"
         :style="{top:(number-1)*rowHeight+'px',height:rowHeight+'px'}" :aria-current="number===page?'page':undefined"
@@ -129,7 +138,7 @@ onBeforeUnmount(()=>{disposed=true;observer?.disconnect();task?.cancel()})
         @keydown="navigate($event,number)" @click="emit('visit',number)">
         <span class="pdf-miniature">
           <span class="pdf-mini-sheet">
-            <canvas :data-page="number" aria-hidden="true"/>
+            <canvas :key="maxWidth" :data-page="number" aria-hidden="true"/>
             <FileText aria-hidden="true"/>
           </span>
         </span>
@@ -169,15 +178,15 @@ onBeforeUnmount(()=>{disposed=true;observer?.disconnect();task?.cancel()})
   background:color-mix(in srgb,var(--ui-accent) 3%,transparent); color:var(--ui-ink);
 }
 .pdf-thumbnails .pdf-thumbnail[aria-current] {
-  background:var(--chosen); color:var(--ui-accent); font-weight:600;
+  background:transparent; color:var(--ui-accent); font-weight:650;
 }
 .pdf-caption { display:flex; gap:4px; line-height:18px; max-width:100%; white-space:nowrap; }
 .pdf-caption-title { display:none; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 @container pdf-reader (min-width:960px) {
   .pdf-caption-title { display:block; }
 }
-.pdf-miniature { display:grid; place-items:center; height:112px; width:100%; }
-.pdf-miniature canvas { display:none; max-width:100%; max-height:112px; }
+.pdf-miniature { display:grid; place-items:center; height:var(--mini-height); width:100%; }
+.pdf-miniature canvas { display:none; max-width:100%; max-height:var(--mini-height); }
 .pdf-miniature canvas[data-state=ready] {
   display:block;
   background:white;
@@ -188,7 +197,7 @@ onBeforeUnmount(()=>{disposed=true;observer?.disconnect();task?.cancel()})
   outline:1px solid color-mix(in srgb,var(--ui-muted) 35%,transparent); outline-offset:1px;
 }
 .pdf-thumbnail[aria-current] .pdf-mini-sheet:has(canvas[data-state=ready]) {
-  outline:2px solid var(--ui-accent); outline-offset:1px;
+  outline:2px solid var(--ui-accent); outline-offset:2px;
 }
 .pdf-miniature canvas[data-state=ready] + svg { display:none; }
 .pdf-miniature svg { width:24px; height:24px; opacity:.65; }

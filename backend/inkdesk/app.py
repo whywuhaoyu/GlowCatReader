@@ -6,7 +6,7 @@ import mimetypes
 import os
 from pathlib import Path
 import threading
-from fastapi import FastAPI, Request
+from fastapi import Body, FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -45,18 +45,24 @@ def _local_app(lifespan=None):
                 return JSONResponse({'detail': '请使用 JSON 请求'}, status_code=415)
             if app.state.recovering:
                 return JSONResponse({'detail': '正在恢复数据，请稍后再试'}, status_code=409)
+        if (request.url.path in ('/', '/index.html') and request.headers.get('sec-fetch-dest') == 'document'
+                and hasattr(app.state, 'store')):
+            # 刷新页面也要核实本机尚未同步的隐私选择。探活请求不会暂停队列。
+            app.state.store.background_online = None
         response = await call_next(request)
         if request.url.path in ('/', '/index.html'):
             response.headers['Cache-Control'] = 'no-cache'
         return response
 
     def reading_request(request):
-        return request.url.path.startswith(('/api/novel-sources/', '/api/online-books/',
-                                            '/api/comics/sources/', '/api/comics/downloads/volumes/'))
+        return request.url.path.startswith(('/api/source-feeds', '/api/novel-sources/', '/api/online-books/',
+                                            '/api/comics/sources/', '/api/comics/downloads/volumes/', '/api/platforms/check'))
 
     @app.exception_handler(RequestValidationError)
     async def validation_failed(request, error):
         # 不回显第三方规则、表单中的凭据或带参数的链接。
+        if request.url.path.startswith('/api/preferences'):
+            return JSONResponse({'detail': '偏好参数无效，请重新核对。'}, status_code=422)
         if reading_request(request):
             return JSONResponse({'detail': '网络阅读参数无效，请检查来源、文件或操作内容。'}, status_code=422)
         return await request_validation_exception_handler(request, error)
@@ -81,16 +87,17 @@ def _local_app(lifespan=None):
 
 
 def _serve_frontend(app, frontend):
-    front = Path(frontend) if frontend else Path(__file__).parent / 'web'
-    if front.is_dir():
+    if frontend.is_dir():
         # WebView2 按模块加载 PDF.js，不能沿用系统对 .mjs 的下载类型。
         mimetypes.add_type('text/javascript', '.mjs')
-        app.mount('/', StaticFiles(directory=front, html=True), name='web')
+        app.mount('/', StaticFiles(directory=frontend, html=True), name='web')
     return app
 
 
 def create_app(root=None, frontend=None):
     location = Path(root or default_data_dir()).resolve()
+    frontend = Path(frontend) if frontend else Path(__file__).parent / 'web'
+    has_ui = (frontend / 'index.html').is_file()
     try:
         store = Store(location)
     except LibraryChoiceRequired:
@@ -104,6 +111,9 @@ def create_app(root=None, frontend=None):
     materials = Materials(store, None)
     books = Books(store, materials, jobs)
     from .comics import register_comics
+    from .source_policy import PRIVACY_KEY, read_privacy, valid_privacy
+    if has_ui:
+        store.background_online = None
     workbench = Workbench(store, materials, ai=ai, books=books)
 
     @asynccontextmanager
@@ -132,6 +142,8 @@ def create_app(root=None, frontend=None):
     from .online_routes import register as register_online
     online = register_online(app,store,comic_network)
     app.state.online_books = online
+    from .platform_checks import register as register_platform_checks
+    register_platform_checks(app,store)
 
     @app.get('/api/bootstrap')
     def bootstrap():
@@ -143,9 +155,16 @@ def create_app(root=None, frontend=None):
     def preferences_get():
         with store.read() as db:
             items, invalid = {}, []
-            for key, raw in db.execute('SELECT key,value FROM user_preferences'):
+            for key, raw in db.execute('SELECT key,CAST(value AS BLOB) FROM user_preferences'):
                 try:
-                    items[key] = json.loads(raw)
+                    if key == PRIVACY_KEY:
+                        value = read_privacy(raw)
+                        if value is None:
+                            invalid.append(key)
+                            continue
+                        items[key] = value
+                    else:
+                        items[key] = json.loads(raw)
                 except (ValueError, TypeError, RecursionError):
                     invalid.append(key)  # 原记录留在库内，不回显损坏的内容。
             return {'generation': store.meta(db, 'generation'), 'restored': bool(store.meta(db, 'preferences_restored')),
@@ -158,6 +177,12 @@ def create_app(root=None, frontend=None):
             for key, value in payload.items.items():
                 if not isinstance(key, str) or not key or len(key) > 120:
                     raise ValueError('偏好键名无效')
+                if key == PRIVACY_KEY:
+                    if not valid_privacy(value):
+                        raise ValueError('隐私偏好格式无效，未修改原记录。')
+                    row = db.execute('SELECT CAST(value AS BLOB) FROM user_preferences WHERE key=?', (key,)).fetchone()
+                    if row and read_privacy(row[0]) is None:
+                        raise ValueError('书库隐私偏好损坏，请重新加载后核对或重设。')
                 if value is None:
                     db.execute('DELETE FROM user_preferences WHERE key=?', (key,))
                 else:
@@ -169,6 +194,35 @@ def create_app(root=None, frontend=None):
                         'ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',
                         (key, encoded, stamp),
                     )
+        if PRIVACY_KEY in payload.items and store.background_online is not None:
+            store.background_online = not payload.items[PRIVACY_KEY].get('localOnly', False)
+        return {'ok': True}
+
+    @app.post('/api/preferences/confirm')
+    def confirm_privacy(generation: str = Body(min_length=1, max_length=100),
+                        local_only: bool = Body(alias='localOnly', strict=True)):
+        # 只恢复既有工作线程的取任务权限，不重建队列，不重启已在使用的下载。
+        with store.transaction(generation) as db:
+            row = db.execute('SELECT CAST(value AS BLOB) FROM user_preferences WHERE key=?', (PRIVACY_KEY,)).fetchone()
+            saved = read_privacy(row[0]) if row else {}
+            if saved is None or saved.get('localOnly', False) != local_only:
+                raise ValueError('隐私偏好尚未核实，请重新加载。')
+            store.background_online = not local_only
+        return {'ok': True}
+
+    @app.post('/api/preferences/privacy-reset')
+    def privacy_reset(generation: str = Body(min_length=1, max_length=100), confirmed: bool = Body(strict=True)):
+        if not confirmed:
+            raise ValueError('请先确认重设隐私偏好。')
+        with store.transaction(generation) as db:
+            row = db.execute('SELECT CAST(value AS BLOB),updated_at FROM user_preferences WHERE key=?',
+                             (PRIVACY_KEY,)).fetchone()
+            if not row or read_privacy(row[0]) is not None:
+                raise ValueError('隐私偏好状态已改变，请重新加载。')
+            # 先原样保全，二者在同一事务中提交。普通偏好接口不会读出这条记录。
+            store.set_meta(db, 'privacy_recovery:' + uid(), {'hex': row[0].hex(), 'updated_at': row[1]})
+            db.execute('UPDATE user_preferences SET value=?,updated_at=? WHERE key=?',
+                       (dumps({'localOnly': True}), now(), PRIVACY_KEY))
         return {'ok': True}
 
     @app.get('/api/ai/status', response_model=r.AiStatus)
@@ -203,6 +257,9 @@ def create_app(root=None, frontend=None):
     @app.post('/api/restore/commit', response_model=r.RestoreResult)
     def restore_commit(request: m.RestoreCommit):
         app.state.recovering = True
+        original, previous = store.directory, store.background_online
+        if has_ui:
+            store.background_online = None
         try:
             workbench.interrupt()
             workbench.bridge.disconnect()
@@ -211,6 +268,8 @@ def create_app(root=None, frontend=None):
                 comic_network.reconcile()
                 return result
         finally:
+            if has_ui and store.directory == original:
+                store.background_online = previous
             app.state.recovering = False
 
     @app.post('/api/shutdown', response_model=r.Ok)

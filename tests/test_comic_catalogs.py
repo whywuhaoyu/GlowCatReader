@@ -26,9 +26,15 @@ class CatalogTests(unittest.TestCase):
 
     def test_builtin_rules_keep_static_limits_and_imported_search(self):
         self.assertEqual(len(net.BUILTINS), len(net.BUILTIN_MAP))
+        # 仅限内置作者在发布页明确许可复制的原版。其他旧目录与导入规则仍按在线权限处理。
+        licences = {'turnoff': 'CC BY-NC-SA 4.0', 'ludicrital': 'CC0 1.0', 'nose-ears': 'CC BY-SA 3.0',
+                    'greysky': 'CC BY-SA 4.0', 'floraverse': 'CC BY-SA 4.0'}
+        self.assertEqual({s['id'] for s in comic_catalogs.CATALOGS if s['allow_download']}, set(licences))
         for src in comic_catalogs.CATALOGS:
             with self.subTest(key=src['id']):
-                self.assertFalse(src['allow_download'])
+                self.assertIs(src['allow_download'], src['id'] in licences)
+                if src['allow_download']:
+                    self.assertIn(licences[src['id']], src['note'])
                 self.assertNotIn(src['kind'], net.SERIES)
                 if src['kind'] == 'legado':
                     cleaned = source_rules.normalize(src['rules'], comic=True)

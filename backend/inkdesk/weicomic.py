@@ -1,4 +1,4 @@
-"""創意漫畫大亂鬥的公开连载及短篇。只读原站目录和按话提供的 XML 图页清单。"""
+"""創意漫畫大亂鬥的公开连载、短篇与四格。只读原站目录和按话提供的 XML 图页清单。"""
 import re
 from urllib.parse import urljoin
 
@@ -9,9 +9,10 @@ from .source_rules import document, field, image_url
 
 BASE = 'https://www.weicomic.com/'
 SERIES = re.compile(re.escape(BASE) + r'bookcase/([a-zA-Z0-9_-]+)\.htm')
-VIEWER = re.compile(re.escape(BASE) + r'comicview-(strcomic|shocomic)/([a-zA-Z0-9_-]+)/')
+VIEWER = re.compile(re.escape(BASE) + r'comicview-(strcomic|shocomic|4)/([a-zA-Z0-9_-]+)/')
 PAGE = re.compile(r'comic/(?:[a-z0-9_-]+/)+[a-z0-9_-][a-z0-9_.-]*\.(?:jpe?g|png|gif|webp)', re.I | re.ASCII)
 SHORT = ('c.html', 'cgirl.html')
+FOUR_PANEL = ('f.html',)
 
 
 def _link(base, href):
@@ -39,24 +40,37 @@ def _catalog(src, pages):
         loaded = True
         for card in root.cssselect('article.comic-card'):
             url = _link(BASE, field(card, 'a.card-cover@href'))
+            rating = 'unknown'
             if page == 'b.html':
                 if not SERIES.fullmatch(url):
                     continue
+                label = re.sub(r'\s+', '', field(card, '.card-footer'))
+                if label == '適合一般老少觀賞':
+                    rating = 'general'
+                elif label not in ('', '本漫畫為女性向作品'):
+                    # 连载页还会提示年龄、暴力或其他不适宜内容。未识别的新提示也留在原站。
+                    continue
             else:
                 viewer = VIEWER.fullmatch(url)
-                if not viewer or viewer[1] != 'shocomic':
+                four = page in FOUR_PANEL
+                if not viewer or viewer[1] != ('4' if four else 'shocomic'):
+                    continue
+                label = re.sub(r'\s+', '', field(card, '.card-warning'))
+                if label == '本漫畫適合一般老少觀賞':
+                    rating = 'general'
+                elif four or label:
                     continue
             title = field(card, '.card-title')
             author = re.sub(r'^作者\s*[:：]\s*', '', field(card, '.author'))
             if title and author:
-                yield net.entry(title, url, 'series', author=author[:160],
+                yield net.entry(title, url, 'series', author=author[:160], rating=rating,
                                 description=field(card, '.card-desc')[:3000])
 
 
 def search(src, query=''):
     query = query.strip().casefold()
     results = {}
-    for book in _catalog(src, ('b.html', *SHORT)):
+    for book in _catalog(src, ('b.html', *SHORT, *FOUR_PANEL)):
         if query in (book['title'] + ' ' + book['author'] + ' ' + src.get('name', '')).casefold():
             results.setdefault(book['url'], book)
     return list(results.values())
@@ -65,10 +79,10 @@ def search(src, query=''):
 def episodes(src, item):
     url = item['url']
     series, viewer = SERIES.fullmatch(url), VIEWER.fullmatch(url)
-    if not series and not (viewer and viewer[1] == 'shocomic'):
+    if not series and not (viewer and viewer[1] in ('shocomic', '4')):
         raise ValueError('创意漫画作品地址无效')
     # 入架接口只传标题和地址。以原站卡片恢复署名，丢弃已撤下的作品。
-    pages = ('b.html',) if series else SHORT
+    pages = ('b.html',) if series else FOUR_PANEL if viewer[1] == '4' else SHORT
     book = next((b for b in _catalog(src, pages) if b['url'] == url), None)
     if not book:
         raise ValueError('原站目录中未找到这部作品或作者署名')

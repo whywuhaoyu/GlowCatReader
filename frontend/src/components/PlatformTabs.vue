@@ -2,7 +2,7 @@
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {ArrowLeft,ArrowRight,ChevronLeft,ExternalLink,Plus,RotateCw,X} from 'lucide-vue-next'
 import {native} from '../api'
-import {activePlatform,currentPlatform as current,homeUrl,openExternal,openPlatform,platformHints,platformTabs} from '../platforms'
+import {activePlatform,currentPlatform as current,homeUrl,openExternal,openPlatform,platformHints,platformTabs,mayOpenSite} from '../platforms'
 const props=defineProps<{visible:boolean;comic:boolean;returnLabel?:string}>()
 const pane=ref<HTMLElement>(),strip=ref<HTMLElement>()
 const error=ref(''),hideError=ref('')
@@ -35,7 +35,11 @@ const labels:Record<string,string>={
   loading:'正在加载…',failed:'网页未能打开，请刷新或使用浏览器。',blocked:'已阻止站外跳转或弹窗，可在浏览器继续。',
   layout_failed:'标签窗口已失效，请重新打开或使用浏览器。',unavailable:'当前 WebView2 无法打开独立登录窗口，请使用浏览器。',download:'下载请在浏览器中完成。'
 }
-const live=computed(()=>props.visible&&!!current.value)
+const live=computed(()=>props.visible&&!!current.value&&mayOpenSite(current.value.site))
+// 入口被停用或分级收紧时，已打开的子窗口和标签也需要立即退出。
+watch(()=>platformTabs.value.filter(tab=>!mayOpenSite(tab.site)).map(tab=>tab.id),ids=>{
+  for(const id of ids)close(id)
+},{flush:'pre'})
 let off:(()=>void)|undefined
 let frame=0
 async function command(action:string,id=activePlatform.value,bounds?:number[]){

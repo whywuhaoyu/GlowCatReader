@@ -13,7 +13,7 @@ import BookShelfContents from './BookShelfContents.vue'
 type Tab='info'|'toc'|'sessions'|'bookmarks'|'notes'
 type Session={id:string;started_at:string;updated_at:string;duration_seconds:number}
 const props=defineProps<{book:Book;generation:string;groups:BookGroup[];categories:Category[];initialTab?:Tab}>()
-const emit=defineEmits<{close:[];open:[id:string,page?:number,offset?:number,mark?:BookAnnotation|BookMark];chapter:[id:string,entry:BookChapter];edit:[book:Book];'open-material':[id:string,book?:BookDetail]}>()
+const emit=defineEmits<{close:[];open:[id:string,page?:number,offset?:number,mark?:BookAnnotation|BookMark];chapter:[id:string,entry:BookChapter];edit:[book:Book];cover:[book:Book];'open-material':[id:string,book?:BookDetail]}>()
 const dialog=ref<HTMLDialogElement>(),tab=ref<Tab>(props.initialTab||'info')
 const pdf=computed(()=>props.book.format==='pdf')
 const tabs=computed(()=>({info:'本书概览',toc:pdf.value?'页码':'目录',bookmarks:'书签',notes:'摘录与笔记',sessions:'阅读记录'} as const))
@@ -153,7 +153,9 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
         <button aria-label="关闭书籍详情" @click="emit('close')"><X/></button>
       </header>
       <div class="detail-top">
-        <Cover class="detail-cover" :book="book"/>
+        <button class="detail-cover" aria-label="打开封面工坊" title="封面工坊" @click="emit('cover',book)">
+          <Cover :book="book"/><span class="cover-action">封面工坊</span>
+        </button>
         <div>
           <h3 ref="name" :title="book.title">{{book.title}}</h3>
           <p ref="author" :title="book.author">{{book.author||'作者未知'}} · {{book.format.toUpperCase()}}</p>
@@ -328,6 +330,13 @@ small {display:block;font-size:.9em}
 .detail-top h3,.detail-link strong,.quote,.overview-quote span {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .detail-top :is(h3,p,small),dd {user-select:text}
 .detail-top .detail-cover{width:clamp(106px,18.4vh,195px);border-radius:2px;flex:none;box-shadow:0 1px 4px #0a231c1c,1px 6px 12px #0a231c14}
+.detail-top button.detail-cover{display:block;position:relative;min-height:0;border:0;padding:0;background:none}
+.detail-cover .cover-action{
+  position:absolute;inset:auto 0 0;background:#152723dc;color:white;font:500 12px/2.5 var(--font-ui);
+  opacity:0;transition:opacity .15s
+}
+.detail-cover:is(:hover,:focus-visible) .cover-action{opacity:1}
+@media (prefers-reduced-motion:reduce){.detail-cover .cover-action{transition:none}}
 .detail-top .detail-location{
   display:flex;align-items:center;justify-content:flex-start;gap:6px;max-width:100%;min-width:0;padding:4px 0;
   border:0;background:transparent;color:var(--ui-ink);font:inherit;margin-top:5px;

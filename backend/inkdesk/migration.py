@@ -50,7 +50,8 @@ def _extra_files(rows, files):
             url = urlsplit(item[name])
             _require(url.scheme in ('http', 'https') and url.hostname and
                      not (url.username or url.password or url.query or url.fragment), '请重新配置含登录信息或临时参数的漫画来源')
-        return {k: item[k] for k in ('url', 'title', 'mode', 'count', 'link') if k in item}
+        _require(item.get('rating','unknown') in ('unknown','general','teen','adult'), '漫画作品的分级无效')
+        return {k: item[k] for k in ('url', 'title', 'mode', 'count', 'link', 'rating') if k in item}
 
     comics = {row['id'] for row in rows.get('comics', [])}
     chapters = {row['id']: row['comic_id'] for row in rows.get('comic_chapters', [])}
@@ -101,7 +102,7 @@ def _merge_extra(db, data, store):
     for source in data.get('sources', []):
         key = source['id']
         _require(str(UUID(key)) == key and not any(c in source.get('url', '') for c in '?@#'))
-        clean = dict(net.validate_source(source), id=key, enabled=False)
+        clean = dict(net.validate_source(source), id=key, enabled=False, allow_download=False)
         db.execute('INSERT INTO comic_sources(id,data,priority) VALUES(?,?,?)', (key, dumps(clean), 100))
     for sub in data['tables'].get('comic_subscriptions', []):
         row = db.execute('SELECT data FROM comic_sources WHERE id=?', (sub['source_id'],)).fetchone()

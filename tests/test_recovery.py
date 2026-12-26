@@ -492,6 +492,107 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(json.loads((self.store.root / 'current.json').read_text())['generation'], self.generation)
                 self.assertEqual(len(self.get('/books')['items']), 1)
 
+    def test_ui_waits_for_privacy_before_workers_and_does_not_recreate_them(self):
+        front = self.root / 'front'
+        front.mkdir()
+        (front / 'index.html').write_text('<main></main>', encoding='utf-8')
+        app = create_app(self.root / 'desktop', front)
+        store = app.state.store
+        network = app.state.comic_network
+        online = app.state.online_books
+        generation = store.generation()
+        hooks = [(online, 'check', None), (online, 'run_one', False), (network, 'check', None),
+                 (network, '_claim_download', None), (network.volumes, 'run_one', None)]
+        probes = [self.enterContext(patch.object(target, name, return_value=result)) for target, name, result in hooks]
+        with TestClient(app) as client:
+            def confirm(local_only, saved_generation=generation):
+                return client.post('/api/preferences/confirm', json={'generation': saved_generation,
+                                                                     'localOnly': local_only})
+
+            def save(local_only):
+                return client.post('/api/preferences', json={'generation': generation,
+                                   'items': {'inkdesk.privacy': {'localOnly': local_only}}})
+
+            threads = [*online.threads, *network.workers]
+            self.assertTrue(threads and all(t.is_alive() for t in threads))
+            self.assertTrue(client.get('/api/bootstrap').is_success)
+            self.assertTrue(client.get('/api/preferences').is_success)
+            self.assertEqual(confirm(False, uid()).status_code, 400)
+            self.assertEqual(confirm(True).status_code, 400)
+            self.assertIsNone(store.background_online)
+            # 模拟首屏渲染出错，一直没有确认。覆盖最慢的整卷下载轮询间隔。
+            time.sleep(.85)
+            self.assertFalse(any(p.called for p in probes))
+            self.assertTrue(save(True).is_success)
+            self.assertIsNone(store.background_online)
+            self.assertTrue(confirm(True).is_success)
+            self.assertIs(store.background_online, False)
+            self.assertEqual(confirm(False).status_code, 400)
+            self.assertTrue(save(False).is_success)
+            self.assertIs(store.background_online, True)
+            self.assertTrue(confirm(False).is_success)
+            self.assertTrue(confirm(False).is_success)
+            deadline = time.monotonic() + 6
+            while not all(p.called for p in probes) and time.monotonic() < deadline:
+                time.sleep(.05)
+            self.assertTrue(all(p.called for p in probes))
+            self.assertEqual(threads, [*online.threads, *network.workers])
+            self.assertEqual(client.get('/').status_code, 200)
+            self.assertIs(store.background_online, True)
+            self.assertEqual(client.get('/', headers={'Sec-Fetch-Dest': 'document'}).status_code, 200)
+            self.assertIsNone(store.background_online)
+            with store.transaction() as db:
+                db.execute("UPDATE user_preferences SET value='[]' WHERE key='inkdesk.privacy'")
+            self.assertEqual(confirm(False).status_code, 400)
+            self.assertIsNone(store.background_online)
+        self.assertFalse(any(t.is_alive() for t in threads))
+
+    def test_privacy_preferences_distinguish_empty_from_invalid_and_reject_lossy_writes(self):
+        key = 'inkdesk.privacy'
+        self.assertNotIn(key, self.get('/preferences')['items'])
+        self.assertNotIn(key, self.get('/preferences')['invalid'])
+        saved = {'localOnly': True, 'works': {'sample': {'private': True, 'hideCover': True}}}
+        self.send('/preferences', items={key: saved})
+        for invalid in (None, [], {'localOnly': 1}, {'covers': 'yes'}, {'works': []},
+                        {'works': {'sample': {'private': 'false'}}}, {'works': {'sample': {'rating': 'bad'}}},
+                        {'ratings': {'__proto__': 'adult'}}, {'works': {'sample': {'hideTitles': True}}}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.post('/preferences', items={'inkdesk.theme': 'dark', key: invalid}).status_code, 400)
+                self.assertEqual(self.get('/preferences')['items'], {key: saved})
+        self.assertEqual(self.post('/preferences/privacy-reset', confirmed=True).status_code, 400)
+        self.assertEqual(self.get('/preferences')['items'][key], saved)
+
+    def test_damaged_privacy_requires_explicit_same_library_reset_and_preserves_raw_record(self):
+        key = 'inkdesk.privacy'
+        path = '/preferences/privacy-reset'
+        self.send('/preferences', items={key: {'localOnly': True}, 'inkdesk.theme': 'paper'})
+        raw = '{"localOnly":true,"works":{"sample":'
+        with self.store.transaction() as db:
+            db.execute('UPDATE user_preferences SET value=? WHERE key=?', (raw, key))
+        self.restore()
+        self.assertEqual(self.post(path, confirmed=True).status_code, 400)
+        self.generation = self.store.generation()
+        prefs = self.get('/preferences')
+        self.assertEqual(prefs['invalid'], [key])
+        self.assertNotIn(key, prefs['items'])
+        self.assertNotIn('sample', str(prefs))
+        self.assertEqual(self.post('/preferences', items={key: {}}).status_code, 400)
+        self.assertEqual(self.post(path, confirmed=False).status_code, 400)
+        self.assertEqual(self.post(path, confirmed='true').status_code, 422)
+        with self.store.read() as db:
+            self.assertEqual(db.execute('SELECT value FROM user_preferences WHERE key=?', (key,)).fetchone()[0], raw)
+        self.send(path, confirmed=True)
+        self.assertEqual(self.post(path, confirmed=True).status_code, 400)
+        with self.store.read() as db:
+            copies = db.execute("SELECT value FROM meta WHERE key LIKE 'privacy_recovery:%'").fetchall()
+            self.assertEqual(len(copies), 1)
+            self.assertEqual(bytes.fromhex(json.loads(copies[0][0])['hex']), raw.encode())
+        with TestClient(create_app(self.root / 'data')) as client:
+            body = client.get('/api/preferences').json()
+            self.assertFalse(body['invalid'])
+            self.assertEqual(body['items'], {key: {'localOnly': True}, 'inkdesk.theme': 'paper'})
+            self.assertNotIn('sample', str(body))
+
     def test_invalid_preference_does_not_block_reading_or_replace_valid_preferences(self):
         self.send('/preferences', items={'inkdesk.shelf.markers': {}, 'inkdesk.platforms': {}})
         with self.store.transaction() as db:

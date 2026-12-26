@@ -162,7 +162,13 @@ def register_routes(app, books):
 
     @app.post('/api/books/{book_id}/cover')
     def cover_import(book_id: str, request: m.Cover):
-        return books.cover_import(book_id, request.generation, request.path)
+        return books.cover_import(book_id, request.generation, request.path,
+                                  request.sha256, request.expected_cover_sha256)
+
+    @app.post('/api/books/{book_id}/cover/preview')
+    def cover_preview(book_id: str, request: m.Cover, response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        return books.cover_preview(book_id, request.generation, request.path)
 
     @app.get('/api/books/{book_id}/embedded-cover')
     def embedded_cover(book_id: str):

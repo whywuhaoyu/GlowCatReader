@@ -44,7 +44,7 @@
   border-left:1px solid var(--ui-line);padding-left:16px;font:650 19px/1.35 var(--ink-serif);margin:0;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
-.writing-top .writing-save-status{flex:none;color:var(--ui-muted);font-size:13px;font-variant-numeric:tabular-nums}
+.writing-footer .writing-save-status{flex:none;color:var(--ui-muted);font-variant-numeric:tabular-nums}
 .writing-save-status span{display:flex;align-items:center;white-space:nowrap}
 .writing-save-status span:first-child::before{content:'';display:inline-block;border-radius:50%;width:6px;height:6px;background:var(--ui-accent);margin-right:6px}
 .writing-save-status[data-save=dirty] span:first-child{color:var(--folio-rust)}
@@ -62,10 +62,15 @@
 .writing-feedback button{margin-left:8px}
 .writing-feedback small{margin-left:8px}
 .writing-footer{
-  display:flex;align-items:center;flex:none;gap:12px;min-height:38px;padding-bottom:6px;
-  color:var(--ui-muted);font-size:13px;font-variant-numeric:tabular-nums
+  display:flex;align-items:center;flex:none;gap:12px;min-height:44px;padding:6px 0;
+  color:var(--ui-muted);font-size:13px;font-variant-numeric:tabular-nums;border-top:1px solid var(--ui-line)
 }
-.writing-footer>span{flex:none;margin-left:auto}
+.writing-footer .writing-length{flex:none;margin-left:auto;white-space:nowrap}
+.writing-length>span{margin-left:12px;padding-left:12px;border-left:1px solid var(--ui-line)}
+@container manuscript (max-width:495px){
+  .writing-footer{font-size:12px;gap:7px}
+  .writing-length>span{display:none}
+}
 .writing-recovery{
   flex:1;min-width:0;line-height:21px;border:0;background:transparent;padding:0;font-size:12px;
   white-space:nowrap;text-overflow:ellipsis;overflow:hidden
@@ -96,7 +101,7 @@
 
 /* 两侧栏保留各自滚动位置，宽窗收起时不占版芯。 */
 .writing-columns{
-  --library:clamp(216px,17vw,282px);--notes:clamp(288px,22vw,372px);
+  --library:clamp(214px,17.5vw,238px);--notes:clamp(288px,22vw,372px);
   flex:1;min-height:0;min-width:0;display:grid;position:relative;overflow:hidden;
   grid-template-columns:var(--library) minmax(0,1fr) var(--notes)
 }
@@ -146,6 +151,13 @@
 .writing-chapters .chapter-dot{display:block;border-radius:50%;width:6px;height:6px;flex:none;background:var(--ui-accent)}
 .writing-chapters .chapter-dot.is-edited{width:8px;height:8px;background:none;border:1.5px solid var(--folio-rust)}
 .writing-chapters p{margin:10px 8px}
+.writing-paragraphs{display:grid;gap:2px;flex:none;min-width:0;margin:5px 0 9px 20px;padding-left:8px;border-left:1px solid var(--ui-line)}
+.writing-studio .writing-paragraphs button{
+  justify-content:flex-start;min-height:30px;min-width:0;padding:4px 7px;font-size:13px;border:0;
+  color:var(--ui-muted);background:transparent;white-space:nowrap;text-align:left
+}
+.writing-paragraphs button span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.writing-studio .writing-paragraphs button:hover{color:var(--ui-accent);background:var(--ui-hover)}
 .ink-sections{border-top:1px solid var(--ui-line);margin-top:6px;padding:12px 3px 2px}
 .ink-sections summary{font-size:14px;font-weight:500;cursor:pointer;color:var(--ui-muted);padding:4px 7px}
 .ink-sections summary:hover{color:var(--ui-accent)}
@@ -159,11 +171,11 @@
 
 /* 章名、修订状态与手稿共用左右边距，避免编辑长文时正文落在标题右边。 */
 .writing-editor{
-  --writing-inset:clamp(24px,3.2vw,64px);--page-width:736px;container:manuscript / inline-size;
+  --writing-inset:clamp(24px,3.2vw,64px);--page-width:clamp(680px,52vw,724px);container:manuscript / inline-size;
   display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--ui-page);
   padding-inline:var(--writing-inset)
 }
-.writing-editor-header,.writing-section-header,.writing-manuscript,.writing-footer,.writing-profile,.writing-confirmed-list{
+.writing-editor-header,.writing-section-header,.writing-manuscript,.writing-find,.writing-footer,.writing-profile,.writing-confirmed-list{
   width:100%;max-width:var(--page-width);margin-inline:auto
 }
 .writing-editor-header,.writing-section-header{flex:none;padding:clamp(24px,5.4vh,64px) 0 0}
@@ -178,7 +190,7 @@
 }
 .writing-title-row>div:first-child{display:grid;gap:6px;min-width:152px;flex:1}
 .writing-title-row #writing-chapter-title{
-  min-width:0;width:100%;border:0;box-shadow:none;padding:0;font:650 clamp(29px,2.5vw,38px)/1.4 var(--ink-serif);
+  min-width:0;width:100%;border:0;box-shadow:none;padding:0;font:650 clamp(28px,2.4vw,32px)/1.4 var(--ink-serif);
   background:none;color:var(--ui-ink);outline:0;caret-color:var(--ui-accent);text-overflow:ellipsis
 }
 .writing-title-row #writing-chapter-title:focus{box-shadow:0 1px var(--ui-accent);border-radius:0;text-overflow:clip}
@@ -190,12 +202,20 @@
 .writing-title-row button:not(.primary){color:var(--ui-muted);border:0;background:transparent}
 .writing-title-row button:not(.primary):hover{color:var(--ui-ink);background:var(--ui-hover)}
 .writing-title-row button.primary:disabled{color:var(--ui-muted);background:none;border-color:var(--ui-line);opacity:.75}
+.writing-find{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:4px;padding-block:10px;border-bottom:1px solid var(--ui-line)}
+.writing-studio .writing-find .writing-find-context{flex:1 0 100%;min-width:0;justify-content:flex-start;min-height:27px;padding:2px 5px;border:0;background:none;font:15px/1.5 var(--ink-serif)}
+.writing-find-context span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.writing-find-context mark{color:inherit;background:color-mix(in srgb,#d7a342 38%,transparent)}
+.writing-studio .writing-find input{flex:1;min-width:0;height:34px;background:var(--ui-control)}
+.writing-find small{flex:none;min-width:4ch;margin-inline:5px;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+.writing-studio .writing-find .writing-icon{width:31px;height:31px;min-height:31px;padding:5px}
+.writing-find .writing-icon:enabled:hover,.writing-title-row .writing-icon[aria-expanded=true]{background:var(--chosen);color:var(--ui-accent)}
 .writing-manuscript{flex:1;min-height:0;overflow:hidden;padding:clamp(16px,3vh,32px) 0 8px}
 .writing-manuscript textarea{
   display:block;width:100%;height:100%;min-height:0;resize:none;overflow-y:auto;overscroll-behavior:contain;
   /* 章末输入时留一行余量。按完整行高分配可见空间，避免顶部残留上一行的笔画。 */
   height:round(down,100%,1lh);border:0;border-radius:0;box-shadow:none;padding:0 8px 1lh 0;outline:none;
-  background:transparent;font:22px/42px var(--ink-serif);letter-spacing:.02em;line-break:strict;tab-size:2;
+  background:transparent;font:20px/38px var(--ink-serif);letter-spacing:.02em;line-break:strict;tab-size:2;
   text-rendering:optimizeLegibility;white-space:pre-wrap;overflow-wrap:break-word;caret-color:var(--ui-accent);
   text-indent:0 /* 保留原文段首空白，避免只缩进整章第一行。 */
 }
@@ -329,6 +349,8 @@
   .writing-manuscript textarea{font-size:20px;line-height:38px}
 }
 @container manuscript (max-width:410px){
+  .writing-studio .writing-find input{flex-basis:100%}
+  .writing-find small{margin-inline-end:auto}
   .writing-title-row>div:first-child{flex-basis:100%}
   .writing-title-row>.writing-inline-actions{margin-left:auto}
 }
@@ -354,13 +376,11 @@
   .writing-top{gap:14px;padding:8px 14px}
   .writing-top .writing-tools{gap:2px;padding-left:10px}
   .writing-studio .writing-tools button{padding-inline:8px}
-  .writing-top .writing-save-status{gap:10px}
 }
 @container(width < 850px){
   .writing-top{gap:10px}
   .writing-top .writing-work{gap:6px}
   .writing-work h1{font-size:17px}
-  .writing-top .writing-save-status{font-size:12px}
   .writing-studio .writing-tools button{font-size:13px}
   .writing-editor{--writing-inset:clamp(20px,4vw,36px)}
 }

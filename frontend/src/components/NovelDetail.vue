@@ -6,8 +6,11 @@ import type {ChapterContent} from '../book_types'
 import {dateLabel,friendlyError,locatePassage,novelPath,passage,type NetworkDetail,type NovelResult,type Source} from '../online'
 import {bookProgressText,normalize} from '../book_shelf'
 import Cover from './Cover.vue'
-const props=defineProps<{generation:string;target:NovelResult|string;from?:string;sourceNames?:ReadonlyMap<string,string>;previewSource?:Source}>()
-const emit=defineEmits<{close:[];changed:[addedId?:string];read:[id:string,page?:number,offset?:number,chapterId?:string];switch:[book:NetworkDetail];downloads:[]}>()
+import type {Hit} from '../discovery'
+import NovelAlternatives from './NovelAlternatives.vue'
+import NovelTrial from './NovelTrial.vue'
+const props=defineProps<{generation:string;variants:Hit[];target:NovelResult|string;from?:string;sourceNames?:ReadonlyMap<string,string>;previewSource?:Source;markLater:(book:NetworkDetail)=>boolean}>()
+const emit=defineEmits<{close:[];choose:[row:Hit];changed:[addedId?:string];read:[id:string,page?:number,offset?:number,chapterId?:string];switch:[book:NetworkDetail];downloads:[]}>()
 const box=ref<HTMLDialogElement>(),book=ref<NetworkDetail>(),busy=ref(false),error=ref(''),message=ref('')
 const query=ref(''),selected=ref<string[]>([]),selection=ref(false),queued=ref(false)
 const toc=ref<HTMLElement>(),errorPanel=ref<HTMLElement>(),chapterSearch=ref<HTMLInputElement>()
@@ -78,6 +81,34 @@ const accessLabel=computed(()=>{
   return canDownload.value?'支持离线下载':b.downloaded?'暂不能新增下载':'仅在线阅读'
 })
 const post=(url:string,data:object={})=>api(url,{generation:props.generation,...data})
+const trial=ref<number>()
+async function transfer(id:string,offset:number,text:string){
+  const saved=await add()
+  const found=saved.chapters.find(c=>!c.missing&&c.id===id)
+  if(!found||saved.removed){
+    trial.value=undefined
+    error.value='入架时目录已变化，请在目录中手动选择章节。'
+    return
+  }
+  if(saved.state?.updated_at){
+    trial.value=undefined;message.value='已有进度已保留，点击继续阅读可回到原来的位置。'
+    return
+  }
+  if(offset>0){
+    const current=await api<ChapterContent>(novelPath(saved.id)+'/chapters/'+found.index+'?chapter_id='+id)
+    if(current.text!==text){
+      const anchor=passage(text,offset)
+      const aligned=anchor&&locatePassage(current.text,anchor,offset)
+      if(aligned===undefined){
+        trial.value=undefined;message.value='已加入书架。试读内容有变动，未覆盖进度，请从目录手选。'
+        return
+      }
+      offset=aligned
+    }
+  }
+  trial.value=undefined
+  emit('read',saved.id,found.index+1,offset,id)
+}
 const target=typeof props.target==='string'?props.target:props.target.book_id
 const item=typeof props.target==='string'?undefined:props.target
 const path=()=>novelPath(book.value!.id)
@@ -117,7 +148,7 @@ async function load(){
 }
 async function run(action:()=>Promise<void>){
   if(busy.value)return
-  busy.value=true;queued.value=false;error.value=message.value=''
+  busy.value=true;laterFailed.value=false;queued.value=false;error.value=message.value=''
   try{await action()}catch(e){error.value=friendlyError(e)}finally{busy.value=false}
 }
 async function add(){
@@ -126,6 +157,19 @@ async function add(){
     message.value='已加入我的书架。';emit('changed',book.value!.id)
   }
   return book.value!
+}
+const laterFailed=ref(false)
+async function keep(later=false){
+  const saved=await add()
+  trial.value=undefined
+  if(saved.removed){message.value='这本书已在回收站，请先恢复。';return}
+  if(later){
+    laterFailed.value=!props.markLater(saved)
+    if(laterFailed.value){
+      message.value=''
+      error.value='已入架，待读标记保存失败。请检查本机存储。'
+    }else message.value='已加入稍后读，可在书架的待读里找到。'
+  }
 }
 async function read(index?:number,position?:'original'|'target'){
   const requested=index===undefined?undefined:book.value?.chapters[index]
@@ -157,7 +201,7 @@ async function read(index?:number,position?:'original'|'target'){
   const title=normalize(previous?.title||'')
   const matches=current.chapters.filter(c=>!c.missing&&normalize(c.title)===title)
   if(!original.author||normalize(original.author)!==normalize(current.author)||normalize(original.title)!==normalize(current.title)||
-     !title||matches.length!==1||original.chapters.filter(c=>!c.missing&&normalize(c.title)===title).length!==1){
+     previous?.missing||!title||matches.length!==1||original.chapters.filter(c=>!c.missing&&normalize(c.title)===title).length!==1){
     const reason=matches.length>1?'新来源有 '+matches.length+' 个同名章节，请按目录位置选择。':
       !matches.length?'新来源没有同名章节，请从完整目录选择。':'无法唯一核对原书和目标章节，请从目录选择。'
     showChoice('manual',original,reason,matches.map(c=>c.id!));return
@@ -226,14 +270,15 @@ onMounted(()=>{box.value?.showModal();void run(load)})
         <p v-if="busy&&!book" role="status">正在读取作品与目录…</p>
         <div v-if="error" role="alert" ref="errorPanel" class="online-message online-warning">
           <span>{{error}}</span>
-          <button v-if="!book||book.id" :disabled="busy" @click="run(load)"><RefreshCw/>{{book?'仅刷新详情':'重新加载'}}</button>
+          <button v-if="laterFailed" :disabled="busy" @click="run(()=>keep(true))">重试保存待读</button>
+          <button v-else-if="!book||book.id" :disabled="busy" @click="run(load)"><RefreshCw/>{{book?'仅刷新详情':'重新加载'}}</button>
         </div>
         <template v-if="book">
           <div class="novel-about">
-            <Cover class="novel-portrait" :book="{title:book.title,author:book.author||'',format:'web',source_name:book.source_name,cover_url:null}"/>
+            <Cover class="novel-portrait" :book="{title:book.title,author:book.author||'',format:'web',id:book.id,source_id:book.source_id,rating:book.rating||item?.rating,source_name:book.source_name,cover_url:book.id?book.cover_url:null,tags:item?.genres}"/>
             <div>
               <h3 :title="book.title">{{book.title}}</h3>
-              <p class="novel-credit"><span v-if="book.author&&book.author!==book.source_name">{{book.author}}</span><span>{{sourceLabel(book)}}</span><span>{{book.chapter_count}} 章</span></p>
+              <p class="novel-credit"><span v-if="book.author&&!book.source_name?.split(' · ').includes(book.author)">{{book.author}}</span><span>{{sourceLabel(book)}}</span><span>{{book.chapter_count}} 章</span></p>
               <p class="novel-access">
                 <span>{{accessLabel}}</span>
                 <span v-if="book.follow">追更中</span>
@@ -250,16 +295,19 @@ onMounted(()=>{box.value?.showModal();void run(load)})
                 </template>
                 <span v-else-if="book.current_missing">原站已移除</span>
               </div>
-              <small v-else-if="!book.id">选择章节会将这本书加入书架，并在光猫里打开正文。</small>
+              <small v-else-if="!book.id">点选章节可临时试读，加入书架后才会保存进度。</small>
             </div>
           </div>
+          <NovelAlternatives v-if="item&&!from" :options="variants" :current="item" :busy="busy" @choose="emit('choose',$event)"/>
           <template v-if="book.removed">
             <div class="online-message novel-restore"><span>这本书已在回收站中。</span><button class="primary" @click="run(()=>update('restore'))" :disabled="busy">恢复到书架</button></div>
           </template>
           <template v-else>
             <div class="online-actions novel-commands" v-if="!choice">
               <button class="primary" :disabled="busy||(!from&&!canResume)" @click="run(()=>read())"><BookOpen/>{{from?'换源续读':book.id?'继续阅读':'加入并阅读'}}</button>
-              <button v-if="!book.id" :disabled="busy" @click="run(async()=>{await add()})">加入书架</button>
+              <button v-if="!book.id&&item&&filtered.length" :disabled="busy" @click="trial=filtered[0].index">试读首章</button>
+              <button v-if="!book.id&&!from" :disabled="busy" @click="run(()=>keep(true))">稍后读</button>
+              <button v-if="!book.id" :disabled="busy" @click="run(()=>keep())">加入书架</button>
               <template v-else>
                 <button :disabled="busy||!book.source_enabled&&!book.follow" @click="run(()=>update('follow'))">{{book.follow?'取消追更':'加入追更'}}</button>
                 <button :disabled="busy" @click="emit('switch',book)">查看其他来源</button>
@@ -309,7 +357,7 @@ onMounted(()=>{box.value?.showModal();void run(load)})
                 <div v-for="ch in filtered" :key="ch.id" :data-ordinal="ch.index" tabindex="-1">
                   <input v-if="selection&&canDownload&&!choice" type="checkbox" :value="ch.id" :disabled="busy||ch.downloaded||ch.missing" :aria-label="'选择 '+ch.title" v-model="selected">
                   <button :class="{here:book.state?.chapter===ch.index}" :aria-current="book.state?.chapter===ch.index?'location':undefined"
-                    :title="ch.title" :disabled="busy||!!book.id&&!book.source_enabled&&!ch.downloaded" @click="run(()=>read(ch.index))">
+                    :title="ch.title" :disabled="busy||!!book.id&&!book.source_enabled&&!ch.downloaded" @click="!book.id&&item&&!from?trial=ch.index:run(()=>read(ch.index))">
                     <span class="novel-chapter-name">{{ch.title}}<span v-if="candidateIds.includes(ch.id!)||repeated.has(normalize(ch.title))" class="candidate">{{candidateLabel(ch.index)}}</span></span>
                     <small v-if="book.state?.updated_at&&book.state.chapter===ch.index">读至此处</small>
                     <small class="fresh" v-if="ch.fresh">新</small>
@@ -327,6 +375,7 @@ onMounted(()=>{box.value?.showModal();void run(load)})
                 </div>
               </section>
             </div>
+            <p class="harbor-muted" v-if="!book.id&&book.source_note">{{book.source_note}}</p>
             <details class="novel-connection" v-if="book.id">
               <summary>书源诊断与连接信息<span v-if="book.error" class="online-warning">上次检查失败</span><ChevronDown/></summary>
               <p>{{sourceLabel(book)}} · {{book.source_enabled?'已启用':'已停用'}} · {{book.checked?dateLabel(book.checked)+' 检查':'尚未检查'}}</p>
@@ -337,6 +386,9 @@ onMounted(()=>{box.value?.showModal();void run(load)})
         </template>
       </div>
     </section>
+    <NovelTrial v-if="trial!=null&&item&&book" :generation="generation" :book="book" :variants="from?[]:variants"
+      @add="run(()=>keep())" @later="run(()=>keep(true))" @choose="emit('choose',$event)" :item="item" :start="trial" :chapters="book.chapters" :busy="busy" :error="error"
+      @save="(id,offset,text)=>run(()=>transfer(id,offset,text))" @close="trial=undefined;error=''"/>
   </dialog>
 </template>
 <style scoped>

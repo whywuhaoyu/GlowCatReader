@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
-import {ArrowLeft,Plus,PenLine,BookOpen,Users,List,FileText,Save,Sparkles,Check,X,RefreshCw,Square,ShieldCheck,ChevronRight,PanelLeft,PanelRight,Download,History,Link,Maximize2,Minimize2,Search} from 'lucide-vue-next'
+import {ArrowLeft,Plus,PenLine,BookOpen,Users,List,FileText,Save,Sparkles,Check,X,RefreshCw,Square,ShieldCheck,ChevronRight,ChevronDown,ChevronUp,Undo2,PanelLeft,PanelRight,Download,History,Link,Maximize2,Minimize2,Search} from 'lucide-vue-next'
 import AppSelect from './AppSelect.vue'
 import WritingPreparationEditor from './WritingPreparationEditor.vue'
 import WritingCharacters from './WritingCharacters.vue'
@@ -59,8 +59,9 @@ function searchChapterKey(event:KeyboardEvent){
 function moveChapter(event:KeyboardEvent){
   if(event.isComposing||busy.value||!(event.target instanceof HTMLButtonElement))return
   event.preventDefault()
-  const row=event.key==='ArrowDown'?event.target.nextElementSibling:event.target.previousElementSibling
-  if(row instanceof HTMLButtonElement)row.focus()
+  const rows=Array.from(library.value?.querySelectorAll<HTMLButtonElement>('.writing-chapters>button')||[])
+  const row=rows[rows.indexOf(event.target)+(event.key==='ArrowDown'?1:-1)]
+  if(row)row.focus()
   else if(event.key==='ArrowUp')chapterSearch.value?.focus()
 }
 const studio=ref<HTMLElement>(),compact=ref(false)
@@ -164,6 +165,17 @@ function toggleFocus(){
 }
 async function editorShortcut(event:KeyboardEvent){
   if(event.defaultPrevented||event.isComposing||event.keyCode===229||dialog.value||panel.value)return
+  const inText=event.target===bodyEditor.value
+  const inFind=event.target instanceof HTMLElement&&!!event.target.closest('.writing-find')
+  if(findOpen.value&&(inText||inFind)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+    if(event.key==='Escape'){event.preventDefault();closeFind();return}
+    if(event.key==='F3'||event.key==='Enter'&&event.target===findField.value){
+      event.preventDefault()
+      if(findQuery.value)findInDraft(event.shiftKey)
+      else findField.value?.focus()
+      return
+    }
+  }
   if(event.key==='Escape'&&focused.value){
     event.preventDefault()
     toggleFocus()
@@ -171,6 +183,7 @@ async function editorShortcut(event:KeyboardEvent){
   }
   if(event.ctrlKey&&!event.shiftKey&&!event.altKey&&!event.metaKey&&event.key.toLowerCase()==='f'&&!busy.value&&chapterRows.value.length){
     event.preventDefault()
+    if(inText||inFind){openFind();return}
     if(!showLibrary.value)togglePane('library')
     await nextTick()
     chapterSearch.value?.focus()
@@ -212,15 +225,104 @@ const tasksForView=computed(()=>tasks.value.filter(task=>preparationSection.valu
 const selectedTask=computed(()=>tasksForView.value.find(item=>item.id===selectedTaskId.value)||tasksForView.value.at(-1))
 const taskRunning=computed(()=>tasks.value.some(questionPending)),staleTask=computed(()=>!!selectedTask.value?.writing_stale)
 const context=ref<ChapterContext|null>(null)
-// 字数按非空白 Unicode 字符计算，扩展汉字只计一次。
-const words=computed(()=>{
-  let total=0
-  for(const c of draft.body)if(!/\s/u.test(c))total++
-  return total
+// 与原生编辑区统一换行和 UTF-16 光标位置，扩展汉字计一个字。段首仅供跳转，不改草稿。
+const draftStats=computed(()=>{
+  const text=draft.body.replace(/\r\n?/g,'\n')
+  let words=0,offset=0,newLine=true
+  const starts:number[]=[]
+  for(const c of text){
+    if(c==='\n')newLine=true
+    else if(!/\s/u.test(c)){
+      if(newLine)starts.push(offset)
+      newLine=false
+      words++
+    }
+    offset+=c.length
+  }
+  const stops=starts.length<2?[]:[...new Set([0,Math.floor(starts.length/2),starts.length-1])].map(index=>{
+    const start=starts[index],line=text.slice(start,start+64).split('\n',1)[0]
+    return {index:index+1,start,lead:Array.from(line).slice(0,18).join('')}
+  })
+  return {words,stops}
 })
+async function jumpParagraph(offset:number){
+  const editor=bodyEditor.value
+  if(!editor||busy.value)return
+  if(findOpen.value)closeFind()
+  panel.value=null
+  await nextTick()
+  if(editor!==bodyEditor.value||editor.value!==draft.body.replace(/\r\n?/g,'\n'))return
+  editor.focus({preventScroll:true})
+  editor.setSelectionRange(offset,offset)
+  revealCaret(editor,offset,true)
+}
 const customChapterTitle=computed(()=>!/^\s*第\s*[0-9０-９〇一二两三四五六七八九十百千万零]+\s*[章回节卷部]/.test(draft.title))
 const confirmedHere=computed(()=>project.value?.facts.filter(item=>item.chapter_id===chapterId.value)||[])
 const dialog=ref<Dialog>(null),dialogElement=ref<HTMLElement>(),firstInput=ref<HTMLInputElement>(),bodyEditor=ref<HTMLTextAreaElement>()
+// 只在正文编辑区内查找草稿。目录搜索保留原有入口，查找内容不写入偏好、恢复记录或助手。
+const findOpen=ref(false),findField=ref<HTMLInputElement>(),findQuery=ref(''),findStatus=ref('')
+const findContext=ref<{before:string;hit:string;after:string}>()
+const findStart=ref<{start:number;end:number;scroll:number;direction:'forward'|'backward'|'none'}>()
+function openFind(){
+  const editor=bodyEditor.value
+  if(!editor)return
+  if(!findOpen.value){
+    findStart.value={start:editor.selectionStart,end:editor.selectionEnd,scroll:editor.scrollTop,direction:editor.selectionDirection}
+    const selected=editor.value.slice(editor.selectionStart,editor.selectionEnd)
+    findQuery.value=selected.length<=300&&!/[\r\n]/.test(selected)?selected:''
+    findStatus.value=''
+    findOpen.value=true
+  }
+  void nextTick(()=>{findField.value?.focus();findField.value?.select()})
+}
+function closeFind(restore=false){
+  const editor=bodyEditor.value,place=restore?findStart.value:undefined
+  findOpen.value=false
+  findQuery.value='';findStatus.value='';findStart.value=undefined
+  void nextTick(()=>{
+    if(!editor||editor!==bodyEditor.value||dialog.value||panel.value)return
+    editor.focus({preventScroll:true})
+    if(place){
+      editor.setSelectionRange(place.start,place.end,place.direction)
+      editor.scrollTop=place.scroll
+      revealCaret(editor,place.start)
+    }
+  })
+}
+function findInDraft(back=false){
+  const editor=bodyEditor.value,query=findQuery.value
+  if(!editor||!query)return
+  // 直接使用原始字符串的 UTF-16 索引。大小写转换可能改变长度，不能拿转换后的下标去定位原稿。
+  const literal=new RegExp(query.replace(/[.*+?^$()|[\]{}\\]/g,'\\$&'),'giu')
+  const text=editor.value,origin=back?editor.selectionStart:editor.selectionEnd
+  let total=0,rank=0,index=-1,end=-1,first=-1,last=-1
+  for(let hit=literal.exec(text);hit;hit=literal.exec(text)){
+    total++
+    if(first<0)first=hit.index
+    last=hit.index
+    if(back?literal.lastIndex<=origin:index<0&&hit.index>=origin){
+      rank=total;index=hit.index;end=literal.lastIndex
+    }
+  }
+  if(!total){findStatus.value='没有匹配';findContext.value=undefined;findField.value?.focus();return}
+  if(index<0){
+    rank=back?total:1
+    index=back?last:first
+    literal.lastIndex=index;literal.exec(text);end=literal.lastIndex
+  }
+  findStatus.value=rank+' / '+total
+  findContext.value={before:text.slice(Math.max(0,index-16),index),hit:text.slice(index,end),after:text.slice(end,end+20)}
+  // 连按回车只继续查找，不把回车写进选中的正文。
+  findField.value?.focus({preventScroll:true})
+  editor.setSelectionRange(index,end)
+  void nextTick(()=>{if(bodyEditor.value===editor)revealCaret(editor,index,true)})
+}
+watch([chapterId,section,()=>project.value?.id],()=>{
+  findOpen.value=false
+  findStart.value=undefined;findStatus.value='';findQuery.value=''
+})
+watch(()=>draft.body,()=>{if(findOpen.value){findStart.value=undefined;findStatus.value='';findContext.value=undefined}})
+watch(findQuery,()=>{findStatus.value='';findContext.value=undefined})
 const dialogTitle=ref(''),dialogGoal=ref(''),dialogTask=ref<ReadingQuestion|null>(null),candidateText=ref(''),candidateDraft=ref<PreparationCandidate>({goal:'',setting:'',character_cards:[],chapter_plans:[]})
 const replaceMissing=ref(false),discardCandidate=ref(false),keepEditing=ref<HTMLButtonElement>()
 let candidateOriginal=''
@@ -1030,9 +1132,6 @@ defineExpose({flush})
       </button>
       <h1 :title="project?.title">{{project?.title||'原创写作'}}<span v-if="focused&&chapterNumber"> · 第 {{chapterNumber}} 章</span></h1>
     </div>
-    <div class="writing-save-status" v-if="project" :data-save="saveState" :title="recoveryStatus">
-      <span role="status">{{saveLabel}}</span>
-    </div>
     <div class="writing-tools" v-if="project">
       <button ref="libraryToggle" title="章节目录与作品资料" aria-label="切换章节目录" aria-controls="writing-library"
         :aria-expanded="showLibrary" :disabled="loading||busy" @click="togglePane('library')"><PanelLeft/><span>目录</span></button>
@@ -1072,12 +1171,20 @@ defineExpose({flush})
           <button v-if="chapterQuery" class="writing-icon" aria-label="清空章节搜索" @click="chapterQuery='';chapterSearch?.focus()"><X/></button>
         </div>
         <div class="writing-chapters" @keydown.up="moveChapter" @keydown.down="moveChapter" aria-label="章节列表">
-          <button v-for="item in matchingChapters" :key="item.id"
-            :class="{active:chapterId===item.id&&(section==='chapters'||section==='plan')}"
-            :aria-current="chapterId===item.id?'true':undefined" :title="item.title" :disabled="busy" @click="selectChapter(item)">
-            <strong>{{item.id===chapterId && section==='chapters'&&draft.title.trim()?draft.title:item.title}}</strong>
-            <span v-if="chapterId===item.id" class="chapter-dot" :class="{'is-edited':dirty}" :title="dirty?'本章有未保存修改':chapterStatus(item)"/>
-          </button>
+          <template v-for="item in matchingChapters" :key="item.id">
+            <button
+              :class="{active:chapterId===item.id&&(section==='chapters'||section==='plan')}"
+              :aria-current="chapterId===item.id?'true':undefined" :title="item.title" :disabled="busy" @click="selectChapter(item)">
+              <strong>{{item.id===chapterId && section==='chapters'&&draft.title.trim()?draft.title:item.title}}</strong>
+              <span v-if="chapterId===item.id" class="chapter-dot" :class="{'is-edited':dirty}" :title="dirty?'本章有未保存修改':chapterStatus(item)"/>
+            </button>
+            <nav v-if="chapterId===item.id&&section==='chapters'&&!chapterQuery.trim()&&draftStats.stops.length"
+              class="writing-paragraphs" aria-label="本章段落">
+              <button v-for="part in draftStats.stops" :key="part.index" :disabled="busy"
+                :title="'定位到第 '+part.index+' 段 · '+part.lead" :aria-label="'定位到第 '+part.index+' 段'"
+                @click="jumpParagraph(part.start)"><span>{{part.lead}}</span></button>
+            </nav>
+          </template>
           <p v-if="!project.chapters.length" class="writing-muted">还没有章节。</p>
           <p v-else-if="!matchingChapters.length" class="writing-muted" role="status">没有匹配的章节。</p>
         </div>
@@ -1124,12 +1231,26 @@ defineExpose({flush})
                   @keydown.enter="!$event.isComposing&&$event.keyCode!==229&&bodyEditor?.focus()">
               </div>
               <div class="writing-inline-actions">
+                <button class="writing-icon" aria-label="查找本章正文" title="查找本章正文 (Ctrl+F)" aria-keyshortcuts="Control+F"
+                  :aria-expanded="findOpen" :disabled="busy" @click="findOpen?closeFind():openFind()"><Search/></button>
                 <button :disabled="busy" @click="showRevisions()"><History/>历史</button>
                 <button class="primary" title="保存正文  Ctrl + S" aria-keyshortcuts="Control+S"
                   :disabled="busy||!!pendingWrite||!dirty||!draft.title.trim()" @click="saveChapter"><Save/>保存正文</button>
               </div>
             </div>
           </header>
+          <div v-if="findOpen" class="writing-find" role="search" aria-label="查找当前草稿">
+            <input ref="findField" v-model="findQuery" type="search" maxlength="300" placeholder="在本章中查找" aria-label="查找正文文字"
+              aria-keyshortcuts="F3 Shift+F3" spellcheck="false" autocomplete="off">
+            <small role="status">{{findStatus}}</small>
+            <button class="writing-icon" aria-label="上一处" title="上一处 (Shift+F3)" :disabled="!findQuery" @click="findInDraft(true)"><ChevronUp/></button>
+            <button class="writing-icon" aria-label="下一处" title="下一处 (F3)" :disabled="!findQuery" @click="findInDraft()"><ChevronDown/></button>
+            <button class="writing-icon" aria-label="回到查找前" :title="findStart?'回到查找前':'正文已更改，起点已失效'" :disabled="!findStart" @click="closeFind(true)"><Undo2/></button>
+            <button class="writing-icon" aria-label="关闭正文查找" title="关闭查找 (Esc)" @click="closeFind()"><X/></button>
+            <button v-if="findContext" class="writing-find-context" title="回到正文并选中此处 (Esc)" @click="closeFind()">
+              <span>{{findContext.before}}<mark>{{findContext.hit}}</mark>{{findContext.after}}</span>
+            </button>
+          </div>
           <div class="writing-manuscript">
             <textarea ref="bodyEditor" :key="activeChapter.id" v-model="draft.body" aria-label="本章正文"
               :readonly="busy||pendingChapter"
@@ -1144,10 +1265,13 @@ defineExpose({flush})
           </div>
         </div>
         <footer class="writing-footer">
+          <div class="writing-save-status" :data-save="saveState"><span role="status">{{saveLabel}}</span></div>
           <p class="writing-feedback writing-recovery" role="status" :title="recoveryStatus||(isSaveNotice?notice:'')">
             {{recoveryStatus||(isSaveNotice?notice:'')}}
           </p>
-          <span v-if="activeChapter && section==='chapters'">{{words.toLocaleString()}} 字</span>
+          <span v-if="activeChapter&&section==='chapters'" class="writing-length">{{draftStats.words.toLocaleString()}} 字<template v-if="draftStats.words">
+            <span title="按每分钟约 400 字估算">约 {{Math.ceil(draftStats.words/400)}} 分钟读完</span>
+          </template></span>
         </footer>
       </main>
       <aside ref="assistant" id="writing-assistant" class="writing-review" :class="{'is-open':panel==='assistant'}"

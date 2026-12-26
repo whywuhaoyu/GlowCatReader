@@ -43,6 +43,8 @@ def create_comic_tables(db):
     # 旧版本按四列写入 comic_visits，图内位置随章节保存以兼容旧版重开和快照恢复。
     if 'visit_offset' not in {r[1] for r in db.execute('PRAGMA table_info(comic_chapters)')}:
         db.execute('ALTER TABLE comic_chapters ADD COLUMN visit_offset REAL NOT NULL DEFAULT 0')
+    if 'missing' not in {r[1] for r in db.execute('PRAGMA table_info(comic_chapters)')}:
+        db.execute('ALTER TABLE comic_chapters ADD COLUMN missing INTEGER NOT NULL DEFAULT 0')
     if 'completed' not in {r[1] for r in db.execute('PRAGMA table_info(comics)')}:
         db.execute('ALTER TABLE comics ADD COLUMN completed INTEGER')
     create_network_schema(db)
@@ -87,16 +89,21 @@ def _chapter(db, key, chapter_id, page):
 
 
 def _shelf(db, store):
+    from .comic_network import merge_ratings
     # 封面和统计信息放在一次查询中，列表不传输图片和整部漫画的页面索引。
-    rows = db.execute("""SELECT c.id,c.title,c.author,c.category,c.group_name,c.tags,c.source,
+    rows = db.execute("""SELECT c.id,c.title,c.author,c.category,c.group_name,c.tags,c.source,s.source_id,json_extract(s.item,'$.rating') AS rating,
+        json_extract(s.item,'$.mode') AS mode,
         c.favorite,c.trashed,c.completed,c.status,c.last_read,c.created_at,c.updated_at,c.seconds,c.progress,
-        COUNT(h.id) AS count,COALESCE(SUM(h.is_read),0) AS read_count,
-        COALESCE(SUM(h.is_new),0) AS new_count,COALESCE(SUM(h.downloaded),0) AS downloads,
+        COALESCE(SUM(NOT h.missing),0) AS count,COALESCE(SUM(h.is_read AND NOT h.missing),0) AS read_count,
+        COALESCE(SUM(h.is_new AND NOT h.missing),0) AS new_count,COALESCE(SUM(h.downloaded),0) AS downloads,
+        COALESCE(SUM(h.missing),0) AS withdrawn,COALESCE(SUM(h.missing AND h.downloaded),0) AS archived_downloads,
         MAX(CASE WHEN h.id=json_extract(c.progress,'$.chapter_id') THEN h.title END) AS current_title,
+        MAX(CASE WHEN h.id=json_extract(c.progress,'$.chapter_id') THEN h.missing ELSE 0 END) AS current_missing,
         MAX(CASE WHEN c.source!='network' AND json_extract(h.locator,'$.kind')!=c.source THEN 1 ELSE 0 END) AS mixed_source
-        FROM comics c LEFT JOIN comic_chapters h ON c.id=h.comic_id GROUP BY c.id
+        FROM comics c LEFT JOIN comic_subscriptions s ON s.comic_id=c.id
+        LEFT JOIN comic_chapters h ON c.id=h.comic_id GROUP BY c.id
         ORDER BY c.last_read DESC,c.created_at DESC""")
-    items = [dict(row) for row in rows]
+    items = merge_ratings(db,[dict(row) for row in rows])
     for item in items:
         item['progress'] = json.loads(item['progress'])
         if item['status'] == 'done' and item['read_count'] < item['count']:
@@ -104,9 +111,30 @@ def _shelf(db, store):
     return {'items': items, 'folders': store.meta(db, 'comic_folders') or {'category': [], 'group_name': []}}
 
 
+def _visible_missing(db, missing, private):
+    from . import source_policy as policy
+    from .comic_network import merge_ratings
+    if not missing:
+        return []
+    prefs = policy.settings(db)
+    works = policy.mapping(prefs,'works')
+    visible, hidden = {}, set()
+    for row in merge_ratings(db,missing):
+        work = policy.mapping(works,row['comic_id'])
+        restricted = row.get('rating') == 'adult'
+        personal = work.get('private') or work.get('hideTitle')
+        allowed = (personal or restricted) if private else not (personal or restricted and prefs.get('separate') is not False)
+        if allowed and (not restricted or prefs.get('showAdult') is True):
+            visible[row['path']] = row
+        else:
+            hidden.add(row['path'])
+    # 若一个路径由多部作品共用，不能通过可见的作品带出另一部的隐藏目录。
+    return [row for path,row in visible.items() if path not in hidden]
+
+
 def register_comics(app, store, backups):
     from .comic_local import register_local, read_local, linked_usage
-    from .comic_network import register_network, download_files
+    from .comic_network import register_network, download_files, require_display, merge_ratings
     register_local(app, store)
     network = register_network(app, store)
     from .comic_storage import register_storage
@@ -126,12 +154,28 @@ def register_comics(app, store, backups):
                 raise ValueError('漫画已移入回收站或不存在')
             item = dict(row)
             item.pop('source_key')
+            if item['source'] == 'network':
+                from . import source_policy
+                sub = db.execute('''SELECT c.data,s.item FROM comic_subscriptions s
+                    JOIN comic_sources c ON s.source_id=c.id WHERE s.comic_id=?''', (key,)).fetchone()
+                if sub:
+                    src, meta = (json.loads(v) for v in sub)
+                    capability = source_policy.metadata(src, 'comic', source_policy.settings(db))
+                    item.update(source_id=src['id'],source_name=src['name'],source_enabled=src['enabled'],
+                                rating=meta.get('rating') or capability['rating'],mode=meta.get('mode'),
+                                language=meta.get('language') or capability['language'],version=meta.get('version',''))
+            merge_ratings(db,[item])
             item['progress'] = json.loads(item['progress'])
             item['settings'] = {**(store.meta(db, 'comic_reader') or {}), **json.loads(item['settings'])}
             item['chapters'] = [dict(r) for r in db.execute("""SELECT id,title,position,page_count,is_read,
-                downloaded,is_new,json_extract(locator,'$.kind') AS source
+                downloaded,is_new,missing,json_extract(locator,'$.kind') AS source,
+                coalesce(json_extract(locator,'$.revised'),0) AS revised
                 FROM comic_chapters WHERE comic_id=? ORDER BY position""", (key,))]
-            if item['status'] == 'done' and any(not ch['is_read'] for ch in item['chapters']):
+            # 换源必须按稳定 ID 找到原话，目录重排或撤下后也保留原有位置。
+            current = next((ch for ch in item['chapters'] if ch['id'] == item['progress'].get('chapter_id')), None)
+            item['current_title'] = current['title'] if current else None
+            item['current_missing'] = current['missing'] if current else 0
+            if item['status'] == 'done' and any(not ch['missing'] and not ch['is_read'] for ch in item['chapters']):
                 item['status'] = 'reading'
             item['bookmarks'] = _bookmarks(db, key)
             item['history'] = [dict(r) for r in db.execute("""SELECT v.*,h.visit_offset AS offset
@@ -145,19 +189,20 @@ def register_comics(app, store, backups):
                     "SELECT DISTINCT json_extract(locator,'$.path') FROM comic_chapters WHERE comic_id=?", (key,))]
             return item
 
-    def read(raw, index):
+    def read(raw, index, purpose='read'):
         loc = json.loads(raw)
         if loc['kind'] in ('network', 'download'):
-            return network.read_page(loc, index)
+            return network.read_page(loc, index, purpose=purpose)
         return read_local(store, loc, index)
 
     @app.get('/api/comics/chapters/{chapter_id}/pages/{index}')
     def page(chapter_id: str, index: int, thumbnail: bool = False):
         with store.transaction() as db:
-            row = db.execute("""SELECT h.locator FROM comic_chapters h JOIN comics c ON h.comic_id=c.id
+            row = db.execute("""SELECT h.locator,h.comic_id FROM comic_chapters h JOIN comics c ON h.comic_id=c.id
                 WHERE h.id=? AND c.trashed=0 AND ? BETWEEN 0 AND h.page_count-1""", (chapter_id, index)).fetchone()
             if not row:
                 raise ValueError('该漫画页面不存在')
+            require_display(db, row['comic_id'])
         if thumbnail:
             loc = json.loads(row[0])
             # 目录预览只读取本地副本或已浏览的网络缓存，不能顺带下载整话。
@@ -176,20 +221,21 @@ def register_comics(app, store, backups):
 
     @app.get('/api/comics/cover/{key}')
     def cover(key: str):
-        with store.transaction() as db:
+        with store.read() as db:
+            require_display(db, key, cover=True)
             custom = db.execute('SELECT image FROM comic_covers WHERE comic_id=?', (key,)).fetchone()
             if custom:
                 return Response(custom[0], media_type='image/jpeg', headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
             row = db.execute("""SELECT h.id,h.locator,c.cover_page,c.updated_at,h.fingerprint
                 FROM comics c JOIN comic_chapters h ON h.comic_id=c.id WHERE c.id=?
-                ORDER BY (c.cover_chapter=h.id) DESC,h.position LIMIT 1""", (key,)).fetchone()
+                ORDER BY (c.cover_chapter=h.id AND (h.missing=0 OR h.downloaded=1)) DESC,h.missing,h.position LIMIT 1""", (key,)).fetchone()
             if not row:
                 raise ValueError('尚无封面')
-            identity = (store.directory, key, row[0], row[2], row[3], row[4])
+            identity = (store.directory, key, row[0], row[2], row[3], row[4], hashlib.sha256(row[1].encode()).digest())
         with cover_lock:
             cached = covers.get(identity)
         if not cached:
-            data, _ = read(row[1], row[2])
+            data, _ = read(row[1], row[2], 'cover')
             with Image.open(BytesIO(data)) as im:
                 im.draft('RGB', (360, 540))
                 if im.height > im.width * 2:
@@ -202,7 +248,14 @@ def register_comics(app, store, backups):
                 covers[identity] = cached
                 if len(covers) > 128:
                     covers.popitem(last=False)
-        return Response(cached, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=120'})
+        with store.read() as db:
+            require_display(db, key, cover=True)
+        return Response(cached, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+    @app.get('/api/comics/settings')
+    def default_layout():
+        with store.read() as db:
+            return {'reader': store.meta(db, 'comic_reader') or {}}
 
     @app.post('/api/comics/settings')
     def settings(body: dict):
@@ -293,7 +346,7 @@ def register_comics(app, store, backups):
                     changes['updated_at'] = now()
                 if 'status' in changes and changes['status'] != 'reading':
                     done = int(changes['status'] == 'done')
-                    db.execute('UPDATE comic_chapters SET is_read=?,is_new=CASE WHEN ? THEN 0 ELSE is_new END WHERE comic_id=?',
+                    db.execute('UPDATE comic_chapters SET is_read=?,is_new=CASE WHEN ? THEN 0 ELSE is_new END WHERE comic_id=? AND missing=0',
                                (done, done, key))
                 if changes:
                     if 'cover_chapter' in changes:
@@ -301,6 +354,9 @@ def register_comics(app, store, backups):
                     fields = ','.join(f'{k}=?' for k in changes)
                     if not db.execute(f'UPDATE comics SET {fields} WHERE id=?', (*changes.values(), key)).rowcount:
                         raise ValueError('漫画已不存在')
+                    if changes.get('favorite') == 0:
+                        # 取消追更只影响未来的新话，不触碰已有任务和文件。
+                        db.execute('UPDATE comic_subscriptions SET auto=0 WHERE comic_id=?', (key,))
         return {'ok': True}
 
     @app.post('/api/comics/delete-organization')
@@ -361,11 +417,11 @@ def register_comics(app, store, backups):
         with store.transaction(_generation(body)) as db:
             for chapter in body.get('chapters', []):
                 row = _chapter(db, key, chapter, 0)
-                clause = 'position<=?' if body.get('through') else 'id=?'
+                clause = 'missing=0 AND position<=?' if body.get('through') else 'id=?'
                 done = int(bool(body.get('read')))
                 db.execute(f'UPDATE comic_chapters SET is_read=?,is_new=CASE WHEN ? THEN 0 ELSE is_new END WHERE comic_id=? AND {clause}',
                            (done, done, key, row['position'] if body.get('through') else chapter))
-            remaining = db.execute('SELECT COUNT(*) FROM comic_chapters WHERE comic_id=? AND is_read=0', (key,)).fetchone()[0]
+            remaining = db.execute('SELECT COUNT(*) FROM comic_chapters WHERE comic_id=? AND missing=0 AND is_read=0', (key,)).fetchone()[0]
             db.execute('UPDATE comics SET status=? WHERE id=?', ('reading' if remaining else 'done', key))
         return {'ok': True}
 
@@ -390,7 +446,7 @@ def register_comics(app, store, backups):
             db.execute('UPDATE comic_chapters SET is_new=0,is_read=MAX(is_read,?),visit_offset=? WHERE id=?',
                        (int(finished), position['offset'], chapter))
             # 重读时保留逐话标记。只有新读完最后一话或补齐最后一条未读记录才自动完成。
-            complete = finished and not db.execute("""SELECT 1 FROM comic_chapters WHERE comic_id=?
+            complete = finished and not row['missing'] and not db.execute("""SELECT 1 FROM comic_chapters WHERE comic_id=? AND missing=0
                 AND (is_read=0 OR (? AND position>?)) LIMIT 1""", (key, row['is_read'], row['position'])).fetchone()
             settings = dumps(body['settings']) if isinstance(body.get('settings'), dict) else None
             updated = db.execute("""UPDATE comics SET progress=?,last_read=?,seconds=seconds+?,
@@ -422,15 +478,19 @@ def register_comics(app, store, backups):
             return {'bookmarks': _bookmarks(db, key)}
 
     @app.get('/api/comics/storage')
-    def storage():
+    def storage(private: bool = False):
         def total(folder):
             return sum(f.stat().st_size for f in folder.rglob('*') if f.is_file() and not f.is_symlink())
         with store.read() as db:
-            refs = [json.loads(r[0]) for r in db.execute(
-                "SELECT locator FROM comic_chapters WHERE json_extract(locator,'$.kind')='local'")]
+            refs = [dict(json.loads(raw),comic_id=key,source_id=sid,rating=rating)
+                    for key,raw,sid,rating in db.execute("""SELECT h.comic_id,h.locator,s.source_id,json_extract(s.item,'$.rating')
+                        FROM comic_chapters h LEFT JOIN comic_subscriptions s ON s.comic_id=h.comic_id
+                        WHERE json_extract(h.locator,'$.kind')='local'""")]
+            usage = linked_usage(refs)
+            usage['missing'] = _visible_missing(db,usage['missing'],private)
         with cover_lock:
             cover_size = sum(map(len, covers.values()))
-        return {**linked_usage(refs), 'copies': total(store.directory / 'assets/comics'),
+        return {**usage, 'copies': total(store.directory / 'assets/comics'),
                 'downloads': sum(p.stat().st_size for p in download_files(store).values()), 'cache': network.cache_size,
                 'covers': cover_size}
 

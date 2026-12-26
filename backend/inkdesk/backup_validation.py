@@ -1,11 +1,21 @@
 """恢复切换前校验 JSON 业务记录及所有已引用的本地附件。"""
 import json
 from pathlib import PurePosixPath
+from uuid import UUID
 
 
 def require(condition, message):
     if not condition:
         raise ValueError('备份业务校验失败：' + message)
+
+
+def canonical_uuid(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False
 
 
 def validate_database(db, directory):

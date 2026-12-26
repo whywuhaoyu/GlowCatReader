@@ -1,28 +1,45 @@
 <script setup lang="ts">
-import {onMounted,onBeforeUnmount,ref} from 'vue'
+import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
+import {canShow,inPrivate,privacyVersion,type Rating} from '../privacy'
 import {Archive, FolderSearch, RefreshCw, Trash2} from 'lucide-vue-next'
 import {api,native} from '../api'
-type Usage={linked:number;linked_bytes:number|null;missing:string[];copies:number;downloads:number;cache:number;covers:number}
-type Entry={id:string;titles:string[];path:string;size:number;count:number;reason:string;archive:boolean}
-type Series={id:string;title:string;size:number;entries:Entry[]}
+type Missing={id:string;comic_id:string;path:string;source_id?:string;rating?:Rating}
+type Usage={linked:number;linked_bytes:number|null;missing:Missing[];copies:number;downloads:number;cache:number;covers:number}
+type Entry={id:string;titles:string[];path:string;size:number;count:number;reason:string;archive:boolean;pending_removal?:boolean}
+type Series={id:string;source_id?:string;rating?:Rating;title:string;size:number;entries:Entry[]}
 type Removal={token:string;phase:number;title:string;chapters:[string,string][];files:{path:string;size:number;purpose:string}[]}
 const emit=defineEmits<{refresh:[]}>()
-const host=ref<HTMLElement>(),summary=ref<Usage>(),groups=ref<Series[]>([]),preview=ref<Removal>()
+const host=ref<HTMLElement>(),summary=ref<Usage>(),allGroups=ref<Series[]>([]),preview=ref<Removal>()
 const acknowledged=ref(false),linked=ref(false),busy=ref(false),message=ref(''),error=ref(''),downloadPath=ref('')
+const groups=computed(()=>allGroups.value.filter(row=>canShow(row,'comic',inPrivate.value?'private':'library')))
+const missing=computed(()=>(summary.value?.missing||[]).filter(row=>row.id&&canShow(row,'comic',inPrivate.value?'private':'library')))
+let active=false,scope=0
+watch([privacyVersion,inPrivate],()=>{
+  scope++
+  preview.value=undefined;acknowledged.value=false;message.value='';error.value=''
+  summary.value=undefined;allGroups.value=[]
+  if(active&&!busy.value)void run(load)
+},{flush:'sync'})
 let observer:IntersectionObserver|undefined
 function size(n:number){
   const i=n>0?Math.min(4,Math.floor(Math.log(n)/Math.log(1024))):0
   return (n/1024**i).toFixed(i?1:0)+' '+['B','KB','MB','GB','TB'][i]
 }
 async function load(){
-  const [usage,details,dir]=await Promise.all([api('/comics/storage'),api('/comics/storage/offline'),api('/comics/downloads/location')])
-  summary.value=usage;groups.value=details.items;downloadPath.value=dir.path
+  const current=scope
+  const [usage,details,dir]=await Promise.all([api('/comics/storage'+(inPrivate.value?'?private=true':'')),api('/comics/storage/offline'),api('/comics/downloads/location')])
+  if(!active||current!==scope)return
+  summary.value=usage;allGroups.value=details.items;downloadPath.value=dir.path
 }
 async function run(work:()=>Promise<void>){
   if(busy.value)return
+  const current=scope
   busy.value=true;error.value='';message.value=''
   try{await work()}catch(e){preview.value=undefined;error.value=e instanceof Error?e.message:'操作未完成，请刷新重试'}
-  finally{busy.value=false}
+  finally{
+    busy.value=false
+    if(active&&current!==scope)void run(load)
+  }
 }
 function relink(){
   void run(async()=>{
@@ -49,7 +66,10 @@ function clearCache(){
 function inspect(chapter?:string){
   void run(async()=>{
     acknowledged.value=false
-    preview.value=await api('/comics/storage/remove-preview',chapter?{chapter_id:chapter}:{token:preview.value?.token})
+    const current=scope
+    const next=await api('/comics/storage/remove-preview',chapter?{chapter_id:chapter}:{token:preview.value?.token})
+    if(!active||current!==scope)return
+    preview.value=next
     host.value?.scrollIntoView({block:'nearest'})
   })
 }
@@ -58,17 +78,17 @@ function remove(){
   void run(async()=>{
     const result=await api('/comics/storage/remove',{token:preview.value?.token})
     preview.value=undefined
-    message.value='已移除 '+result.removed+' 个离线文件。'+(result.remaining?'仍有 '+result.remaining+' 个文件未移除，请核对文件占用情况。':'阅读记录和书签已保留。')
+    message.value='已移除 '+result.removed+' 个离线文件。'+(result.remaining?'仍有 '+result.remaining+' 个文件未移除。解除占用后，请重新核对剩余文件并完成两次确认。':'阅读记录和书签已保留。')
     emit('refresh');await load()
   })
 }
 onMounted(()=>{
   observer=new IntersectionObserver(entries=>{
-    if(entries.some(e=>e.isIntersecting)){observer?.disconnect();void run(load)}
+    if(entries.some(e=>e.isIntersecting)){observer?.disconnect();active=true;void run(load)}
   })
   if(host.value)observer.observe(host.value)
 })
-onBeforeUnmount(()=>observer?.disconnect())
+onBeforeUnmount(()=>{active=false;observer?.disconnect()})
 </script>
 
 <template>
@@ -102,8 +122,8 @@ onBeforeUnmount(()=>observer?.disconnect())
           <span>阅读缓存<strong>{{size(summary.cache)}}</strong></span>
           <span>封面缓存<strong>{{size(summary.covers)}}</strong></span>
         </div>
-        <details v-if="summary.missing.length"><summary>有 {{summary.missing.length}} 个原位置需要修复或重新确认</summary>
-          <div class="cs-scroll"><code v-for="path in summary.missing" :key="path">{{path}}</code></div>
+        <details v-if="missing.length"><summary>有 {{missing.length}} 个原位置需要修复或重新确认</summary>
+          <div class="cs-scroll"><code v-for="row in missing" :key="row.path">{{row.path}}</code></div>
         </details>
         <div class="cs-actions">
           <button :disabled="busy" @click="relink"><FolderSearch/>批量修复目录</button>
@@ -119,7 +139,7 @@ onBeforeUnmount(()=>observer?.disconnect())
               <div>{{item.archive?'整包共用':item.count+' 页'}} · {{size(item.size)}}</div>
               <code>{{item.path}}</code>
               <small v-if="item.reason">{{item.reason}}</small>
-              <button v-else :disabled="busy" @click="inspect(item.id)"><Trash2/>{{item.archive?'移除整包下载':'移除此话下载'}}</button>
+              <button v-else :disabled="busy" @click="inspect(item.id)"><Trash2/>{{item.pending_removal?'重新核对剩余文件':item.archive?'移除整包下载':'移除此话下载'}}</button>
             </div>
           </details>
         </div>

@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
-import type {Book} from '../book_types'
-type CoverBook=Pick<Book,'title'|'author'|'cover_url'|'source_name'> & {format:Book['format']|'手稿'|'漫画'}
-const props=defineProps<{book:CoverBook}>()
+import {bindingFor,coverSeed,savedChoice,usePicture,type CoverBook,type CoverChoice,type Series} from '../cover_design'
+import CoverPrint from './CoverPrint.vue'
+import {coverMode} from '../privacy'
+const props=defineProps<{book:CoverBook;preview?:CoverChoice;mix?:Series[]}>()
+const visibility=computed(()=>coverMode(props.book,props.book.format==='漫画'?'comic':'novel'))
+const choice=computed(()=>props.preview??savedChoice(props.book))
+const design=computed(()=>bindingFor(props.book,choice.value,props.mix))
 const broken=ref(false)
-watch(()=>props.book.cover_url,()=>{broken.value=false})
+const picture=computed(()=>visibility.value!=='hide'&&usePicture(props.book,choice.value)?props.book.cover_url:null)
+watch(picture,()=>{broken.value=false})
 // 题名决定图案，署名与来源参与选色。同名书更容易分辨，排序、换页不改变封面。
-const title=computed(()=>props.book.title.trim().replace(/^《(.+)》$/u,'$1'))
-function coverSeed(text:string,initial=2166136261){
-  return [...text].reduce((n,a)=>Math.imul(n^a.codePointAt(0)!,16777619)>>>0,initial)
-}
+const title=computed(()=>design.value.title)
 const seed=computed(()=>coverSeed(title.value))
 const motifs=['beacon','plum','ridge','window','wave','woods','snow','moon','train','lotus','letter'] as const
 const kind=computed(()=>{
@@ -42,10 +44,10 @@ const plates={
   window:['#cbcfbc','#253f3c','#865443','#bf6545']
 }
 // 稀疏的线刻封面和字版穿插在插画之间。书架、首页与详情使用同一装帧，不影响原封面。
-const printSeed=computed(()=>coverSeed([props.book.author,props.book.source_name,props.book.format].filter(Boolean).join(' · '),seed.value))
+const printSeed=computed(()=>coverSeed([props.book.author,props.book.source_name,props.book.format,props.book.format==='txt'||props.book.format==='epub'||props.book.format==='pdf'?props.book.sha256:'',choice.value.variant].filter(Boolean).join(' · '),seed.value))
 const jacket=computed(()=>{
-  if(kind.value==='beacon'&&title.value.length<=9)return 'light'
-  if(title.value.length>14)return 'type'
+  if(kind.value==='beacon'&&title.value.length<=9&&!choice.value.variant)return 'light'
+  if(title.value.length>14)return ['framed','type','etched'][printSeed.value%3]
   return ['etched','type','framed','illustrated','illustrated'][printSeed.value%5]
 })
 const stock=[
@@ -54,8 +56,11 @@ const stock=[
   ['#e7d1bd','#533528','#976044','#ac4c2f'],['#e2e8df','#203f38','#5c857b','#af4f34'],
   ['#263d50','#f5ecd9','#b4cfdb','#e1a26f'],['#f8f5ef','#30362d','#888d7a','#ad4932']
 ]
+// 灯塔线稿采用深色布面，保留海岸书房的松绿色主调。不同版本和来源仍能分开辨认。
+const beaconInks=[stock[6],stock[0],stock[3],stock[2],stock[5],stock[0],stock[4],stock[0]]
 const colors=computed(()=>{
-  if(jacket.value==='light')return stock[0]
+  if(choice.value.tone)return design.value.palette
+  if(jacket.value==='light')return beaconInks[(design.value.seed>>>15)%beaconInks.length]
   if(jacket.value!=='illustrated')return stock[(printSeed.value>>>9)%stock.length]
   const b=props.book
   const tone=coverSeed([b.author,b.source_name].filter(Boolean).join(' · '),seed.value)
@@ -74,12 +79,22 @@ const rows=computed(()=>Math.ceil(chars.value.length/columns.value))
 const pitch=computed(()=>rows.value<4?27:23)
 const firstColumn=computed(()=>kind.value==='moon'?(columns.value===2?59:38):(columns.value===2?145:139))
 const sideCredit=computed(()=>['moon','wave','snow','letter'].includes(kind.value))
-const author=computed(()=>props.book.author?.trim()||props.book.source_name||props.book.format.toUpperCase())
+const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
 </script>
 
 <template>
-  <span class="ink-book-cover" :class="{generated:!book.cover_url||broken}" aria-hidden="true">
-    <img v-if="book.cover_url&&!broken" :key="book.cover_url" loading="lazy" decoding="async" :src="book.cover_url" alt="" draggable="false" @error="broken=true">
+  <span class="ink-book-cover" :class="{generated:!picture||broken,'cover-obscured':visibility==='blur'}" aria-hidden="true"
+    :data-series="visibility==='show'&&(!picture||broken)?design.series:undefined">
+    <svg v-if="visibility==='hide'" class="cover-hidden" viewBox="0 0 172 248" preserveAspectRatio="xMidYMid slice">
+      <rect x="9" width="1" height="248" fill="currentColor" opacity=".38"/>
+      <rect x="12" width="1" height="248" fill="currentColor" opacity=".13"/>
+      <g transform="translate(89 121)" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+        <path d="M-12 8V-7Q-6-8 0-4Q6-8 12-7V8Q6 7 0 10Q-6 7-12 8ZM0-4V10"/>
+        <path d="M-8-7v-7l5 4q3-1 6 0l5-4v7" opacity=".82"/>
+      </g>
+    </svg>
+    <img v-else-if="picture&&!broken" :key="picture" loading="lazy" decoding="async" :src="picture" alt="" draggable="false" @error="broken=true">
+    <CoverPrint v-else-if="design.series!=='coast'" :design="design" :author="author"/>
     <svg v-else viewBox="0 0 172 248" preserveAspectRatio="xMidYMid slice" class="diagram"
       :style="{'--paper':colors[0],'--ink':colors[1],'--wash':colors[2],'--spot':colors[3]}">
       <rect width="172" height="248" fill="var(--paper)"/>
@@ -263,8 +278,28 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||pro
 /* 非标准封面保留书名与作者，空出的边缘沿用当前窗口的中性色。 */
 .ink-book-cover>img{pointer-events:none;object-fit:contain;background:var(--ui-surface)}
 .ink-book-cover.generated{container-type:inline-size}
+.ink-book-cover>.cover-hidden{
+  color:var(--ui-muted);
+  background:
+    repeating-linear-gradient(90deg,transparent 0 2px,#243a3309 2px 3px),
+    repeating-linear-gradient(0deg,transparent 0 2px,#ffffff23 2px 3px),
+    color-mix(in srgb,var(--ui-muted) 13%,var(--ui-surface))
+}
+.ink-book-cover.cover-obscured>:is(svg,img){filter:blur(16px);transform:scale(1.16)}
 .ink-book-cover.generated::after{
-  background:linear-gradient(90deg,#130f0c2e,transparent 1.7%,#fff2 2.6%,#1d170f10 4.6%,#1d170f22 5.4%,#fff1 6.1%,transparent 8%,transparent 98%,#130f0c12)
+  background:
+    linear-gradient(90deg,#130f0c35,#130f0c08 1.1%,#fff3 2.5%,#fff0 3.3%,#1d170f0f 4.5%,#1d170f2b 5.2%,#fff2 5.9%,transparent 7.9%,transparent 98%,#130f0c12),
+    linear-gradient(180deg,#fff2,transparent 1.1%,transparent 98%,#130f0c0e)
+}
+/* 仅在可辨认织纹的尺寸上叠印，缩略图保持干净。 */
+@container (min-width:100px){
+  .ink-book-cover[data-series]::before{
+    content:'';position:absolute;inset:0;z-index:1;pointer-events:none;
+    background:
+      repeating-linear-gradient(89deg,#fff0 0 2px,#fff1 2px 3px,#fff0 3px 6px),
+      repeating-linear-gradient(2deg,#2117070b 0 1px,transparent 1px 4px);
+    opacity:.27
+  }
 }
 .ink-cover-block{
   height:100%;display:flex;flex-direction:column;justify-content:center;gap:6px;

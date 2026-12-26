@@ -7,6 +7,8 @@ import {api,native} from '../api'
 import {droppedBookPaths} from '../book_drop'
 import type {Book,BookGroup} from '../book_types'
 import AppSelect from './AppSelect.vue'
+import Cover from './Cover.vue'
+import {bindingFor,type CoverBook} from '../cover_design'
 import BookGroupPicker from './BookGroupPicker.vue'
 const props=defineProps<{generation:string;groups:BookGroup[];categories:{value:string;label:string}[]}>()
 const emit=defineEmits<{changed:[];locate:[id:string];read:[id:string];imported:[ids:string[]];error:[message:string]}>()
@@ -49,6 +51,18 @@ const tabs=computed(()=>{
     .map(key=>({key,label:labels[key],count:counts[key]}))
 })
 const filename=(path:string)=>path.split(/[\\/]/).pop()||path
+const stateName:Record<Row['status'],string>={
+  ready:'新书',missing_source:'缺少原件',duplicate:'重复',batch_duplicate:'本批重复',error:'无法识别',encoding:'待选编码',imported:'已导入'
+}
+function jacket(r:Row):CoverBook{
+  return r.book||{title:r.title||filename(r.path),author:r.author,format:r.format as Book['format'],
+    cover_url:null,sha256:r.sha256}
+}
+// 大文件夹只画书脊和题签，避免为尚未入架的整批文件同时装载数千幅矢量图。
+function spine(r:Row){
+  const [paper,ink,edge]=bindingFor(jacket(r)).palette
+  return {backgroundColor:paper,color:ink,borderColor:edge}
+}
 const shown=computed(()=>{
   const q=normalize(query.value)
   return rows.value.filter(r=>(subset.value==='all'||kind(r)===subset.value)
@@ -217,7 +231,7 @@ defineExpose({start,dialog,working,close,depths})
     @cancel.prevent="close" @keydown.tab="cycleDialogFocus">
     <header>
       <h2 ref="heading" tabindex="-1">{{scope?'选择扫描范围':'导入书籍'}}</h2>
-      <span>{{scope?'将一起扫描文件夹和拖入的文件':'只导入副本，原文件保持不变。扫描预览仅本次会话可用，不进入备份。'}}</span>
+      <span>{{scope?'将一起扫描文件夹和拖入的文件':'只导入副本，保留原文件。扫描预览仅本次有效，不随书库备份。'}}</span>
       <button class="quiet" aria-label="关闭导入" :disabled="working" @click="close"><X/></button>
     </header>
     <p v-if="error||notice" :class="error?'import-error':'books-muted'" role="status">{{error||notice}}</p>
@@ -254,12 +268,17 @@ defineExpose({start,dialog,working,close,depths})
           <div v-for="r in shown" :key="r.path" class="books-import-item" :class="{'is-expanded':expanded===r.path}">
             <label class="item-line">
               <input v-model="checked" type="checkbox" :value="r.path" :disabled="r.status!=='ready'||working" :aria-label="'选择书籍 '+r.title">
-              <span>
+              <span class="import-spine" aria-hidden="true">
+                <Cover v-if="shown.length<=100" :book="jacket(r)"/>
+                <span v-else class="import-cloth" :style="spine(r)">{{(r.title||filename(r.path)).slice(0,2)}}</span>
+              </span>
+              <span class="import-title">
                 <strong :title="r.title">{{r.title||filename(r.path)}}</strong>
-                <small :class="{'import-error':kind(r)==='issues'}" :title="summary(r)">{{expanded===r.path&&kind(r)==='issues'&&r.status!=='missing_source'?(r.status==='encoding'?'待确认编码':'文件读取失败'):summary(r)}}</small>
+                <small :class="{'import-error':kind(r)==='issues'}" :title="summary(r)"><template v-if="kind(r)==='ready'&&filename(r.path)!==summary(r)">{{filename(r.path)}} · </template>{{expanded===r.path&&kind(r)==='issues'&&r.status!=='missing_source'?(r.status==='encoding'?'待确认编码':'文件读取失败'):summary(r)}}</small>
               </span>
             </label>
             <span class="file-format">{{r.format?.toUpperCase()}}</span>
+            <span class="import-state-label" :class="'state-'+kind(r)">{{stateName[r.status]}}</span>
             <button v-if="r.status==='imported'&&r.book?.id" class="quiet action import-read" :disabled="working"
               :aria-label="'开始阅读 '+r.title" @click="emit('read',r.book.id);close()"><BookOpen/>开始阅读</button>
             <button v-if="r.status==='missing_source'" class="quiet action" :disabled="working" @click="expanded=r.path">补回原件</button>
@@ -304,8 +323,8 @@ defineExpose({start,dialog,working,close,depths})
 <style scoped>
 .shelf-import{
   color:var(--ui-ink);background:var(--ui-control);padding:0;margin:auto;
-  width:min(800px,calc(100vw - 36px));max-width:none;max-height:min(740px,calc(100dvh - 36px));
-  overflow:hidden;border:1px solid var(--ui-line);border-radius:12px;box-shadow:0 16px 52px #0002;
+  width:min(776px,calc(100vw - 36px));max-width:none;max-height:min(740px,calc(100dvh - 36px));
+  overflow:hidden;border:1px solid var(--ui-line);border-radius:8px;box-shadow:0 12px 44px #14281d24;
   font:inherit;font-size:calc(14px * var(--font-scale,1));line-height:1.5
 }
 .shelf-import.bulk{height:min(740px,calc(100dvh - 36px))}
@@ -322,7 +341,7 @@ defineExpose({start,dialog,working,close,depths})
 .shelf-import .books-grow{flex:1}
 .shelf-import label{flex-direction:row;letter-spacing:normal;font-size:inherit;margin:0}
 .shelf-import[open]{display:flex;flex-direction:column}
-.shelf-import::backdrop{background:#10181566}
+.shelf-import::backdrop{background:#141d1861;backdrop-filter:blur(3px)}
 .shelf-import>:is(header,footer){display:flex;gap:10px;align-items:center;flex:none;padding:15px 22px}
 .shelf-import header h2{font:600 1.4em/1.4 var(--ink-serif);margin:0;flex:none}
 .shelf-import header>span,.shelf-import footer>span,.shelf-import>p,.import-state{color:var(--ui-muted);font-size:13px}
@@ -358,15 +377,37 @@ defineExpose({start,dialog,working,close,depths})
 .books-import-list{flex:auto;overflow:auto;min-height:0;overscroll-behavior:contain;scroll-padding:6px}
 .books-import-item{
   display:flex;align-items:center;flex-wrap:wrap;column-gap:10px;padding:0 16px 0 24px;
-  content-visibility:auto;contain-intrinsic-height:auto 61px
+  content-visibility:auto;contain-intrinsic-height:auto 71px
 }
 .books-import-item+.books-import-item{border-top:1px solid var(--ui-line)}
 .books-import-item:hover,.books-import-item:focus-within{background:color-mix(in srgb,var(--ui-hover) 42%,transparent)}
 .item-line{display:flex;align-items:center;gap:12px;flex:1;min-width:0;padding:9px 0;line-height:20px}
-.item-line>span{display:grid;gap:2px;min-width:0}
-.item-line strong{font-weight:550}
+.item-line .import-title{display:grid;gap:2px;min-width:0}
+.item-line .import-spine{
+  display:block;position:relative;isolation:isolate;flex:none;width:34px;height:49px;overflow:hidden;
+  border-radius:1px 2px 2px 1px;box-shadow:0 1px 4px #161f1821;pointer-events:none
+}
+.item-line .import-spine :deep(.ink-book-cover){display:block;height:100%;width:100%;margin:0}
+.import-cloth{display:grid;place-items:center;width:100%;height:100%;font:600 11px/1.2 var(--ink-serif);writing-mode:vertical-rl;border-inline-start:3px solid;letter-spacing:.16em}
+.import-state-label{font-size:13px;width:4.3em;text-align:right;color:var(--ui-muted);white-space:nowrap}
+.import-state-label:is(.state-ready,.state-imported){color:var(--ui-accent);font-weight:600}
+.import-state-label.state-issues{color:light-dark(#aa352b,#f69783)}
+.item-line strong{font:600 calc(15px * var(--font-scale,1))/1.45 var(--ink-serif)}
 .item-line small,.file-format,.import-details{color:var(--ui-muted);font-size:12px}
-.file-format{letter-spacing:.04em}
+.file-format{letter-spacing:.04em;background:color-mix(in srgb,var(--ui-ink) 5%,transparent);padding:2px 6px;border-radius:3px;font-size:11px;line-height:1.4}
+@media(min-height:700px){
+  .shelf-import>:is(header,footer){padding:19px 28px}
+  .shelf-import header{display:grid;grid-template-columns:1fr auto;gap:3px 12px;align-items:center}
+  .shelf-import header>span{grid-column:1}
+  .shelf-import header>button{grid-column:2;grid-row:1/3;align-self:start}
+  .shelf-import .import-tabs,.shelf-import .import-target,.shelf-import .import-selection,.books-import-item{padding-inline:28px}
+  .item-line{padding-block:12px}
+}
+@media(max-width:700px){
+  .books-import-item{column-gap:6px;padding-inline:14px 6px}
+  .item-line{gap:8px}
+  .books-import-item .file-format{display:none}
+}
 .shelf-import .import-error{color:light-dark(#aa352b,#f69783)}
 .books-import-item button[aria-expanded=true] svg{transform:rotate(180deg)}
 .import-details{flex-basis:100%;min-width:0;padding:0 8px 12px 27px;line-height:1.6;overflow-wrap:anywhere;display:grid;gap:6px;user-select:text}

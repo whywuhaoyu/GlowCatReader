@@ -2,17 +2,19 @@
 import {computed, ref} from 'vue'
 import sites from '../../desktop/platforms.json'
 import {native} from './api'
+import {siteStates,type SourceTest} from './online'
+import {privacy,sourceRating,showRestricted,type Family,type Rating} from './privacy'
 import {saveLibraryPreference} from './preferences_sync'
 
-export type Platform={id:string;name:string;host:string;path?:string;group:string;language?:string;browser?:boolean}
+export type Platform={id:string;name:string;host:string;path?:string;group:string;language?:string;browser?:boolean;family?:Family;rating?:Rating;genres?:string[]}
 type PlatformTab={id:number;site:Platform;host:string;status:string}
-type Pinned={favorites:string[];pins:string[];hidden:string[];order:string[];added:Platform[]}
+type Pinned={checks:Record<string,SourceTest>;allowed:string[];confirmed:string[];favorites:string[];pins:string[];hidden:string[];order:string[];added:Platform[]}
 export const platformTabs=ref<PlatformTab[]>([])
 export const activePlatform=ref(0)
 export const currentPlatform=computed(()=>platformTabs.value.find(t=>t.id===activePlatform.value))
 const key='inkdesk.platforms'
 let serial=0
-const initialPrefs=():Pinned=>({favorites:['qidian','fanqie'],pins:[],hidden:[],order:[],added:[]})
+const initialPrefs=():Pinned=>({checks:{},allowed:[],confirmed:[],favorites:['qidian','fanqie'],pins:[],hidden:[],order:[],added:[]})
 const prefs=ref<Pinned>(initialPrefs())
 export const platformPrefs=computed(()=>prefs.value)
 export const platformHints:Record<string,string>={
@@ -49,8 +51,19 @@ export function hydratePlatforms(){
   try{
     const saved=JSON.parse(localStorage.getItem(key)||'null')
     if(!saved)return
-    for(const field of ['favorites','pins','hidden','order'] as const)
+    for(const field of ['favorites','pins','hidden','order','allowed','confirmed'] as const)
       if(Array.isArray(saved[field]))prefs.value[field]=saved[field].filter((id:unknown)=>typeof id==='string')
+    // 仅从内置编号恢复简短检测状态。禁止导入保存页头、重定向地址或网页内容。
+    for(const site of sites){
+      const result=saved.checks?.[site.id]
+      if(siteRating(site as Platform)==='adult'||!result||!Object.hasOwn(siteStates,result.state)||!Number.isFinite(Date.parse(result.checked)))continue
+      const state=result.state as keyof typeof siteStates
+      prefs.value.checks[site.id]={
+        state,code:Number.isInteger(result.code)?result.code:0,level:state==='page'?'connected':'failed',
+        stage:'官网入口',checked:result.checked,error:state==='page'?'':siteStates[state],
+        sample:state==='page'?'只核对入口，登录及阅读以官网为准。':''
+      }
+    }
     prefs.value.added=[]
     for(const site of Array.isArray(saved.added)?saved.added:[]){
       try{if(site?.id?.startsWith('custom-')&&typeof site.name==='string'&&publicHome(site.host)===site.host)
@@ -58,23 +71,51 @@ export function hydratePlatforms(){
     }
   }catch{}
 }
+export function siteFamily(site:Platform):Family{return site.family||(site.language?'comic':'novel')}
+export function siteEnabled(site:Platform){
+  return !prefs.value.hidden.includes(site.id)&&prefs.value.allowed.includes(site.id)&&
+    (siteRating(site)!=='adult'||showRestricted.value&&prefs.value.confirmed.includes(site.id))
+}
+export function siteRating(site:Platform){return sourceRating('platform:'+site.id,site.rating)}
+export function mayOpenSite(site:Platform){
+  return !privacy.value.localOnly&&!prefs.value.hidden.includes(site.id)&&(siteRating(site)!=='adult'||siteEnabled(site))
+}
+export function recordSiteCheck(site:Platform,result:SourceTest){
+  if(siteRating(site)==='adult'||!result.state)return
+  prefs.value.checks[site.id]={state:result.state,code:result.code,level:result.level,
+    stage:'官网入口',checked:result.checked,error:result.error,sample:result.sample}
+  save()
+}
+export function setSiteAccess(site:Platform,enabled:boolean,confirmed=false){
+  const data=prefs.value
+  data.hidden=data.hidden.filter(id=>id!==site.id)
+  data.allowed=data.allowed.filter(id=>id!==site.id)
+  data.confirmed=data.confirmed.filter(id=>id!==site.id)
+  if(enabled&&siteRating(site)==='adult'&&showRestricted.value&&confirmed)data.confirmed.push(site.id)
+  if(enabled&&(siteRating(site)!=='adult'||data.confirmed.includes(site.id)))data.allowed.push(site.id)
+  if(!enabled)data.hidden.push(site.id)
+  if(siteRating(site)==='adult')delete data.checks[site.id]
+  save()
+}
 function custom(name:string,host:string,comic:boolean):Platform{
-  return {id:'custom-'+(comic?'comic-':'novel-')+host,name:name.trim().slice(0,40),host,group:'我的平台',language:comic?'自定义':'',browser:true}
+  return {id:'custom-'+(comic?'comic-':'novel-')+host,name:name.trim().slice(0,40),host,group:'我的平台',family:comic?'comic':'novel',language:comic?'自定义':'',browser:true}
 }
 function save(){
   const data=JSON.stringify(prefs.value)
   saveLibraryPreference(key,JSON.parse(data))
 }
-export const platforms=computed<Platform[]>(()=>{
+export const allPlatforms=computed<Platform[]>(()=>{
   const {pins,order,added}=prefs.value
   const rank=(id:string)=>order.includes(id)?order.indexOf(id):order.length
-  return [...sites,...added].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))||rank(a.id)-rank(b.id))
+  return [...sites as Platform[],...added].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))||rank(a.id)-rank(b.id))
 })
+export const platforms=computed(()=>allPlatforms.value.filter(site=>siteRating(site)!=='adult'||siteEnabled(site)))
 export function addPlatform(name:string,url:string,comic:boolean){
   const site=custom(name,publicHome(url.trim()),comic)
   if(!site.name)throw new Error('请填写平台名称。')
-  if(platforms.value.some(p=>p.host===site.host&&!!p.language===comic))throw new Error('这个站点已经在目录中，可在管理中查看。')
+  if(allPlatforms.value.some(p=>p.host===site.host&&(siteFamily(p)==='comic')===comic))throw new Error('这个站点已经在目录中，可在管理中查看。')
   prefs.value.added.push(site)
+  prefs.value.allowed.push(site.id)
   save()
   return site.id
 }
@@ -93,12 +134,15 @@ export function moveSite(id:string,other:string){
   save()
 }
 export function openExternal(url:string){
+  if(privacy.value.localOnly)return Promise.reject(Error('仅本地模式下不打开外部链接。'))
   if(window.__TAURI__)return native('open_web_link',{url})
   window.open(url,'_blank','noopener,noreferrer')
   return Promise.resolve()
 }
 export const homeUrl=(site:Platform)=>'https://'+site.host+(site.path||'/')
 export async function openPlatform(site:Platform){
+  if(privacy.value.localOnly)throw Error('仅本地模式下不打开外部平台。')
+  if(!mayOpenSite(site))throw Error('请在来源中心先启用这个平台。')
   if(site.browser||!window.__TAURI__)return openExternal(homeUrl(site))
   const id=++serial
   platformTabs.value.push({id,site,host:'',status:'loading'})

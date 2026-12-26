@@ -140,7 +140,7 @@ async function move(site:Source,n:number){
   const ids=rows.value.map(s=>s.id),i=ids.indexOf(site.id)
   if(i<0||i+n<0||i+n>=ids.length)return
   ids.splice(i,1);ids.splice(i+n,0,site.id)
-  rows.value=await api(base+'/order',{ids})
+  rows.value=await api(base+'/order',{generation:generation.value,ids})
 }
 async function test(list:Source[]){
   const word=term.value.trim()

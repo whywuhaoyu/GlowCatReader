@@ -4174,6 +4174,53 @@
         }
       }
     },
+    "/api/books/{book_id}/cover/preview": {
+      "post": {
+        "summary": "Cover Preview",
+        "operationId": "cover_preview_api_books__book_id__cover_preview_post",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Cover"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/books/{book_id}/embedded-cover": {
       "get": {
         "summary": "Embedded Cover",
@@ -6242,6 +6289,20 @@
       }
     },
     "/api/comics/settings": {
+      "get": {
+        "summary": "Default Layout",
+        "operationId": "default_layout_api_comics_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
       "post": {
         "summary": "Settings",
         "operationId": "settings_api_comics_settings_post",
@@ -6549,12 +6610,34 @@
       "get": {
         "summary": "Storage",
         "operationId": "storage_api_comics_storage_get",
+        "parameters": [
+          {
+            "name": "private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Private"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -6588,6 +6671,202 @@
                 "additionalProperties": true,
                 "type": "object",
                 "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/source-feeds": {
+      "get": {
+        "summary": "Listing",
+        "operationId": "listing_api_source_feeds_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/source-feeds/save": {
+      "post": {
+        "summary": "Save",
+        "operationId": "save_api_source_feeds_save_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Feed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/source-feeds/unlink": {
+      "post": {
+        "summary": "Unlink",
+        "operationId": "unlink_api_source_feeds_unlink_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Command"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/source-feeds/check": {
+      "post": {
+        "summary": "Check",
+        "operationId": "check_api_source_feeds_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Command"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/source-feeds/review": {
+      "post": {
+        "summary": "Inspect",
+        "operationId": "inspect_api_source_feeds_review_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Command"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/source-feeds/apply": {
+      "post": {
+        "summary": "Apply",
+        "operationId": "apply_api_source_feeds_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Choose"
               }
             }
           },
@@ -6783,7 +7062,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Keys"
+                "$ref": "#/components/schemas/Ordered"
               }
             }
           },
@@ -6819,7 +7098,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Trial"
+                "$ref": "#/components/schemas/inkdesk__source_import__Trial"
               }
             }
           },
@@ -7051,7 +7330,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Keys"
+                "$ref": "#/components/schemas/Ordered"
               }
             }
           },
@@ -7087,7 +7366,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Trial"
+                "$ref": "#/components/schemas/inkdesk__source_import__Trial"
               }
             }
           },
@@ -7196,6 +7475,42 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Add"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/novel-sources/trial": {
+      "post": {
+        "summary": "Novel Trial",
+        "operationId": "novel_trial_api_novel_sources_trial_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/inkdesk__online_routes__Trial"
               }
             }
           },
@@ -8104,6 +8419,42 @@
         }
       }
     },
+    "/api/platforms/check": {
+      "post": {
+        "summary": "Check",
+        "operationId": "check_api_platforms_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bootstrap": {
       "get": {
         "summary": "Bootstrap",
@@ -8143,6 +8494,78 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PreferenceWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/preferences/confirm": {
+      "post": {
+        "summary": "Confirm Privacy",
+        "operationId": "confirm_privacy_api_preferences_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_confirm_privacy_api_preferences_confirm_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/preferences/privacy-reset": {
+      "post": {
+        "summary": "Privacy Reset",
+        "operationId": "privacy_reset_api_preferences_privacy_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_privacy_reset_api_preferences_privacy_reset_post"
               }
             }
           },
@@ -8751,6 +9174,8 @@
         "properties": {
           "generation": {
             "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
             "title": "Generation"
           },
           "items": {
@@ -9067,6 +9492,46 @@
         ],
         "title": "Backup"
       },
+      "Body_confirm_privacy_api_preferences_confirm_post": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "localOnly": {
+            "type": "boolean",
+            "title": "Localonly"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generation",
+          "localOnly"
+        ],
+        "title": "Body_confirm_privacy_api_preferences_confirm_post"
+      },
+      "Body_privacy_reset_api_preferences_privacy_reset_post": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generation",
+          "confirmed"
+        ],
+        "title": "Body_privacy_reset_api_preferences_privacy_reset_post"
+      },
       "BookIds": {
         "properties": {
           "generation": {
@@ -9310,6 +9775,8 @@
           },
           "generation": {
             "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
             "title": "Generation"
           },
           "enabled": {
@@ -9333,6 +9800,11 @@
               }
             ],
             "title": "Allow Download"
+          },
+          "adult_confirmed": {
+            "type": "boolean",
+            "title": "Adult Confirmed",
+            "default": false
           }
         },
         "type": "object",
@@ -9858,6 +10330,61 @@
         ],
         "title": "Check"
       },
+      "Choose": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generation",
+          "id",
+          "revision",
+          "keys"
+        ],
+        "title": "Choose"
+      },
+      "Command": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generation",
+          "id"
+        ],
+        "title": "Command"
+      },
       "Confirm": {
         "properties": {
           "token": {
@@ -9987,6 +10514,30 @@
             "maxLength": 32767,
             "minLength": 1,
             "title": "Path"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "expected_cover_sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Cover Sha256"
           }
         },
         "additionalProperties": false,
@@ -10327,6 +10878,61 @@
           "quote"
         ],
         "title": "FactEdit"
+      },
+      "Feed": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 320,
+            "title": "Description",
+            "default": ""
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Url"
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "daily",
+              "weekly"
+            ],
+            "title": "Frequency",
+            "default": "manual"
+          },
+          "paused": {
+            "type": "boolean",
+            "title": "Paused",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "generation",
+          "name",
+          "url"
+        ],
+        "title": "Feed"
       },
       "FileAction": {
         "properties": {
@@ -11033,6 +11639,28 @@
             "maxLength": 4096,
             "title": "Cover Url",
             "default": ""
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished"
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "general",
+              "teen",
+              "adult"
+            ],
+            "title": "Rating",
+            "default": "unknown"
           }
         },
         "type": "object",
@@ -11313,6 +11941,19 @@
               }
             ],
             "title": "Base Revision"
+          },
+          "pdf_x": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf X"
           },
           "pdf_y": {
             "anyOf": [
@@ -11705,6 +12346,31 @@
         "type": "object",
         "title": "Ok"
       },
+      "Ordered": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ids"
+          },
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids",
+          "generation"
+        ],
+        "title": "Ordered"
+      },
       "Organize": {
         "properties": {
           "generation": {
@@ -11924,6 +12590,28 @@
           "pdf_anchor"
         ],
         "title": "PdfAnchorEdit"
+      },
+      "PlatformCheck": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 96,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "id"
+        ],
+        "title": "PlatformCheck"
       },
       "Position": {
         "properties": {
@@ -14021,6 +14709,24 @@
             "minimum": 1.0,
             "title": "Page",
             "default": 1
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "",
+              "search",
+              "discovery",
+              "private",
+              "random"
+            ],
+            "title": "Purpose",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 60,
+            "title": "Category",
+            "default": ""
           }
         },
         "type": "object",
@@ -14347,26 +15053,6 @@
         ],
         "title": "SourceLink"
       },
-      "Trial": {
-        "properties": {
-          "rule": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Rule"
-          },
-          "query": {
-            "type": "string",
-            "maxLength": 160,
-            "title": "Query",
-            "default": ""
-          }
-        },
-        "type": "object",
-        "required": [
-          "rule"
-        ],
-        "title": "Trial"
-      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -14458,6 +15144,17 @@
             "type": "string",
             "const": "file",
             "title": "Mode"
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "general",
+              "teen",
+              "unknown",
+              "adult"
+            ],
+            "title": "Rating",
+            "default": "unknown"
           },
           "ext": {
             "type": "string",
@@ -14902,6 +15599,37 @@
         ],
         "title": "Write"
       },
+      "inkdesk__online_routes__Trial": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "item": {
+            "$ref": "#/components/schemas/Item"
+          },
+          "chapter_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Chapter Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation",
+          "source",
+          "item",
+          "chapter_id"
+        ],
+        "title": "Trial"
+      },
       "inkdesk__online_routes__Update": {
         "properties": {
           "generation": {
@@ -14940,6 +15668,26 @@
         },
         "type": "object",
         "title": "Preview"
+      },
+      "inkdesk__source_import__Trial": {
+        "properties": {
+          "rule": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Rule"
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Query",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule"
+        ],
+        "title": "Trial"
       }
     }
   }

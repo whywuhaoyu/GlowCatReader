@@ -1,0 +1,260 @@
+// 仅对 scripts/cover_smoke.py 新建的独立演示库执行，不接受正式客户端或远端地址。
+const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
+const { chromium } = require('playwright-core')
+
+const designKey = 'inkdesk.cover.design'
+const hash = content => crypto.createHash('sha256').update(content).digest('hex')
+const button = (scope, name) => scope.getByRole('button', { name, exact: true }).first()
+
+async function test() {
+  const [,, origin, folder] = process.argv
+  assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+  const root = fs.realpathSync(folder)
+  const source = path.join(root, 'examples', '雾港来信.txt')
+  const picture = path.join(root, 'examples', '归岸', '01.png')
+  const before = hash(fs.readFileSync(source))
+  const imageHash = hash(fs.readFileSync(picture))
+  const problems = []
+  const browser = await chromium.launch({ channel: 'msedge', headless: true })
+  try {
+    // 每次 newPage 用新的浏览器上下文，避免同源 localStorage 掩盖书库同步问题。
+    async function isolatedPage() {
+      const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1310, height: 780 } })
+      page.setDefaultTimeout(10000)
+      page.on('pageerror', error => problems.push(error.message))
+      await page.route('**/*', route => {
+        const url = new URL(route.request().url())
+        if (url.origin === origin || ['data:', 'blob:'].includes(url.protocol)) return route.continue()
+        problems.push('出现意外外部请求')
+        return route.abort()
+      })
+      return page
+    }
+    let page = await isolatedPage()
+    const read = async url => {
+      const response = await page.request.get(origin + '/api/' + url)
+      assert.equal(response.status(), 200)
+      return response.json()
+    }
+    const preferences = async () => (await read('preferences')).items[designKey]
+    const records = async () => (await read('books')).items
+    assert.equal(fs.realpathSync((await read('bootstrap')).data_root), root)
+    const books = await records()
+    assert.equal(books.length, 12)
+    const lead = books.find(b => b.title === '雾港来信' && b.author === '林屿')
+    assert(lead && !lead.cover_url && lead.sha256 === before)
+    assert.equal(await preferences(), undefined)
+
+    const nav = name => button(page.locator('.folio-masthead'), name).click()
+    const card = () => page.locator('.books-grid .books-item[data-book="' + lead.id + '"]')
+    const cover = () => card().locator('.books-cover .ink-book-cover')
+    const work = () => page.locator('.cover-workshop[open]')
+    const tap = name => button(work(), name).click()
+    const save = async (name = '保存封面') => {
+      await tap(name)
+      await work().waitFor({ state: 'hidden' })
+    }
+    const single = async () => {
+      await card().locator('.books-cover').click({ button: 'right' })
+      await button(page.locator('.shelf-context'), '封面工坊').click()
+      await work().waitFor()
+    }
+    const current = async () => (await records()).find(book => book.id === lead.id)
+    const start = async () => {
+      await page.goto(origin)
+      assert.equal(await page.locator('.ink-lead h1').innerText(), lead.title)
+      const series = await page.locator('.ink-lead .ink-book-cover').getAttribute('data-series')
+      await nav('书架')
+      assert.equal(await cover().getAttribute('data-series'), series)
+      return series
+    }
+    const initial = await start()
+    assert(initial)
+    await single()
+    const catalog = work().locator('.binding-catalog button')
+    const names = await catalog.evaluateAll(rows => rows.map(row => row.getAttribute('aria-label')))
+    assert(new Set(names).size >= 30)
+    for (const name of ['海岸书房', '潮汐套印', '航海图志', '港湾构成', '海岸木刻', '芦花铜版', '地平线', '港町电车', '鲸跃星河', '对白小剧场', '逐格胶片']) {
+      assert(names.includes(name))
+    }
+    await tap('版本比较')
+    const choices = work().getByRole('group', { name:'本书六款封面' }).locator('button')
+    assert.equal(await choices.count(), 6)
+    for (const sample of await choices.all()) {
+      assert.equal(await sample.locator('.ink-cover-title').textContent(), lead.title)
+      assert.equal(await sample.locator('.ink-cover-author').textContent(), lead.author)
+    }
+    await tap('蓝绿海岸木刻')
+    assert.equal(await choices.locator('small').filter({hasText:'当前选中'}).count(), 1)
+    assert.equal(await preferences(), undefined)
+    await page.keyboard.press('Escape')
+    await work().locator('.binding-preview [data-series="woodcut"]').waitFor()
+    await tap('版本比较')
+    assert.equal(await choices.first().getAttribute('aria-pressed'), 'true')
+    await tap('返回选款')
+    await tap('松烟山水')
+    await tap('紫檀')
+    await work().locator('.binding-preview [data-series="wash"]').waitFor()
+    await save('取消')
+    assert.equal(await preferences(), undefined)
+    assert.equal(await cover().getAttribute('data-series'), initial)
+
+    // 本机写入失败时留在工坊保留草稿，恢复后可以直接重试。
+    await single()
+    await tap('松烟山水')
+    await tap('紫檀')
+    const block = await page.evaluateHandle(key => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (k, v) {
+        if (k === key) throw new DOMException('模拟存储空间已满', 'QuotaExceededError')
+        return write.call(this, k, v)
+      }
+      return () => { Storage.prototype.setItem = write }
+    }, designKey)
+    try {
+      await tap('保存封面')
+      await work().getByRole('alert').filter({ hasText: '没有保存封面偏好' }).waitFor()
+      assert.equal(await preferences(), undefined)
+    } finally {
+      await block.evaluate(restore => restore())
+      await block.dispose()
+    }
+    await save()
+    assert.deepEqual((await preferences()).books[lead.id], { series: 'wash', tone: 'plum' })
+    await nav('设置')
+    await button(page, '预览默认封面').click()
+    await tap('古籍线装')
+    await tap('花卉图谱')
+    await tap('书架预览')
+    const pool = await work().locator('.binding-wall .ink-book-cover').evaluateAll(rows => rows.map(r => r.dataset.series))
+    assert.equal(pool.length, books.length - 1)
+    assert.deepEqual([...new Set(pool)].sort(), ['petal', 'stitched'])
+    await save('保存默认封面')
+    assert.deepEqual((await preferences()).favorites, ['stitched', 'petal'])
+    await page.close()
+    page = await isolatedPage()
+    assert.equal(await start(), 'wash')
+    const others = page.locator('.books-item:not([data-book="' + lead.id + '"]) .books-cover .ink-book-cover')
+    assert(await others.evaluateAll(nodes => nodes.length === 11 && nodes.every(e => ['stitched', 'petal'].includes(e.dataset.series))))
+    await card().locator('.shelf-detail-trigger').click()
+    const detail = page.locator('.shelf-detail[open]')
+    await detail.locator('.detail-cover [data-series="wash"]').waitFor()
+    await button(detail, '关闭书籍详情').click()
+
+    // 只模拟本地文件选择器。预览、校验、保存副本和重新加载均走服务。
+    async function preview() {
+      await single()
+      await page.evaluate(file => {
+        window.__TAURI__ = { core: { invoke: async command => {
+          if (command !== 'pick_book_cover') throw new Error('未预期的桌面调用')
+          return file
+        } } }
+      }, picture)
+      try {
+        await tap('使用本地图片')
+        await work().getByAltText('所选本地图片预览').evaluate(img => img.decode())
+      } finally {
+        await page.evaluate(() => { delete window.__TAURI__ })
+      }
+    }
+    await preview()
+    await save('取消')
+    assert.equal((await current()).cover_url, null)
+    await preview()
+    await save()
+    await cover().locator('img').evaluate(img => img.decode())
+    assert.equal((await current()).cover_sha256, imageHash)
+    assert.equal((await preferences()).books[lead.id], undefined)
+    await single()
+    await tap('竹林剑影')
+    await save()
+    assert.equal(await cover().getAttribute('data-series'), 'bamboo')
+    assert.equal((await preferences()).books[lead.id].insteadOf, imageHash)
+    assert.equal((await current()).cover_sha256, imageHash)
+    await single()
+    await tap('使用原有图片')
+    await save()
+    await cover().locator('img').evaluate(img => img.decode())
+
+    const grid = page.locator('.books-grid .books-item')
+    assert.equal(await grid.first().getAttribute('data-book'), lead.id)
+    await grid.first().locator('.books-cover').click({ modifiers: ['Control'] })
+    await grid.nth(2).locator('.books-cover').click({ modifiers: ['Shift'] })
+    const batch = page.locator('.books-batch-toolbar').filter({ hasText: '已选 3 本' })
+    await button(batch, '封面工坊').click()
+    await work().getByRole('status').filter({ hasText: '保留 1 张图片封面' }).waitFor()
+    await tap('远征城堡')
+    await tap('书架预览')
+    assert.equal(await work().locator('.binding-wall [data-series="citadel"]').count(), 2)
+    await save('应用到 2 本')
+    const overrides = (await preferences()).books
+    assert.equal(overrides[lead.id], undefined)
+    assert.equal(Object.values(overrides).filter(choice => choice.series === 'citadel').length, 2)
+    const managed = await current()
+    assert.equal(managed.cover_sha256, imageHash)
+    assert.equal(hash(await (await page.request.get(origin + managed.cover_url)).body()), imageHash)
+    assert.equal(hash(fs.readFileSync(source)), before)
+    assert.equal(hash(fs.readFileSync(picture)), imageHash)
+
+    await button(batch, '封面工坊').click()
+    await tap('自动搭配')
+    await save('应用到 2 本')
+    assert.deepEqual((await preferences()).books, {})
+    await page.keyboard.press('Escape')
+    await batch.waitFor({ state: 'hidden' })
+    await nav('设置')
+    await button(page, '预览默认封面').click()
+    await tap('自动搭配')
+    await save('保存默认封面')
+    assert.deepEqual(await preferences(), { books: {}, favorites: [] })
+
+    // 工坊已保存的是图片。短暂取图失败只回退画面，不替换记录；换一个上下文后应能再次看到图片。
+    await page.close()
+    page = await isolatedPage()
+    const paint = origin + managed.cover_url
+    let failed = 0
+    await page.route(paint, route => {
+      failed++
+      return route.fulfill({ status: 404, body: '' })
+    })
+    await page.goto(origin)
+    await page.locator('.ink-lead .ink-book-cover[data-series="' + initial + '"]').waitFor()
+    await nav('书架')
+    await card().locator('.ink-book-cover[data-series="' + initial + '"]').waitFor()
+    assert(failed > 0)
+    assert.equal((await current()).cover_sha256, imageHash)
+    assert.deepEqual(await preferences(), { books: {}, favorites: [] })
+    await page.close()
+    page = await isolatedPage()
+    await page.goto(origin)
+    await page.locator('.ink-lead .ink-book-cover img').evaluate(img => img.decode())
+
+    // 书库隐私设置在首屏生效，隐藏的封面不发起取图，也不把真实标题写入图案。
+    await page.close()
+    page = await isolatedPage()
+    let coverRequests = 0
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/books/' + lead.id + '/cover') coverRequests++
+    })
+    await page.route('**/api/preferences', async route => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const response = await route.fetch()
+      const data = await response.json()
+      data.items['inkdesk.privacy'] = { works: { [lead.id]: { hideCover: true } } }
+      await route.fulfill({ response, json: data })
+    })
+    await start()
+    await cover().locator('.cover-hidden').waitFor()
+    assert.equal(await cover().locator('text,img').count(), 0)
+    assert.equal(coverRequests, 0)
+    assert.deepEqual(problems, [])
+    console.log('封面工坊通过，已验取消、失败重试、跨上下文同步、混合选款、缺图回退、图片恢复、批量保护和隐藏封面。')
+  } finally {
+    await browser.close()
+  }
+}
+
+test().catch(error => { console.error(error); process.exitCode = 1 })

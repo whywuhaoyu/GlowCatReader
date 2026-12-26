@@ -1,6 +1,5 @@
 """网络书目独立于本地原件表。章节身份跟随站内链接，阅读位置不依赖目录顺序。"""
 import json
-from uuid import UUID
 from . import source_import, source_rules, novel_sources
 from .comic_net_sources import digest
 from .store import dumps
@@ -15,6 +14,16 @@ def create_tables(db):
         duration INTEGER NOT NULL DEFAULT 0, opened TEXT NOT NULL DEFAULT '', removed TEXT NOT NULL DEFAULT '',
         checked TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', follow INTEGER NOT NULL DEFAULT 0,
         created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE(source_id,url))''')
+    columns = {r[1] for r in db.execute('PRAGMA table_info(online_books)')}
+    if 'rating' not in columns:
+        db.execute("ALTER TABLE online_books ADD COLUMN rating TEXT NOT NULL DEFAULT 'unknown'")
+    if 'last_success' not in columns:
+        db.execute("ALTER TABLE online_books ADD COLUMN last_success TEXT NOT NULL DEFAULT ''")
+        db.execute("UPDATE online_books SET last_success=checked WHERE error=''")
+    if 'renamed' not in columns:
+        db.execute("ALTER TABLE online_books ADD COLUMN renamed INTEGER NOT NULL DEFAULT 0")
+    if 'finished' not in columns:
+        db.execute("ALTER TABLE online_books ADD COLUMN finished INTEGER")
     db.execute('''CREATE TABLE IF NOT EXISTS online_chapters(
         book_id TEXT NOT NULL REFERENCES online_books(id), id TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL,
         ordinal INTEGER NOT NULL, is_new INTEGER DEFAULT 0, missing INTEGER DEFAULT 0,
@@ -40,21 +49,24 @@ def validate(db, *, allow_damaged=False):
     issues = []
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='novel_sources'").fetchone():
         return issues
-    from .backup_validation import require
+    from .backup_validation import canonical_uuid, require
+    if 'rating' in {r[1] for r in db.execute('PRAGMA table_info(online_books)')}:
+        require(not db.execute("SELECT 1 FROM online_books WHERE rating IS NULL OR rating NOT IN ('unknown','general','teen','adult') LIMIT 1").fetchone(), '网络书籍分级无效')
     sources = {}
     for key, raw in db.execute('SELECT id,data FROM novel_sources'):
         source = json.loads(raw)
+        require(isinstance(source, dict), '小说书源配置格式无效')
         if key in novel_sources.BUILTINS:
             expected = dict(novel_sources.BUILTINS[key], enabled=bool(source.get('enabled')))
         else:
-            require(str(UUID(key)) == key, '小说来源标识不合法')
+            require(canonical_uuid(key), '无法识别小说来源，请核对书库版本和来源标识')
             expected = dict(source_rules.normalize(source['rules']), id=key, enabled=bool(source.get('enabled')),
                             allow_download=bool(source.get('allow_download')))
         require(expected == source, '小说书源数据与规则不一致')
         sources[key] = expected
     for key, sid, url, cover, state, settings, status in db.execute(
             'SELECT id,source_id,url,cover,position,settings,status FROM online_books ORDER BY id'):
-        require(key.startswith('web-') and str(UUID(key[4:])) == key[4:] and sid in sources, '网络书籍标识或来源无效')
+        require(isinstance(key, str) and key.startswith('web-') and canonical_uuid(key[4:]) and sid in sources, '网络书籍标识或来源无效')
         require(status in ('reading','want','read') and isinstance(json.loads(settings), dict), '网络书籍状态无效')
         require(source_rules.public_url(url, sources[sid]['url']) == url, '小说地址不合法')
         if cover:
@@ -99,6 +111,7 @@ def restore(db):
         src.update(enabled=False, allow_download=novel_sources.BUILTINS.get(key,{}).get('allow_download', False))
         db.execute('UPDATE novel_sources SET data=? WHERE id=?', (dumps(src),key))
     db.execute("UPDATE online_downloads SET status='paused',ticket='' WHERE status IN ('waiting','running')")
-    db.execute("UPDATE online_books SET follow=0")
+    db.execute("DELETE FROM source_consents")
+    db.execute("UPDATE source_feeds SET paused=1")
     db.execute('DELETE FROM source_tests')
     db.execute("UPDATE meta SET value='false' WHERE key='novel_scheduled'")

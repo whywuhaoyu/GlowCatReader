@@ -3,6 +3,7 @@ const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { resolve } = require('node:path')
+const { readFileSync } = require('node:fs')
 
 async function test() {
   const [, , origin, root] = process.argv
@@ -292,7 +293,11 @@ async function test() {
     const failHydration = route => route.request().method() === 'GET'
       ? route.fulfill({ status: 503, json: { detail: '偏好读取失败' } }) : route.continue()
     await page.route('**/api/preferences', failHydration)
+    // 先确认服务确实切库，再检查故意注入的前端偏好读取失败。
+    const committed = page.waitForResponse(response =>
+      response.url() === origin + '/api/restore/commit' && response.request().method() === 'POST')
     await click('确认恢复备份')
+    assert.equal((await committed).status(), 200, '恢复提交失败，尚未进入偏好重载阶段')
     await button('重新加载').waitFor()
     assert.notEqual((await api('/bootstrap')).generation, boot.generation)
     await page.locator('.toastline').getByRole('button', { name: '关闭提示' }).click()
@@ -326,6 +331,14 @@ async function test() {
     await button('继续阅读').waitFor()
     assert.notEqual((await api('/bootstrap')).generation, previous)
     await favorites([a])
+    // 还要从已切换的书库读出托管原图，防止只有漫画元数据恢复成功。
+    const restoredComics = (await api('/comics')).items
+    assert.deepEqual(restoredComics.map(item => item.title), ['归岸'])
+    const restoredComic = await api('/comics/detail/' + restoredComics[0].id)
+    assert.deepEqual(restoredComic.chapters.map(chapter => chapter.page_count), [1])
+    const recoveredPage = await page.request.get(origin + '/api/comics/chapters/' + restoredComic.chapters[0].id + '/pages/0')
+    assert.equal(recoveredPage.status(), 200)
+    assert((await recoveredPage.body()).equals(readFileSync(resolve(root, 'examples', '归岸', '01.png'))), '恢复后的托管漫画应与原件一致')
     // 同代本地缓存有异常时保留本机原值并允许进入，不能阻断整座书库。
     const generation = (await api('/bootstrap')).generation
     await page.evaluate(({ generation, markers }) => {
@@ -339,6 +352,69 @@ async function test() {
     await button('继续阅读').waitFor()
     assert.equal(await page.evaluate(key => localStorage.getItem(key), markers), '{bad')
     assert.equal((await api('/preferences')).items[markers][a].includes('favorite'), true)
+    // 隐私记录损坏时，进入保护页前不能清除同代缓存，也不能短暂请求书库、封面或订阅。
+    const privacyKey = 'inkdesk.privacy'
+    const hidden = { localOnly: true, works: { [id]: { private: true, hideCover: true } } }
+    await api('/preferences', { generation, items: { [privacyKey]: hidden } })
+    await page.evaluate(([key, data]) => localStorage.setItem(key, JSON.stringify(data)), [privacyKey, hidden])
+    const beforeProtection = await api('/preferences')
+    delete beforeProtection.items[privacyKey]
+    beforeProtection.invalid.push(privacyKey)
+    const fetches = []
+    const watchProtection = request => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith('/api/') && !['/api/bootstrap', '/api/preferences'].includes(path)) fetches.push(path)
+    }
+    page.on('request', watchProtection)
+    await page.route('**/api/preferences', route => route.fulfill({ json: beforeProtection }), { times: 1 })
+    await page.reload()
+    await page.locator('.privacy-block').waitFor()
+    await page.keyboard.press('Control+k')
+    await page.keyboard.press('Control+2')
+    await click('重设隐私偏好')
+    await click('取消')
+    assert.equal(await page.locator('img:not(.folio-nameplate img):visible').count(), 0)
+    assert.equal((await page.locator('body').innerText()).includes('雾港来信'), false)
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), privacyKey), JSON.stringify(hidden))
+    assert.deepEqual(fetches, [])
+    page.off('request', watchProtection)
+    await click('重新加载')
+    await ready()
+    await click('书架')
+    await page.locator('.books-item').first().waitFor()
+    assert.equal(await card(id).count(), 0)
+    assert.deepEqual((await api('/preferences')).items[privacyKey], hidden)
+    // 模拟重设成功但确认响应丢失，重载不能把先前待同步的联网选择写回。
+    const sourceKey = 'inkdesk.sources'
+    await page.evaluate(({ generation, privacyKey, sourceKey }) => {
+      localStorage.setItem(privacyKey, JSON.stringify({ localOnly: false }))
+      localStorage.setItem(sourceKey, JSON.stringify({ defaults: { novel: '', comic: '' } }))
+      localStorage.setItem('inkdesk.preferences.owner.v1', JSON.stringify({ generation, dirty: [privacyKey, sourceKey] }))
+    }, { generation, privacyKey, sourceKey })
+    await page.route('**/api/preferences', route => route.fulfill({ json: beforeProtection }), { times: 1 })
+    await page.reload()
+    await page.locator('.privacy-block').waitFor()
+    await page.route('**/api/preferences/privacy-reset', route => route.abort('failed'), { times: 1 })
+    await click('重设隐私偏好')
+    await click('确认重设')
+    await page.locator('.toastline[role=alert]').waitFor()
+    // 库中仅本地偏好已经生效。同时注入单独的来源偏好故障，核对两类默认范围。
+    const damagedSources = await api('/preferences')
+    const sourceBefore = damagedSources.items[sourceKey]
+    delete damagedSources.items[sourceKey]
+    damagedSources.invalid.push(sourceKey)
+    await page.route('**/api/preferences', route => route.fulfill({ json: damagedSources }), { times: 1 })
+    await click('重新加载')
+    await ready()
+    assert.deepEqual((await api('/preferences')).items[privacyKey], hidden)
+    assert.deepEqual((await api('/preferences')).items[sourceKey], sourceBefore)
+    const defaults = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).defaults, sourceKey)
+    assert.deepEqual(defaults, { novel: '!missing', comic: '!missing' })
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('inkdesk.preferences.owner.v1')).dirty), [])
+    await api('/preferences', { generation, items: { [sourceKey]: { defaults: { novel: 'restored', comic: '' } } } })
+    await page.reload()
+    await ready()
+    assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).defaults.novel, sourceKey), 'restored')
     assert.deepEqual(errors, [])
     console.log('开书异常、进度核对、准备候选、保全确认、收藏恢复与重试通过')
   } finally {

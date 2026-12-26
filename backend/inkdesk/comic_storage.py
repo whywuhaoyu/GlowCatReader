@@ -8,9 +8,9 @@ import stat
 import time
 from uuid import UUID
 
-from .comic_network import _locations, archive_store, safe_path
+from .comic_network import _drop_page_list, _locations, archive_store, has_album_position, merge_ratings, safe_path
 from .comic_net_sources import ARCHIVES
-from .store import uid, now
+from .store import dumps, uid, now
 
 
 def _safe_file(store, path):
@@ -72,19 +72,41 @@ def _owned_files(store, row):
 
 def _downloads(db):
     return db.execute("""SELECT c.title AS comic_title,h.id,h.comic_id,h.title,h.locator,h.page_count,
-            h.downloaded,d.status FROM comic_chapters h JOIN comics c ON h.comic_id=c.id
+            h.downloaded,d.status,d.done,s.source_id,json_extract(s.item,'$.rating') AS rating FROM comic_chapters h JOIN comics c ON h.comic_id=c.id
             JOIN comic_subscriptions s ON s.comic_id=c.id LEFT JOIN comic_downloads d ON d.chapter_id=h.id
             WHERE c.source='network' AND (h.downloaded=1 OR d.done>0)
             ORDER BY c.title,c.id,h.position""")
 
 
+def _digest(evidence):
+    return hashlib.sha256(dumps(evidence).encode()).hexdigest()
+
+
+def _remaining(row, files):
+    """只能继续上次双确认后中断的移除，不接受普通下载的残页。"""
+    if row['downloaded']:
+        return files, None
+    pending = json.loads(row['locator']).get('pending_removal')
+    if not pending:
+        return files, None
+    first, stop = pending['first'], pending['stop']
+    if (type(first) is not int or type(stop) is not int or not 0 < first < stop <= len(files)
+            or stop-first != row['done'] or not pending['digest']
+            or any(p.exists() or p.is_symlink() for p in files[:first]+files[stop:])):
+        raise ValueError('原先的离线文件范围已变化，已保留')
+    return files[first:stop], pending['digest']
+
+
 def _summary(store, db):
     groups, shared = {}, {}
     for row in _downloads(db):
-        group = groups.setdefault(row['comic_id'], dict(id=row['comic_id'], title=row['comic_title'], size=0, entries=[]))
-        item = dict(id=row['id'], titles=[row['title']], size=0, path='', count=0, reason='', archive=False)
+        group = groups.setdefault(row['comic_id'], dict(id=row['comic_id'], comic_id=row['comic_id'],
+                                  title=row['comic_title'], source_id=row['source_id'], rating=row['rating'], size=0, entries=[]))
+        item = dict(id=row['id'], titles=[row['title']], size=0, path='', count=0, reason='', archive=False, pending_removal=False)
         try:
             files, archive = _owned_files(store, row)
+            files, prior = _remaining(row, files)
+            item['pending_removal'] = bool(prior)
             path = files[0] if archive else files[0].parent
             if archive and path in shared:
                 shared[path]['titles'].append(row['title'])
@@ -101,7 +123,9 @@ def _summary(store, db):
                 item['size'] += identity[3]
                 if receipts.get(str(file)) != identity:
                     item['reason'] = '缺少本机下载凭据或文件已更改，仅可查看'
-            if not row['downloaded'] or row['status'] in ('waiting','running'):
+            if json.loads(row['locator']).get('damaged'):
+                item['reason'] = '离线页异常，已保留原文件，请核对备份'
+            elif row['status'] in ('waiting','running') or not (row['downloaded'] or prior):
                 item['reason'] = '下载尚未完成'
             elif item['count'] != len(files):
                 item['reason'] = '文件不完整，请重新获取'
@@ -109,14 +133,17 @@ def _summary(store, db):
             item['reason'] = '文件缺失或位置无效'
         group['entries'].append(item)
         group['size'] += item['size']
-    return list(groups.values())
+    return merge_ratings(db,list(groups.values()))
 
 
 def _plan(store, db, key):
     row = next((r for r in _downloads(db) if r['id'] == key), None)
-    if not row or not row['downloaded'] or row['status'] in ('waiting','running'):
+    if not row or row['status'] in ('waiting','running'):
         raise ValueError('请先刷新下载记录，正在下载的章节不可移除')
     files, archive = _owned_files(store, row)
+    files, prior = _remaining(row, files)
+    if not (row['downloaded'] or prior) or json.loads(row['locator']).get('damaged'):
+        raise ValueError('请先核对下载记录和文件完整性')
     receipts = _receipts(store, files[0].parent)
     affected, protected = [], set()
     archive_path = json.loads(row['locator']).get('path')
@@ -127,7 +154,8 @@ def _plan(store, db, key):
             protected.add(Path(loc['path']))
         if ((archive and loc.get('kind') == 'download' and loc.get('path') == archive_path)
                 or (not archive and loc.get('kind') == 'network' and loc.get('chapter_id') == key)):
-            if row['comic_id'] != entry['comic_id'] or not entry['downloaded'] or (not archive and key != entry['id']):
+            if (row['comic_id'] != entry['comic_id'] or (not archive and key != entry['id'])
+                    or not (entry['downloaded'] or prior)):
                 raise ValueError('文件由其他漫画共用，已保留')
             affected.append([entry['id'], entry['title']])
     evidence, output = [], []
@@ -139,6 +167,8 @@ def _plan(store, db, key):
             checksum = hashlib.file_digest(source, 'sha256').hexdigest()
         evidence.append((identity, checksum))
         output.append(dict(path=str(path), size=identity[3], purpose='离线漫画整包' if archive else '漫画离线页'))
+    if prior and _digest(evidence) != prior:
+        raise ValueError('剩余文件与上次核对时不同，已保留')
     return dict(id=key, title=row['comic_title'], chapters=affected, files=output), evidence
 
 
@@ -197,11 +227,29 @@ def register_storage(app, store, network):
                     break
             if not removed:
                 raise ValueError('文件被占用或位置已改变，已保留')
+            remaining = evidence[removed:]
             for chapter, _ in result['chapters']:
-                db.execute('UPDATE comic_chapters SET downloaded=0 WHERE id=?', (chapter,))
-                remaining = evidence[removed:]
-                db.execute("""UPDATE comic_downloads SET status=?,done=?,size=?,updated=?,error=''
+                loc = json.loads(db.execute('SELECT locator FROM comic_chapters WHERE id=?',(chapter,)).fetchone()[0])
+                if remaining:
+                    # 只记录本机核对过的连续剩余页及其身份和内容摘要，不沿用旧确认。
+                    first = int(Path(result['files'][removed]['path']).stem)
+                    loc['pending_removal'] = dict(first=first,stop=first+len(remaining),digest=_digest(remaining))
+                    db.execute("""INSERT OR IGNORE INTO comic_downloads(chapter_id,status,updated)
+                                VALUES(?,'failed',?)""",(chapter,now()))
+                else:
+                    loc.pop('pending_removal',None)
+                    if loc.get('kind') == 'network' and (loc.get('refresh') or loc.get('revised')):
+                        # 移除的是离线副本，旧书签和阅读位置仍然属于原版。
+                        _drop_page_list(loc, False)
+                        if not has_album_position(db, chapter):
+                            loc.pop('revised', None)
+                            loc.pop('page_signature', None)
+                        loc.pop('damaged', None)
+                        loc.pop('damaged_page', None)
+                db.execute('UPDATE comic_chapters SET downloaded=0,locator=? WHERE id=?',(dumps(loc),chapter))
+                db.execute("""UPDATE comic_downloads SET status=?,done=?,size=?,updated=?,error=?
                             WHERE chapter_id=?""", ('failed' if remaining else 'cancelled', len(remaining),
-                            sum(entry[0][3] for entry in remaining), now(), chapter))
+                            sum(entry[0][3] for entry in remaining), now(),
+                            '移除未完成，请在存储管理中重新核对剩余文件' if remaining else '',chapter))
             network.clear_cache()
             return {'removed':removed, 'remaining':len(evidence)-removed}

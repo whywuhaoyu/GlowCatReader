@@ -119,7 +119,8 @@ class LocalState(State):
     active_seconds: list[Annotated[int, Field(strict=True, ge=0, le=253402214399)]] | None = Field(default=None, max_length=60)
     # 旧版待确认请求没有基准版本，只允许识别已有回执或由读者核对。
     base_revision: int | None = Field(default=None, ge=0, strict=True)
-    # 以已绘制的 PDF 页高为 1。没有此字段的旧进度按 scroll 像素恢复。
+    # 已绘制 PDF 纸面上的横向中心、纵向起点。旧进度按 scroll 像素恢复。
+    pdf_x: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
     pdf_y: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
 
 
@@ -173,6 +174,9 @@ class Font(Write):
 
 class Cover(Write):
     path: str = Field(min_length=1, max_length=32767)
+    # 旧客户端直接提交。新客户端确认过预览后，核对待选图片和待替换的封面。
+    sha256: str | None = Field(default=None, pattern='^[0-9a-f]{64}$')
+    expected_cover_sha256: str | None = Field(default=None, pattern='^[0-9a-f]{64}$')
 
 
 class InterfaceFont(Write):

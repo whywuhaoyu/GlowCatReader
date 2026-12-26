@@ -1,5 +1,13 @@
 /** 漫画翻页、跨话和图像尺寸计算。页码从 0 开始。 */
-export type Comic={id:string;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;new_count:number;current_title:string|null;mixed_source:number;completed:number|null;progress:{page?:number}}
+export type Comic={id:string;source_id?:string;source_name?:string;version?:string;mode?:string|null;rating?:import('./privacy').Rating;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;withdrawn?:number;archived_downloads?:number;new_count:number;current_title:string|null;current_missing?:number|boolean;mixed_source:number;completed:number|null;progress:{chapter_id?:string;page?:number}}
+export const supportsComicUpdates=(mode?:string|null)=>mode==='series'||mode==='webimages'
+export function followsComic(c:Comic){
+  return c.source==='network'&&!c.trashed&&!!c.favorite&&supportsComicUpdates(c.mode)
+}
+export function comicCompletion(c:Comic){
+  const continuing=c.source==='network'?supportsComicUpdates(c.mode)&&c.completed!==1:c.completed===0
+  return continuing?'已追平':'已看完'
+}
 export function comicSource(c:Comic){
   if(c.mixed_source)return '漫画 · 混合来源'
   if(c.source==='network')return '网络漫画'
@@ -7,9 +15,26 @@ export function comicSource(c:Comic){
 }
 export function pageLabel(c:Comic){
   const page=c.progress?.page
-  return c.current_title&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页':''
+  return (c.current_title||c.progress?.chapter_id)&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页':''
 }
-export type Chapter={id:string; title:string; page_count:number; is_read:boolean; downloaded?:boolean}
+export function comicPosition(c:Comic){
+  const title=c.current_title||(c.progress?.chapter_id?'上次章节已不在目录':'')
+  if(!title)return c.read_count||c.last_read||c.status==='done'||c.status==='reading'?'暂无具体阅读位置':'未开始阅读'
+  return [title,pageLabel(c),c.current_missing?'已撤下':''].filter(Boolean).join(' · ')
+}
+export type Chapter={id:string;title:string;page_count:number;is_read:boolean|0|1;downloaded?:boolean|0|1;missing?:boolean|0|1;revised?:boolean|0|1}
+export function canReadChapter(c?:Chapter){
+  return !!c&&c.page_count>0&&(!(c.missing||c.revised)||!!c.downloaded)
+}
+export function canReadPage(c:Chapter|undefined,page=0){
+  return !!c&&canReadChapter(c)&&Number.isInteger(page)&&page>=0&&page<c.page_count
+}
+export function chapterNotice(c?:Chapter){
+  if(c?.missing&&c.revised&&!c.downloaded)return '旧版页序已变 · 请从目录选择新版'
+  if(c?.missing)return canReadChapter(c)?'已撤下 · 离线可读':'已撤下 · 无离线副本'
+  if(c?.revised)return canReadChapter(c)?'已改版 · 本机旧版':'已改版 · 待核对'
+  return ''
+}
 
 /** 纯数字匹配完整话数，#序号定位原目录第几项。卷号、番外等仍可按原章名搜索。 */
 export function chapterMatcher(query:string){
@@ -44,7 +69,9 @@ export function adjacent(chapters:Chapter[],current:Page,direction:number):Page|
   let {chapter,page}=current
   page+=direction
   if(page>=0&&page<chapters[chapter].page_count)return {chapter,page}
-  do{chapter+=direction}while(chapters[chapter]&&!chapters[chapter].page_count)
+  // 撤下的离线副本只允许主动打开。跨话、滚动预载和上下话按钮共用现行目录。
+  if(chapters[chapter].missing)return null
+  do{chapter+=direction}while(chapters[chapter]&&(chapters[chapter].missing||!canReadChapter(chapters[chapter])))
   if(!chapters[chapter])return null
   return {chapter,page:direction>0?0:chapters[chapter].page_count-1}
 }

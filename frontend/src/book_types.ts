@@ -11,12 +11,12 @@ export interface Passage {before:string;after:string}
  * @author why
  * @date 2026/12/18
  */
-export interface BookPosition {revision?:number;chapter:number;offset:number;page:number;zoom:number;scroll:number;pdf_y?:number;updated_at:string;anchor?:Passage}
+export interface BookPosition {revision?:number;chapter:number;offset:number;page:number;zoom:number;scroll:number;pdf_x?:number;pdf_y?:number;updated_at:string;anchor?:Passage}
 export interface Book {
-  id:string;title:string;author:string;format:'txt'|'epub'|'pdf'|'web';category_id:string|null
+  id:string;title:string;author:string;format:'txt'|'epub'|'pdf'|'web';category_id:string|null;category?:string
   status:'want'|'reading'|'read';sha256:string;created_at:string;updated_at:string
   chapter_count:number;progress:number;state:BookPosition;duration_seconds:number
-  source_id?:string;source_name?:string;downloaded?:number;fresh?:number;source_enabled?:boolean;allow_download?:boolean
+  rating?:import('./privacy').Rating;source_id?:string;source_name?:string;downloaded?:number;fresh?:number;finished?:boolean|null;follow?:boolean;source_enabled?:boolean;allow_download?:boolean
   current_title?:string;current_missing?:boolean;description?:string;latest?:string;source_note?:string
   cover_url:string|null;cover_sha256:string|null
   removed:boolean;removed_at:string|null
@@ -33,10 +33,11 @@ export interface BookFont {id:string;name:string;format:string;url:string}
 export interface BookSelection {pdf_anchor?:PdfAnchor;quote:string;offset:number;chapter:number}
 export interface ReaderSettings {
   mode:'scroll'|'page';font:string;fontSize:number;lineHeight:number;width:number;theme:import('./reader_themes').ReaderTheme
+  fontWeight:400|500|600|700;verticalMargin:'compact'|'standard'|'wide'
   paperColor:string;inkColor:string;brightness:number;paperShadow:boolean
   letterSpacing:number;paragraphSpacing:number;indent:boolean;align:'default'|'left'|'justify';margin:'compact'|'standard'|'wide';style:'original'|'custom'
   chapterBoundary:'stop'|'next';arrowStep:'lines'|'half'|'page';arrowLines:number
   // 单独保存滚动阅读的鼠标偏好，旧书里的键盘和分页设置仍按原值生效。
   scrollChapterBoundary:'stop'|'next'
 }
-export const defaultReaderSettings:ReaderSettings={mode:'scroll',font:'default',fontSize:23,lineHeight:1.9,width:740,theme:'follow',paperColor:'',inkColor:'',brightness:100,paperShadow:false,letterSpacing:0,paragraphSpacing:.4,indent:true,align:'default',margin:'standard',style:'original',chapterBoundary:'stop',scrollChapterBoundary:'next',arrowStep:'lines',arrowLines:3}
+export const defaultReaderSettings:ReaderSettings={mode:'scroll',font:'default',fontSize:23,fontWeight:400,verticalMargin:'standard',lineHeight:1.9,width:740,theme:'follow',paperColor:'',inkColor:'',brightness:100,paperShadow:false,letterSpacing:0,paragraphSpacing:.4,indent:true,align:'default',margin:'standard',style:'original',chapterBoundary:'stop',scrollChapterBoundary:'next',arrowStep:'lines',arrowLines:3}

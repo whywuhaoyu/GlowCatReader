@@ -2,6 +2,7 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ArrowLeft,Search,X} from 'lucide-vue-next'
 import {normalize} from '../book_shelf'
+import {coverMode} from '../privacy'
 import {cycleDialogFocus} from '../shelf_layout'
 import {api,ApiError} from '../api'
 import type {Book,BookGroup} from '../book_types'
@@ -217,9 +218,9 @@ async function save(){
                 <span v-else>{{custom(row)?'手动修改':row.source}}{{!modified(row)?' · 信息未变':!row.selected?' · 暂不应用':''}}</span>
                 <button v-if="custom(row)" class="quiet link" :disabled="saving" @click="reset(row)">还原建议</button>
               </div>
-              <label v-if="row.cover_url" class="meta-cover">
+              <label v-if="row.cover_url&&coverMode(row.original,'novel')!=='hide'" class="meta-cover">
                 <input v-model="row.cover" type="checkbox" :disabled="saving||row.coverMissing" @change="row.selected=true">
-                <img v-if="!row.coverMissing" :src="row.cover_url" alt="书内封面预览" loading="lazy" @error="row.coverMissing=true;row.cover=false">
+                <img v-if="!row.coverMissing" :style="coverMode(row.original,'novel')==='blur'?{filter:'blur(9px)'}:undefined" :src="row.cover_url" alt="书内封面预览" loading="lazy" @error="row.coverMissing=true;row.cover=false">
                 {{row.coverMissing?'封面无法预览':row.original.cover_url?'用书内封面替换当前封面':'使用书内封面'}}
               </label>
               <small v-else-if="row.cover_error" class="issue">{{row.cover_error}}</small>

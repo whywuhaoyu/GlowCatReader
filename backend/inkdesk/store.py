@@ -61,6 +61,8 @@ class Store:
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.maintenance = False
+        # 仅约束后台取新任务。桌面端核实当前书库隐私前为 None，仅本地时为 False。
+        self.background_online: bool | None = True
         pointer = self.root / 'current.json'
         libraries = self.root / 'stores'
         for name in ('logs', 'runtime', 'backups'):

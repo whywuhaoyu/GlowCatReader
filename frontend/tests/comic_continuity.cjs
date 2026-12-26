@@ -1,4 +1,4 @@
-// 只允许 smoke.py 启动的独立空库。页面、详情和成功写入都走真实服务。
+// 只允许 smoke.py 启动的独立空库。真实导入和写入，末段通过替换目录元数据模拟来源撤下。
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { resolve, join } = require('node:path')
@@ -195,6 +195,13 @@ async function run() {
         const chooseChapter = lead.getByRole('button', { name: '选话', exact: true })
         await chooseChapter.press('Enter')
         const chapterSearch = page.locator('.cd-search input')
+        await chapterSearch.fill('第')
+        const matches = page.locator('.cd-chapters > button')
+        assert.equal(await matches.count(), 3)
+        await chapterSearch.press('Shift+F3')
+        assert(await matches.last().evaluate(el => el === document.activeElement))
+        await page.keyboard.press('F3')
+        assert(await matches.first().evaluate(el => el === document.activeElement), '目录循环定位只移动焦点，不跳转漫画')
         await chapterSearch.fill('２')
         assert.equal(await page.locator('.cd-chapters > button').count(), 1)
         await chapterSearch.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
@@ -222,6 +229,30 @@ async function run() {
         await revisit.click()
         await image(1, 2, 4)
         assert.equal(await revisit.count(), 0, '返回点仅使用一次')
+        await button('切换双页').click()
+        await image(1, 2, 4)
+        await image(1, 2, 5)
+        assert.equal(await page.locator('.cr-pages').innerText(), '4–5 / 7 页')
+        assert(await page.locator('.cr-viewport').evaluate(box => {
+          const viewport = box.getBoundingClientRect()
+          const pages = [...box.querySelectorAll('.cr-image')].map(node => node.getBoundingClientRect())
+          return pages.length === 2 && pages[0].right <= pages[1].left + 1 &&
+            pages.every(r => Math.abs(r.width / r.height - 300 / 440) < .005 &&
+              r.left >= viewport.left - 1 && r.top >= viewport.top - 1 &&
+              r.right <= viewport.right + 1 && r.bottom <= viewport.bottom + 1)
+        }), '整页双页模式保留原图比例，两页都在工具栏之间')
+        await button('切换翻页方向').click()
+        await page.waitForFunction(() => {
+          const pages = document.querySelectorAll('.cr-viewport.cr-reversed .cr-image')
+          return pages.length === 2 && pages[0].getBoundingClientRect().left > pages[1].getBoundingClientRect().left
+        })
+        await button('切换翻页方向').click()
+        await button('适宽').click()
+        assert.equal(await button('适宽').getAttribute('aria-pressed'), 'true')
+        await button('适宽').click()
+        assert.equal(await button('适宽').getAttribute('aria-pressed'), 'false')
+        await button('切换单页').click()
+        assert.equal(await quickMode.inputValue(), 'single')
         await quickMode.selectOption('spread')
         await button('目录').click()
         await button('本话缩略图').click()
@@ -240,6 +271,14 @@ async function run() {
         assert.equal(await page.locator('.cr-image[data-key="1-5"] .cr-placeholder').count(), 1)
         await page.keyboard.press('Control+f')
         const search = page.locator('.cr-search input')
+        await search.fill('第')
+        await search.press('F3')
+        const results = page.locator('.cr-episodes > button')
+        assert(await results.first().evaluate(el => el === document.activeElement))
+        await page.keyboard.press('Shift+F3')
+        assert(await results.last().evaluate(el => el === document.activeElement))
+        await page.keyboard.press('ArrowUp')
+        assert(await results.nth(1).evaluate(el => el === document.activeElement))
         await search.fill('＃３')
         assert.equal(await page.locator('.cr-episodes > button').count(), 1)
         await search.press('Enter')
@@ -514,8 +553,25 @@ async function run() {
     await image(6, 1, 5)
     await close()
 
-    // 最近阅读排序会改变封面位置。鼠标返回仍应停留在进入阅读前浏览的那一屏。
     const shelf = page.locator('.cm-main')
+    const quick = shelf.getByRole('group', { name: '漫画快捷筛选' })
+    const covers = shelf.locator('.cm-grid .cm-cover')
+    await page.setViewportSize({ width: 1280, height: 1024 })
+    await quick.getByRole('button', { name: '离线' }).click()
+    await page.waitForFunction(() => {
+      const row = [...document.querySelectorAll('.cm-grid .cm-cover')].map(el => el.getBoundingClientRect())
+      return row.length === 6 && row.every(r => Math.abs(r.top - row[0].top) < 1 && Math.abs(r.width / r.height - .75) < .005)
+    })
+    assert(await covers.evaluateAll(items => items.every(el => getComputedStyle(el.querySelector('img')).objectFit === 'contain')))
+    await covers.first().press('ArrowRight')
+    assert(await covers.nth(1).evaluate(el => el === document.activeElement))
+    await quick.getByRole('button', { name: '收藏' }).click()
+    await shelf.getByText('这里还没有漫画').waitFor()
+    await quick.getByRole('button', { name: '全部' }).click()
+    await page.setViewportSize({ width: 830, height: 580 })
+    await page.waitForFunction(() => document.querySelector('.cm-main').scrollHeight > document.querySelector('.cm-main').clientHeight)
+
+    // 最近阅读排序会改变封面位置。鼠标返回仍应停留在进入阅读前浏览的那一屏。
     const lastCover = shelf.locator('.cm-grid .cm-cover').last()
     await shelf.evaluate(el => { el.scrollTop = el.scrollHeight })
     await lastCover.scrollIntoViewIfNeeded()
@@ -527,6 +583,134 @@ async function run() {
     await close()
     await (await reloaded).finished()
     await page.waitForFunction(y => Math.abs(document.querySelector('.cm-main').scrollTop - y) < 3, beforeReading)
+
+    // 沿用真实导入的书页、书签与进度接口，在书架与目录元数据里模拟来源改名、撤下和页图改版。
+    const chapters = (await historic.detail()).chapters
+    const [live, copy, gone] = chapters
+    for (const [chapter_id, note] of [[copy.id, '保留本地副本'], [gone.id, '保留撤下话的备注']]) {
+      await api('/comics/bookmarks', { id: historic.id, chapter_id, generation: boot.generation, page: 3, note })
+    }
+    const preserved = (await historic.detail()).progress
+    const requests = []
+    const recorded = r => {
+      const url = new URL(r.url())
+      if (url.pathname.includes('/api/comics/chapters/')) requests.push(url.pathname)
+    }
+    page.on('request', recorded)
+    const detailUrl = origin + '/api/comics/detail/' + historic.id
+    let allGone = false, revised = false
+    const catalogUrl = origin + '/api/comics'
+    await page.route(catalogUrl, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      const sample = data.items.find(item => item.id === historic.id)
+      data.items = [{ ...sample, source: 'network', status: 'reading', count: revised ? 3 : allGone ? 0 : 1,
+        read_count: 0, downloads: 1, withdrawn: revised ? 0 : allGone ? 3 : 2, archived_downloads: revised ? 0 : 1 }]
+      await route.fulfill({ response, json: data })
+    })
+    await page.route(detailUrl, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.source = 'network'
+      data.progress = { chapter_id: gone.id, page: 3, offset: 0 }
+      data.chapters = [
+        { ...live, source: 'network', title: '第1话 新题名', missing: Number(allGone), downloaded: 0, is_read: 0 },
+        { ...copy, source: 'network', missing: Number(!revised), revised: Number(revised), downloaded: 1, is_read: 1 },
+        { ...gone, source: 'network', missing: Number(!revised), revised: Number(revised), downloaded: 0, is_read: 0 }
+      ]
+      data.settings = { ...data.settings, mode: 'single', autoHide: false, pin: false }
+      await route.fulfill({ response, json: data })
+    })
+    const sampledCard = page.locator('.cm-grid [data-comic="' + historic.id + '"]')
+    await go()
+    await sampledCard.waitFor()
+    assert.match(await sampledCard.innerText(), /保留 1 话副本/)
+    assert.doesNotMatch(await sampledCard.innerText(), /全部离线/)
+    await sampledCard.locator('.cm-cover').click()
+    const overview = page.locator('.cd-overview')
+    await overview.waitFor()
+    assert.match(await overview.innerText(), /已读\s*0\s*\/\s*1 话/)
+    assert.equal(await overview.locator('progress').getAttribute('max'), '1')
+    assert.match(await page.locator('.cd-latest').innerText(), /新题名/)
+    assert(await page.locator('.cd-read').isDisabled())
+    assert.equal(await page.locator('.comic-reader').count(), 0)
+    assert.deepEqual((await historic.detail()).progress, preserved)
+    const retired = page.locator('.cd-archive-note button')
+    await retired.click()
+    const rows = page.locator('.cd-chapters > button')
+    assert.equal(await rows.count(), 2)
+    assert.match(await rows.first().innerText(), /离线可读/)
+    assert.equal(await rows.last().getAttribute('aria-disabled'), 'true')
+    await button('批量选择').click()
+    await rows.first().click()
+    assert(await button('读到此处').isDisabled())
+    await button('取消选择').click()
+    await retired.click()
+    await button('书签').click()
+    assert(await page.locator('.cd-record').filter({ hasText: '保留撤下话的备注' }).isDisabled())
+    await button('章节目录').click()
+    await page.locator('.cd-latest').click()
+    await image(6, 1, 1)
+    assert(await button('下一话').isDisabled())
+    await page.keyboard.press('End')
+    await image(6, 1, 7)
+    await page.keyboard.press('ArrowRight')
+    await page.getByText('已读至最新话', { exact: true }).waitFor()
+    const displayMode = page.getByLabel('切换阅读模式', { exact: true })
+    await displayMode.selectOption('strip')
+    await page.locator('.cr-image[data-key="0-5"]').waitFor({ state: 'attached' })
+    assert.equal(await page.locator('.cr-image:not([data-key^="0-"])').count(), 0)
+    await displayMode.selectOption('single')
+    await image(6, 1, 7)
+    assert(!requests.some(url => url.includes(copy.id) || url.includes(gone.id)), '到达最后一话不能自动读取已撤下的话')
+    await page.keyboard.press('Control+f')
+    const search = page.locator('.cr-search input')
+    await search.fill('#3')
+    await search.press('Enter')
+    assert.equal(await page.locator('.cr-episodes button').getAttribute('aria-disabled'), 'true')
+    await image(6, 1, 7)
+    await button('书签').click()
+    assert(await page.locator('.cr-mark-row').filter({ hasText: '保留撤下话的备注' }).locator('button').first().isDisabled())
+    await page.locator('.cr-mark-row').filter({ hasText: '保留本地副本' }).locator('button').first().click()
+    await image(6, 2, 4)
+    assert.match(await page.locator('.cr-top strong').textContent(), /离线副本/)
+    assert(await button('下一话').isDisabled())
+    await page.keyboard.press('Alt+ArrowLeft')
+    await image(6, 1, 7)
+    await button('返回漫画空间').click()
+    await overview.waitFor()
+    assert(!requests.some(url => url.includes(gone.id)), '没有离线副本的撤下话不能发起原图或缩略图请求')
+    assert.equal((await historic.detail()).bookmarks.length, 2)
+    allGone = true
+    await go()
+    await sampledCard.waitFor()
+    assert.equal(await sampledCard.locator('progress').count(), 0)
+    assert.doesNotMatch(await sampledCard.innerText(), /0 \/ 0/)
+    await sampledCard.locator('.cm-cover').click()
+    await retired.waitFor()
+    assert.equal(await page.locator('.cd-latest,.cd-overview progress').count(), 0)
+    assert.equal(await rows.count(), 3)
+    await rows.filter({ hasText: '离线可读' }).click()
+    await image(6, 2, 1)
+    await button('返回漫画空间').click()
+    await retired.waitFor()
+    allGone = false
+    revised = true
+    await historic.open()
+    await overview.waitFor()
+    assert(await page.locator('.cd-latest').isDisabled())
+    assert.equal(await rows.filter({ hasText: '待核对' }).getAttribute('aria-disabled'), 'true')
+    await rows.filter({ hasText: '本机旧版' }).click()
+    await image(6, 2, 1)
+    assert.match(await page.locator('.cr-top strong').textContent(), /本机旧版/)
+    assert(await button('下一话').isDisabled())
+    assert(!requests.some(url => url.includes(gone.id)), '改版后的未完整副本不能同新版混读')
+    await button('返回漫画空间').click()
+    await overview.waitFor()
+    await page.unroute(catalogUrl)
+    await page.unroute(detailUrl)
+    page.off('request', recorded)
+    console.log('漫画撤下话保留书签与离线副本，现行章节的完成进度、预取和改版提示通过')
     assert.deepEqual(errors, [])
     console.log('漫画真实导入、选话、跳页、查阅返回与图内恢复、画面模式、跨话续读、故障重试、末图边界、书签移除确认、窄窗键盘与缩放通过')
   } finally {

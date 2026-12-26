@@ -24,6 +24,7 @@ class VolumeItem(BaseModel):
     title: str = Field(min_length=1, max_length=512)
     url: str = Field(min_length=1, max_length=4096)
     mode: Literal['file']
+    rating: Literal['general','teen','unknown','adult'] = 'unknown'
     ext: str = Field(default='', max_length=8)
 
 
@@ -51,7 +52,7 @@ def create_tables(db):
 def inspect(src, item):
     if not src.get('allow_download', True):
         raise ValueError('请在漫画源管理中确认来源允许下载')
-    if src['kind'] not in ('direct','opds','webdav','wolf','densho','commons') or item.get('mode')!='file':
+    if src['kind'] not in ('direct','opds','webdav','wolf','densho','commons','open-volumes') or item.get('mode')!='file':
         raise ValueError('该来源没有提供可下载的整卷文件')
     url = item['url']
     if src['kind']=='direct' and url!=src['url']:
@@ -60,6 +61,13 @@ def inspect(src, item):
         from .comic_open import files
         if not any(x['url']==url for x in files(src)):
             raise ValueError('原站目录中没有这份文件')
+    if src['kind']=='open-volumes':
+        from .comic_editions import discover
+        if not any(x['url']==url for x in discover(src)):
+            raise ValueError('公开卷册目录中没有这份受许可的文件')
+        if src['id'] in ('cc-works', 'nylnook', 'wipo-comics'):
+            from .comic_publications import verify_volume
+            verify_volume(src, url)
     if src['kind']=='commons':
         from .comic_open import commons
         if not any(x['url']==url for x in commons(src)):
@@ -90,24 +98,36 @@ class Volumes:
         except (KeyError,ValueError):
             return False
 
+    def authorize(self, key, item):
+        src = self.net.source(key, rating=item.get('rating'))
+        item = without_tokens(item, src['_secret'])
+        ident = net.digest(key+'\n'+item['url'])
+        with self.store.read() as db:
+            existing = db.execute("""SELECT id,trashed FROM comics WHERE source='network' AND
+                (source_key=? OR id=(SELECT comic_id FROM comic_volumes WHERE id=?))""", (ident,ident)).fetchone()
+            task = db.execute("SELECT json_extract(item,'$.rating') FROM comic_volumes WHERE id=?", (ident,)).fetchone()
+        if task and task[0] == 'adult':
+            item['rating'] = 'adult'
+        if existing or item.get('rating') == 'adult':
+            src = self.net.source(key, rating=item.get('rating'), work=existing[0] if existing else '')
+        if not src.get('allow_download', True):
+            raise ValueError('请重新确认离线授权')
+        return src, item, ident, existing
+
     def queue(self, key, item, generation):
-        src = self.net.source(key)
-        item = without_tokens(item,src['_secret'])
+        src, item, ident, existing = self.authorize(key, item)
         title = item.get('title','').strip()[:256]
         if not title:
             raise ValueError('请提供整卷标题')
-        ident = net.digest(key+'\n'+item['url'])
         with self.store.transaction(generation) as db:
-            existing = db.execute("""SELECT id,trashed FROM comics WHERE source='network' AND
-                (source_key=? OR id=(SELECT comic_id FROM comic_volumes WHERE id=? AND status='done'))""",
-                (ident,ident)).fetchone()
+            src['_guard']()
             if existing:
                 if existing[1]:
                     raise ValueError('此卷已在回收站中，请先恢复')
                 if self.available(db,existing[0]):
                     return dict(id=existing[0],added=0)
         meta = inspect(src,item)
-        item = dict(title=title,url=item['url'],mode='file',ext=meta['extension'])
+        item = dict(title=title,url=item['url'],mode='file',ext=meta['extension'],rating=item.get('rating','unknown'))
         with self.store.transaction(generation) as db:
             src['_guard']()
             row = db.execute('SELECT status FROM comic_volumes WHERE id=?',(ident,)).fetchone()
@@ -116,8 +136,8 @@ class Volumes:
                 if self.available(db,current):
                     return dict(id=current,added=0)
             if not row or row[0] in ('failed','paused','done'):
-                db.execute("""INSERT OR REPLACE INTO comic_volumes(id,source_id,item,status,total,updated)
-                    VALUES(?,?,?,'waiting',?,?)""",(ident,key,dumps(item),meta['size'],now()))
+                db.execute("""INSERT OR REPLACE INTO comic_volumes(id,source_id,item,status,total,updated,comic_id)
+                    VALUES(?,?,?,'waiting',?,?,?)""",(ident,key,dumps(item),meta['size'],now(),existing[0] if existing else ''))
         return dict(task=ident,added=0)
 
     def list(self):
@@ -142,14 +162,18 @@ class Volumes:
                     else:
                         offline = 'available' if row['complete'] else 'missing'
                 items.append(dict(id=row['id'], source_id=row['source_id'], title=json.loads(row['item'])['title'],
+                                  rating=json.loads(row['item']).get('rating','unknown'),
                                   status=row['status'], received=row['received'], total=row['total'], error=row['error'],
                                   extension=row['extension'], chapters=json.loads(row['preview']), comic_id=row['comic_id'],
                                   offline=offline, can_reacquire=bool(row['enabled'] and row['allowed'])))
-            return items
+            from .comic_network import merge_ratings
+            return merge_ratings(db, items)
 
     def worker(self):
         delay = .65
         while not self.net.stop.wait(delay):
+            if not self.store.background_online:
+                continue
             try:
                 self.run_one()
                 self.queue_error = ''
@@ -195,7 +219,7 @@ class Volumes:
                         return
             raise ValueError('下载已暂停')
         try:
-            src = self.net.source(row['source_id'])
+            src = self.net.source(row['source_id'],rating=json.loads(row['item']).get('rating'),work=row['comic_id'])
             if not src.get('allow_download',True):
                 raise ValueError('此来源未获下载授权')
             item = json.loads(row['item'])
@@ -257,6 +281,9 @@ class Volumes:
         with self.guard:
             with self.store.read() as db:
                 row = single(db,"SELECT * FROM comic_volumes WHERE id=? AND status='ready'",(ident,))
+            src = self.net.source(row['source_id'], rating=json.loads(row['item']).get('rating'), work=row['comic_id'])
+            if not src.get('allow_download', True):
+                raise ValueError('请重新确认离线授权')
             if row['extension'] not in net.ARCHIVES:
                 raise ValueError('不支持该文件格式')
             root = safe_path(self.store,row['folder'])
@@ -267,7 +294,9 @@ class Volumes:
             locator = chapters[chapter]['locator']
             if locator['sha256'] != json.loads(row['preview'])[chapter]['sha256']:
                 raise ValueError('文件发生变化，请重新获取')
-            return read_local(fake,locator,page)
+            result = read_local(fake,locator,page)
+            src['_guard']()
+            return result
 
     def action(self, ident, action, generation):
         with self.guard:
@@ -280,7 +309,7 @@ class Volumes:
                 return self.queue(row['source_id'],json.loads(row['item']),generation)
             if action!='add' or row['status']!='ready' or row['extension'] not in net.ARCHIVES:
                 raise ValueError('整卷状态已变化，请刷新下载列表')
-            src = self.net.source(row['source_id'])
+            src = self.net.source(row['source_id'],rating=json.loads(row['item']).get('rating'),work=row['comic_id'])
             if not src.get('allow_download',True):
                 raise ValueError('请重新确认离线授权')
             root = safe_path(self.store,row['folder'])
@@ -307,8 +336,8 @@ def register(app, network):
 
     @app.post(base+'/inspect')
     def volume_inspect(data: VolumeRequest):
-        src = network.source(data.source)
-        return inspect(src,without_tokens(data.item.model_dump(),src['_secret']))
+        src, item, *_ = volumes.authorize(data.source, data.item.model_dump())
+        return inspect(src,item)
 
     @app.post(base+'/start')
     def volume_start(data: VolumeStart):

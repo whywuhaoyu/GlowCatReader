@@ -1,7 +1,7 @@
 /* 产品的窗口布局。阅读器和专业工具保留独立的排版选项。 */
 :root, :root[data-theme] {
   --radius-control:4px;--radius-card:7px;--radius-pill:5px;
-  --folio-rail:clamp(156px,12vw,182px);--folio-gutter:clamp(28px,3.7vw,68px);
+  --folio-rail:168px;--folio-gutter:clamp(24px,2.35vw,44px);
   --folio-bar:clamp(58px,7.5vh,68px);--folio-measure:1430px;
   --folio-tap:125ms ease-out;--folio-move:175ms cubic-bezier(.2,.65,.25,1);
   --ink-serif:"Noto Serif SC","Source Han Serif SC","Noto Serif CJK SC","STZhongsong","Songti SC","SimSun",serif;
@@ -12,10 +12,16 @@
 /* 书页可独立于窗口切换。关联笔记用原生对话框，和书页同级，跟随当前阅读环境。 */
 :root, :root[data-theme=light], .book-reader.reader-day,
 body:has(.book-reader.reader-day) :is(.book-note-preview,.app-tooltip) {
-  color-scheme:light;--nav-bg:#f3f3ee;--ui-page:#faf9f5;--ui-control:#fffefa;--ui-surface:#f2f3ee;
+  color-scheme:light;--nav-bg:#f2f1eb;--ui-page:#faf9f5;--ui-control:#fffefa;--ui-surface:#f2f3ee;
   --ui-ink:#222d29;--ui-muted:#5c6862;--ui-line:#daded6;--danger:#a6352b;
   --ui-accent:#205949;--ui-on-accent:#fff;--ui-hover:#edf0ea;--chosen:#e2ece5;
   --ui-focus:var(--ui-accent);--folio-rust:#b34a30;--folio-paper:#eaf0eb;--folio-scrim:#10231e50;
+}
+:root[data-theme=paper] {
+  color-scheme:light;--nav-bg:#e8e1d3;--ui-page:#f1ece0;--ui-control:#fbf7ee;--ui-surface:#eae5d9;
+  --ui-ink:#332f25;--ui-muted:#645e50;--ui-line:#d8cdbb;--danger:#a63023;
+  --ui-accent:#285745;--ui-on-accent:#fff;--ui-hover:#e6e4d7;--chosen:#dce4d5;
+  --ui-focus:var(--ui-accent);--folio-rust:#a04530;--folio-paper:#e5e6d6;--folio-scrim:#28251650;
 }
 :root[data-theme=dark], .book-reader.reader-night, .book-reader.reader-pdf:has(.pdf-night),
 body:has(.book-reader.reader-night,.reader-pdf .pdf-night) :is(.book-note-preview,.app-tooltip) {
@@ -150,3 +156,13 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
   .ui.create-manuscript .sheet>.sheet-actions,.ui.create-manuscript .sheet>.sheet-top{padding-block:11px}
   .ui.create-manuscript textarea{height:105px}
 }
+:root[data-navigation=icons]{--folio-rail:58px}
+:root[data-texture=flat] .ink-window .ink-book-cover.generated::after{background:none}
+:root[data-texture=flat] .ink-window .ink-book-cover.generated::before{content:none}
+:root[data-texture=flat] .ink-window .ink-book-cover.generated{box-shadow:0 1px 2px #15292018}
+.ink-window .ui .reading-defaults .text-options label.tick,
+.ink-window .ui .content-prefs label.pref-row,
+.ink-window .ui .content-prefs .pref-twins label.tick{
+  display:flex;align-items:center;flex-direction:row;justify-content:space-between;gap:12px
+}
+.ink-window .ui .content-prefs .pref-twins label.tick{justify-content:flex-start}

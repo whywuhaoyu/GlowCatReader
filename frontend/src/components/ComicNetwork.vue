@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {cycleDialogFocus} from '../shelf_layout'
-import SourceManager from './SourceManager.vue'
-import ComicDiscover from './ComicDiscover.vue'
+import {supportsComicUpdates} from '../comic_pages'
+import ResultPager from './ResultPager.vue'
+import {canShow,coverMode,inPrivate,privacy,privacyVersion,type Rating} from '../privacy'
 import {BookOpen,ChevronDown,Download,FolderOpen,Pause,Play,RefreshCw,X} from 'lucide-vue-next'
 import {api,native} from '../api'
 import AppSelect from './AppSelect.vue'
@@ -15,17 +16,33 @@ const fields:Record<number,Record<string,string>>={
   4:{chapters:'章节列表',chaptersTitle:'章节名称',chaptersUrl:'章节链接'},
   5:{images:'图片列表',imagesUrl:'图片地址'}
 }
-const props=defineProps<{tab:'discover'|'updates'|'downloads'|'sources'|'detail',inactive?:boolean,comic?:any,library?:{id:string;favorite:number;trashed:number;count:number;downloads:number}[]}>()
+const props=defineProps<{generation?:string;tab:'updates'|'downloads'|'detail'|'editor',inactive?:boolean,comic?:any,library?:{id:string;favorite:number;trashed:number;count:number;downloads:number;archived_downloads?:number}[]}>()
 const emit=defineEmits<{manage:[];downloads:[];updates:[];import:[];refresh:[],open:[id:string],trash:[id:string],read:[id:string,chapterId:string]}>()
 const types:Record<string,string>={site:'自定义站点',opds:'Komga / Kavita / OPDS',webdav:'WebDAV',direct:'文件直链'}
 const labels:Record<string,string>={running:'下载中',waiting:'等待中',done:'已完成',paused:'已暂停',failed:'失败',cancelled:'已取消'}
 const example={format:'html',search:'/search?q={query}',results:'.//a[@class="book"]',resultsTitle:'text',resultsUrl:'@href',chapters:'.//a[@class="chapter"]',chaptersTitle:'text',chaptersUrl:'@href',images:'.//img[@class="page"]',imagesUrl:'@src',reverse:false}
 const jsonExample={format:'json',search:'/api/search?q={query}',results:'data.items',resultsTitle:'title',resultsUrl:'url',chapters:'data.chapters',chaptersTitle:'name',chaptersUrl:'url',images:'data.pages',imagesUrl:'url',reverse:false}
-const manager=ref<InstanceType<typeof SourceManager>>(),discover=ref<InstanceType<typeof ComicDiscover>>()
-const updates=ref<any[]>([]),tasks=ref<any[]>([]),chosen=ref<string[]>([])
-type Volume={id:string;source_id:string;title:string;status:string;received:number;total:number;error:string;extension:string;chapters:{title:string;pages:number;sha256:string}[];comic_id:string;offline:''|'available'|'missing'|'trashed'|'detached';can_reacquire:boolean}
+const pageRoot=ref<HTMLElement>()
+const rawUpdates=ref<any[]>([]),rawTasks=ref<any[]>([]),chosen=ref<string[]>([])
+type Volume={id:string;source_id:string;rating?:Rating;title:string;status:string;received:number;total:number;error:string;extension:string;chapters:{title:string;pages:number;sha256:string}[];comic_id:string;offline:''|'available'|'missing'|'trashed'|'detached';can_reacquire:boolean}
 const offlineLabels={available:'可离线阅读',missing:'本机文件缺失，无法离线阅读',trashed:'漫画已移入回收站',detached:'原漫画已不在书架'}
-const volumes=ref<Volume[]>([])
+const rawVolumes=ref<Volume[]>([])
+const area=computed(()=>inPrivate.value?'private':'notice')
+function allowed(row:{comic_id?:string;source_id?:string;rating?:Rating}){
+  return canShow({id:row.comic_id,source_id:row.source_id,rating:row.rating},'comic',area.value)
+}
+const updates=computed(()=>rawUpdates.value.filter(allowed))
+const tasks=computed(()=>rawTasks.value.filter(allowed))
+const volumes=computed(()=>rawVolumes.value.filter(allowed))
+const page=ref(1),volumePage=ref(1),chapterPages=ref<Record<string,number>>({}),pageSize=ref(24),freshOnly=ref(false)
+function turn(n:number){
+  page.value=n
+  if(pageRoot.value)pageRoot.value.scrollTop=0
+}
+function listPage<T>(items:T[],index:number,size:number){
+  const start=(Math.max(1,Math.min(index,Math.ceil(items.length/size)))-1)*size
+  return items.slice(start,start+size)
+}
 const proof=ref<{url:string;title:string}>(),proofDialog=ref<HTMLDialogElement>()
 function previewPage(t:Volume,index:number,page:number){
   proof.value={url:'/api/comics/downloads/volumes/'+encodeURIComponent(t.id)+'/preview/'+index+'/'+page,
@@ -71,12 +88,19 @@ const taskFilters=computed(()=>{
     key,label,count:key?(totals.get(key)??0):volumes.value.length+tasks.value.length
   }))
 })
-const sub=computed(()=>updates.value.find(x=>x.comic_id===props.comic?.id))
+const sub=computed(()=>rawUpdates.value.find(x=>x.comic_id===props.comic?.id))
 const volumeResults=computed(()=>volumes.value.filter(t=>!filter.value||t.status===filter.value))
-const available=computed(()=>props.comic?.chapters.filter((c:any)=>!c.downloaded)||[])
+const available=computed(()=>props.comic?.chapters.filter((c:any)=>!c.downloaded&&!c.missing)||[])
 const tasksShown=computed(()=>tasks.value.filter(t=>!filter.value||t.status===filter.value))
 const free=ref<number|null>(null),used=ref(0)
 const collapsed=ref(new Set<string>()),latestFirst=ref(false),pollError=ref('')
+watch([filterResults,inPrivate,privacyVersion],()=>{
+  chapterPages.value={};page.value=volumePage.value=1
+  proofDialog.value?.close();proof.value=undefined
+  message.value=error.value=''
+})
+function filterResults(){return [freshOnly.value,filter.value,latestFirst.value,props.tab]}
+
 type NetworkActivity={generation:string;scheduled:boolean;paused:boolean}
 const activity=ref<NetworkActivity>()
 async function toggleActivity(key:'scheduled'|'paused'){
@@ -88,9 +112,11 @@ async function toggleActivity(key:'scheduled'|'paused'){
   if(key==='paused')await poll()
 }
 const collection=computed(()=>new Map(props.library?.map(item=>[item.id,item])))
-const subscriptions=computed(()=>updates.value.filter(u=>u.favorite).sort((a,b)=>
+const subscriptions=computed(()=>updates.value.filter(u=>u.favorite&&supportsComicUpdates(u.mode)).sort((a,b)=>
   (!latestFirst.value?Number(!!b.added)-Number(!!a.added):0)||b.updated_at.localeCompare(a.updated_at)))
+const checkable=computed(()=>subscriptions.value.filter(u=>u.enabled))
 const withUpdates=computed(()=>subscriptions.value.filter(s=>s.added>0).length)
+const shownFollows=computed(()=>subscriptions.value.filter(u=>!freshOnly.value||u.added>0))
 const groups=computed(()=>{
   const map=new Map<string,any[]>()
   for(const row of tasksShown.value){
@@ -98,7 +124,8 @@ const groups=computed(()=>{
     tasks.push(row);map.set(row.comic_id,tasks)
   }
   return Array.from(map,([id,items])=>({id,items:items.sort((a,b)=>a.position-b.position),title:items[0].series,
-    complete:collection.value.get(id)?.downloads??0,total:collection.value.get(id)?.count??items.length}))
+    complete:Math.max(0,(collection.value.get(id)?.downloads??0)-(collection.value.get(id)?.archived_downloads??0)),
+    archived:collection.value.get(id)?.archived_downloads||0,total:collection.value.get(id)?.count??items.length}))
 })
 const date=(s:string)=>s?new Date(s).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'尚未检查'
 const size=(n:number)=>n>=1073741824?(n/1073741824).toFixed(1)+' GB':n<1024*1024?Math.round(n/1024)+' KB':(n/1048576).toFixed(1)+' MB'
@@ -107,11 +134,10 @@ let tick=0,serial=0,updatesSeq=0,failures=0
 const activityError=ref(''),loaded=ref(false),polling=ref(false)
 let pending:Promise<void>|undefined,controller:AbortController|undefined,unfocused=false
 function requestSourceLeave(next:()=>void){
-  const leave=()=>manager.value?manager.value.requestSourceLeave(next):next()
-  if(modal.value==='source')closeSheet(leave)
-  else leave()
+  if(modal.value==='source')closeSheet(next)
+  else next()
 }
-defineExpose({requestSourceLeave})
+defineExpose({requestSourceLeave,edit})
 let testRevision=0
 let drafts:Partial<Record<'html'|'json',Record<string,any>>>={}
 // 只记是否编辑，不另行复制或持久化表单内的登录信息。
@@ -165,11 +191,11 @@ function poll():Promise<void>{
       activityError.value=''
     }else activityError.value='暂时无法读取队列开关，正在重试。'
     if(result.status==='fulfilled'){
-      const complete=new Set(tasks.value.filter(t=>t.status==='done').map(t=>t.chapter_id))
+      const complete=new Set(rawTasks.value.filter(t=>t.status==='done').map(t=>t.chapter_id))
       if(result.value.some(t=>t.status==='done'&&!complete.has(t.chapter_id)))emit('refresh')
-      tasks.value=result.value
+      rawTasks.value=result.value
     }
-    if(files.status==='fulfilled')volumes.value=files.value
+    if(files.status==='fulfilled')rawVolumes.value=files.value
     if(result.status==='fulfilled'&&files.status==='fulfilled'){
       loaded.value=true;pollError.value=''
     }else{
@@ -204,7 +230,7 @@ async function usage(){
 }
 function reset(){
   serial++;clearTimeout(tick);controller?.abort();controller=undefined;pending=undefined
-  polling.value=false;failures=0;loaded.value=false;tasks.value=[];volumes.value=[];showLocation.value=false
+  polling.value=false;failures=0;loaded.value=false;rawTasks.value=[];rawVolumes.value=[];showLocation.value=false
   activity.value=undefined;activityError.value=pollError.value='';filter.value='';busy.value=false;modal.value='';form.value={}
 }
 async function volumeAction(item:Volume,action:'pause'|'retry'|'add'){
@@ -215,12 +241,12 @@ async function volumeAction(item:Volume,action:'pause'|'retry'|'add'){
 async function refreshUpdates(){
   const id=serial,seq=++updatesSeq
   const result=await get('updates')
-  if(id===serial&&seq===updatesSeq)updates.value=result
+  if(id===serial&&seq===updatesSeq)rawUpdates.value=result
 }
 watch(()=>props.library,()=>{
   if(props.tab==='updates'&&!busy.value)void refreshUpdates().catch(()=>{error.value='追更状态暂时无法刷新，请重新打开追更页。'})
 })
-watch(()=>[props.tab,props.comic?.id,props.inactive],()=>{
+watch([()=>props.tab,()=>props.comic?.id,()=>props.comic?.favorite,()=>props.inactive,inPrivate,privacyVersion],()=>{
   reset()
   if(props.inactive)return
   run(async()=>{
@@ -236,7 +262,7 @@ watch(()=>[props.tab,props.comic?.id,props.inactive],()=>{
       await usage()
     }else if(props.tab==='detail'||props.tab==='updates')await refreshUpdates()
   })
-},{immediate:true})
+},{immediate:true,flush:'sync'})
 onBeforeUnmount(()=>{
   sheet.value?.close()
   document.removeEventListener('visibilitychange',visibility)
@@ -255,23 +281,27 @@ function edit(src?:any){
   modal.value='source'
 }
 async function save(){
-  const body={...form.value,rules:form.value.kind==='site'?fieldRules.value:{}}
+  const body={...form.value,generation:props.generation,rules:form.value.kind==='site'?fieldRules.value:{}}
   const saved=await get('sources/save',body)
-  await manager.value?.refresh()
-  await discover.value?.refresh(saved.enabled?saved.id:'')
+  emit('refresh')
   form.value={};modal.value='';message.value=saved.allow_download===false?
     (body.kind==='direct'&&body.enabled?'文件直链已保存。在发现漫画中点击「查看下载」核对许可与文件信息。':'已保存。仅在原站明确允许下载时，到漫画源管理中确认授权。'):body.enabled?'已保存来源，可测试连接或前往发现漫画。':'已保存来源，启用后可测试连接。'
 }
 async function check(id=''){
   const generation=serial
-  const list=id?[id]:subscriptions.value.filter(u=>u.enabled&&['series','webimages'].includes(u.mode)).map(u=>u.comic_id)
+  const list=id?[id]:checkable.value.map(u=>u.comic_id)
   if(!list.length){message.value='暂无可检查的连载，请核对收藏和来源状态。';return}
   const issues:string[]=[]
   let added=0,lastRefresh=0
   for(const key of list){
     if(generation!==serial)return
-    const result=await get('updates/check',{id:key})
-    added+=result.added;issues.push(...result.errors)
+    try{
+      const result=await get('updates/check',{id:key})
+      added+=result.added;issues.push(...result.errors)
+    }catch(e){
+      if(list.length===1)throw e
+      issues.push(e instanceof Error?e.message:'检查失败')
+    }
     if(generation!==serial)return
     if(key===list.at(-1)||Date.now()-lastRefresh>1500){
       await refreshUpdates()
@@ -280,7 +310,8 @@ async function check(id=''){
     }
   }
   if(added)emit('refresh')
-  message.value='检查完成，新增 '+added+' 话。';error.value=issues.join(' · ')
+  message.value='检查完成，新增 '+added+' 话。'
+  error.value=issues.length?(id?issues.join(' · '):issues.length+' 部检查失败，请查看对应作品的提示。'):''
 }
 async function download(id:string,chapters?:string[],onlyNew=false){
   const r=await get('downloads',{id,chapters,new:onlyNew})
@@ -298,7 +329,7 @@ async function setDir(reset=false){
 }
 function action(t:any,status:string){run(async()=>{await get('downloads/action',{chapter_id:t.chapter_id,status});await poll()})}
 function batch(status:'pause'|'paused'|'failed'){
-  const keys=tasksShown.value.filter(t=>status==='pause'?['running','waiting'].includes(t.status):t.status===status).map(t=>t.chapter_id)
+  const keys=tasksShown.value.filter(t=>status==='pause'?['running','waiting'].includes(t.status):t.status===status&&t.can_retry!==0&&t.can_retry!==false).map(t=>t.chapter_id)
   if(!keys.length)return
   run(async()=>{
     await get('downloads/action',{chapter_ids:keys,status:status==='pause'?'paused':'waiting',from_status:status==='pause'?undefined:status})
@@ -309,40 +340,47 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
 </script>
 
 <template>
-<section class="cn" :class="{'cn-library':tab==='updates'||tab==='downloads','cn-detail':tab==='detail','cn-new':tab==='sources'||tab==='discover'}" >
+<section ref="pageRoot" class="cn" :class="{'cn-editor':tab==='editor','cn-library':tab==='updates'||tab==='downloads','cn-detail':tab==='detail'}">
   <div v-if="!modal&&(busy||error||message)" class="cn-feedback" role="status">{{busy?'正在处理，请稍候…':[message,error].filter(Boolean).join(' ')}}</div>
-  <ComicDiscover v-if="tab==='discover'" ref="discover" :library="library" @manage="emit('manage')" @downloads="emit('downloads')" @import="emit('import')" @updates="emit('updates')"
-    @edit="edit({kind:'direct',url:'',name:'',enabled:true})" @open="id=>emit('open',id)" @trash="id=>emit('trash',id)" @refresh="emit('refresh')"/>
-  <SourceManager v-else-if="tab==='sources'" comic ref="manager" @edit="edit" @changed="emit('refresh')"/>
+  <template v-if="tab==='editor'"></template>
   <template v-else-if="tab==='updates'">
     <div class="cn-heading">
-      <div><h1>我的追更</h1><p>{{activity?.scheduled?'每六小时检查一次已启用来源中的收藏连载。':'仅在你主动检查时查找新话。'}}</p></div>
+      <div><p>{{activity?.scheduled?'每六小时检查一次已启用来源中的收藏连载。':'仅在你主动检查时查找新话。'}}</p></div>
       <label class="cn-check" v-if="activity"><input type="checkbox" :disabled="busy" :checked="activity.scheduled" @change="run(()=>toggleActivity('scheduled'))"/>后台追更</label>
-      <button class="primary" :disabled="busy||!subscriptions.length" @click="run(()=>check())"><RefreshCw/>全部检查更新</button>
+      <button class="primary" :disabled="busy||privacy.localOnly||!checkable.length" @click="run(()=>check())"><RefreshCw/>全部检查更新</button>
     </div>
     <div v-if="subscriptions.length" class="cn-actions cn-filter" role="group" aria-label="追更排序">
       <button :aria-pressed="!latestFirst" @click="latestFirst=false">有新话优先</button>
       <button :aria-pressed="latestFirst" @click="latestFirst=true">按更新时间</button>
+      <button :aria-pressed="freshOnly" @click="freshOnly=!freshOnly">只看有新话</button>
       <small>共 {{subscriptions.length}} 部 · {{withUpdates}} 部有新话</small>
     </div>
-    <article v-for="u in subscriptions" :key="u.comic_id" class="cn-row cn-follow">
+    <article v-for="u in listPage(shownFollows,page,pageSize)" :key="u.comic_id" class="cn-row cn-follow">
       <button class="cn-jacket" :aria-label="'查看《'+u.title+'》章节'" @click="emit('open',u.comic_id)">
-        <img loading="lazy" :src="'/api/comics/cover/'+u.comic_id" alt=""/>
+        <img v-if="coverMode(u,'comic')!=='hide'" loading="lazy" :class="{'cn-muted-cover':coverMode(u,'comic')==='blur'}" :src="'/api/comics/cover/'+u.comic_id" alt=""/>
+        <BookOpen v-else/>
       </button>
       <div class="cn-title">
         <h2>{{u.title}} <span v-if="u.added">新增 {{u.added}} 话</span></h2>
         <small>{{u.source}}{{u.completed==null?'':u.completed?' · 已完结':' · 连载中'}} · {{u.total-u.read_count?'还有 '+(u.total-u.read_count)+' 话未读':u.completed?'已看完':'已追平'}} · 离线 {{u.downloaded}} / {{u.total}} 话</small>
         <p><template v-if="u.current_title">读到 {{u.current_title}} · 第 {{u.page+1}} 页　</template><template v-if="u.latest">最新 {{u.latest}}</template></p>
         <small :class="{'cn-warning':!u.enabled}">{{u.enabled?'':'来源已停用 · '}}{{u.last_success?'上次成功检查 '+date(u.last_success):'暂无成功检查记录'}}</small>
+        <small v-if="u.renamed||u.withdrawn||u.revised" class="cn-changes">
+          <span v-if="u.renamed">改名 {{u.renamed}} 话</span><span v-if="u.withdrawn">撤下 {{u.withdrawn}} 话</span>
+          <span v-if="u.current_missing">上次阅读的话已撤下</span><span v-if="u.revised">{{u.revised}} 话页序变化，保留了本机副本</span>
+        </small>
         <small v-if="u.error" class="cn-warning">{{u.error}}</small>
       </div>
       <div class="cn-actions">
-        <button v-if="u.error&&u.enabled&&['series','webimages'].includes(u.mode)" :disabled="busy" @click="run(()=>check(u.comic_id))">重试检查</button>
+        <button v-if="u.enabled" :disabled="busy||privacy.localOnly" @click="run(()=>check(u.comic_id))">{{u.error?'重试检查':'检查更新'}}</button>
+        <button v-if="!u.enabled" @click="emit('manage')">管理图源</button>
         <button v-if="u.added&&u.allow_download" :disabled="!u.enabled||busy" @click="run(()=>download(u.comic_id,undefined,true))">下载新增</button>
         <button @click="emit('open',u.comic_id)">查看章节</button>
         <button v-if="u.next_unread&&u.read_count" class="primary" @click="emit('read',u.comic_id,u.next_unread)">阅读下一未读话</button>
       </div>
     </article>
+    <ResultPager v-if="shownFollows.length>12" :total="shownFollows.length" :size="pageSize" :page="page" @page="turn" @size="pageSize=$event;turn(1)"/>
+    <div v-if="freshOnly&&subscriptions.length&&!shownFollows.length" class="ui blank"><h2>追更的漫画暂无新话</h2><button @click="freshOnly=false">查看全部追更</button></div>
     <div v-if="!busy&&!error&&!subscriptions.length" class="ui blank">
       <RefreshCw aria-hidden="true"/><h2>还没有追更的漫画</h2>
       <p>在「发现漫画」中收藏连载，新话和检查结果会显示在这里。</p>
@@ -350,7 +388,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
   </template>
   <template v-else-if="tab==='downloads'">
     <div class="cn-heading">
-      <div><h1>下载管理</h1>
+      <div>
         <small v-if="location">离线文件占用 {{size(used)}} · 当前磁盘剩余 {{free===null?'暂不可用':size(free)}}</small>
       </div>
       <div class="cn-actions">
@@ -383,7 +421,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
     <div v-if="!loaded&&!pollError" class="cn-feedback" role="status">正在读取下载列表…</div>
     <section v-if="volumeResults.length" class="cn-group">
       <h3>整卷下载</h3>
-      <article class="cn-row" v-for="t in volumeResults" :key="t.id">
+      <article class="cn-row" v-for="t in listPage(volumeResults,volumePage,12)" :key="t.id">
         <div class="cn-title"><strong>{{t.title}}</strong>
           <small :class="{'cn-warning':t.status==='failed'}">{{t.status==='ready'?'已校验 · 待入架':labels[t.status]}} · {{size(t.received)}} / {{t.total?size(t.total):'大小未知'}}</small>
           <small v-if="t.error" class="cn-warning">{{t.error}}</small>
@@ -410,6 +448,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
         <button v-else :disabled="busy||!activity" @click="run(()=>volumeAction(t,'retry'))">重新下载</button>
       </article>
     </section>
+    <ResultPager v-if="volumeResults.length>12" :total="volumeResults.length" :size="12" :page="volumePage" label="整卷分页" fixed @page="volumePage=$event;pageRoot?.scrollTo(0,0)"/>
     <dialog ref="proofDialog" class="ui new-work cn-preview" aria-label="入架前预览" @close="proof=undefined">
       <div class="sheet" v-if="proof">
         <header class="sheet-top"><h2>{{proof.title}}</h2><button class="icon" aria-label="关闭预览" @click="proofDialog?.close()"><X/></button></header>
@@ -423,24 +462,28 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
       <button :disabled="busy||!tasksShown.some(t=>t.status==='paused')" @click="batch('paused')">继续已暂停</button>
       <button :disabled="busy||!tasksShown.some(t=>t.status==='failed')" @click="batch('failed')">重试失败任务</button>
     </div>
-    <section v-for="group in groups" :key="group.id" class="cn-group">
+    <section v-for="group in listPage(groups,page,pageSize)" :key="group.id" class="cn-group">
       <button class="cn-summary" :aria-expanded="!collapsed.has(group.id)" @click="collapsed.has(group.id)?collapsed.delete(group.id):collapsed.add(group.id)">
-        <span><ChevronDown/>{{group.title}}</span><small>{{group.complete===group.total?'全部已下载':'已下载 '+group.complete+' / '+group.total+' 话'}} · {{group.items.length}} 个任务</small>
+        <span><ChevronDown/>{{group.title}}</span><small>{{!group.total?'已无在线章节':group.complete===group.total?'全部已下载':'已下载 '+group.complete+' / '+group.total+' 话'}}<template v-if="group.archived"> · 撤下后保留 {{group.archived}} 话</template> · {{group.items.length}} 个任务</small>
       </button>
       <template v-if="!collapsed.has(group.id)">
-    <article v-for="t in group.items" :key="t.chapter_id" class="cn-row">
+    <article v-for="t in listPage(group.items,chapterPages[group.id]||1,24)" :key="t.chapter_id" class="cn-row">
       <div class="cn-title"><strong>{{t.title}}</strong>
         <small :class="{'cn-warning':t.status==='failed'}">{{activity?.paused&&t.status==='waiting'?'队列暂停':labels[t.status]}} · {{t.done}} / {{t.page_count}} 页 · {{size(t.size)}} {{t.speed?size(t.speed)+'/s':''}}</small>
         <progress v-if="!['done','cancelled'].includes(t.status)" :aria-label="'下载 '+t.title" :max="t.page_count||1" :value="t.page_count?t.done:undefined"/>
         <small v-if="t.error" class="cn-warning">{{t.error}}</small>
+        <small v-if="t.retry_reason&&t.retry_reason!==t.error" class="cn-warning">{{t.retry_reason}}</small>
+        <small v-else-if="t.missing&&t.status!=='done'">原站已撤下这一话，暂时无法继续下载</small>
       </div>
       <button v-if="t.status==='done'" @click="emit('read',t.comic_id,t.chapter_id)"><BookOpen/>阅读</button>
       <template v-else><button v-if="['running','waiting'].includes(t.status)" :disabled="busy" @click="action(t,'paused')"><Pause/>暂停</button>
-        <button v-else :disabled="busy" @click="action(t,'waiting')"><Play/>{{t.status==='failed'?'重试':'继续'}}</button>
+        <button v-else :disabled="busy||privacy.localOnly||t.can_retry===0||t.can_retry===false" @click="action(t,'waiting')"><Play/>{{t.status==='failed'?'重试':'继续'}}</button>
         <button v-if="t.status!=='cancelled'" :disabled="busy" @click="action(t,'cancelled')">取消</button></template>
     </article>
+        <ResultPager v-if="group.items.length>24" :total="group.items.length" :size="24" :page="chapterPages[group.id]||1" label="分话明细" fixed @page="chapterPages[group.id]=$event"/>
       </template>
     </section>
+    <ResultPager v-if="groups.length>12" :total="groups.length" :size="pageSize" :page="page" label="漫画任务分页" @page="turn" @size="pageSize=$event;turn(1)"/>
     <div v-if="loaded&&!pollError&&!tasksShown.length&&!volumeResults.length" class="ui blank">
       <Download aria-hidden="true"/>
       <template v-if="filter&&(tasks.length||volumes.length)">
@@ -459,7 +502,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
     <button v-if="sub.mode==='file'&&sub.allow_download" :disabled="!sub.enabled||!available.length||busy" @click="run(()=>download(comic.id))">{{available.length?'重新获取文件':'已离线保存'}}</button>
     <template v-else-if="sub.mode!=='file'">
       <button v-if="sub.allow_download" :disabled="!sub.enabled||!available.length" @click="choose('unread');modal='chapters'"><Download/>{{available.length?'下载章节':'已全部下载'}}</button>
-      <template v-if="['series','webimages'].includes(sub.mode)"><button :disabled="busy||!sub.enabled" @click="run(()=>check(comic.id))"><RefreshCw/>检查更新</button>
+      <template v-if="supportsComicUpdates(sub.mode)"><button :disabled="busy||privacy.localOnly||!sub.enabled" @click="run(()=>check(comic.id))"><RefreshCw/>检查更新</button>
       <label v-if="comic.favorite&&sub.allow_download" class="cn-check"><input type="checkbox" :checked="!!sub.auto" :disabled="busy||!sub.enabled" @change="run(async()=>{await get('updates/auto',{id:comic.id,auto:!sub.auto});await refreshUpdates()})"/>自动下载新话</label></template>
     </template>
   </div>
@@ -482,7 +525,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
             <label>名称<input ref="sourceName" autofocus v-model.trim="form.name" placeholder="例如 我的漫画服务器"/></label>
             <label>{{form.kind==='direct'?'漫画文件直链':'来源地址'}}<input v-model.trim="form.url" type="url" :placeholder="form.kind==='opds'?'https://example.org/opds/v1.2/catalog':'https://example.org/'"/></label>
             <small v-if="form.kind==='opds'">请填写 OPDS 1.x 目录地址，支持按页读取扩展。Kavita 地址里的密钥用 {token} 代替。</small>
-            <small v-if="form.kind==='direct'">支持公开的 ZIP、CBZ、RAR、CBR、7Z、CB7 或 PDF 直链，最大 4 GB。保存并启用后，在发现漫画中选择此来源，再核对许可和大小。</small>
+            <small v-if="form.kind==='direct'">支持公开的 ZIP、CBZ、RAR、CBR、7Z、CB7 或 PDF 直链，最大 4 GB。启用后请在发现漫画核对许可和大小。关联过整卷的直链需另建来源才能更换文件。</small>
             <label>额外图片域名<input v-model.trim="form.domains" placeholder="如 img.example.org，多个域名用英文逗号分隔"/></label>
             <label v-if="['opds','webdav'].includes(form.kind)" class="cn-check"><input type="checkbox" v-model="form.lan"/>这是我信任的局域网服务器（允许 HTTP）</label>
             <template v-if="form.kind==='site'">
@@ -503,11 +546,11 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
               <img v-if="verified?.cover" :src="verified.cover" alt="测试章节首图"/>
             </template>
             <details><summary>本机登录凭据（可选）</summary>
-              <p>留空保留已有凭据。如需更换请完整输入，凭据由当前 Windows 用户加密保存在本机，不包含在备份中。</p>
-              <label>账号<input v-model="form.user" autocomplete="off"/></label>
-              <label>密码<input v-model="form.password" type="password" autocomplete="new-password"/></label>
-              <label>密钥<input v-model="form.token" type="password" autocomplete="new-password"/></label>
-              <label class="cn-check"><input v-model="form.clear" type="checkbox"/>清空本机凭据</label>
+              <p>留空保留当前凭据。更换或清空后会暂停下载，需重新确认离线许可。凭据由 Windows 加密保存在本机，不随书库备份。</p>
+              <label>账号<input v-model="form.user" :disabled="form.clear" autocomplete="off"/></label>
+              <label>密码<input v-model="form.password" :disabled="form.clear" type="password" autocomplete="new-password"/></label>
+              <label>密钥<input v-model="form.token" :disabled="form.clear" type="password" autocomplete="new-password"/></label>
+              <label class="cn-check"><input v-model="form.clear" type="checkbox" :disabled="!!(form.user||form.password||form.token)"/>清空本机凭据</label>
             </details>
             <label class="cn-check"><input v-model="form.enabled" type="checkbox"/>启用来源</label>
             <small v-if="form.kind!=='direct'">新增、复制或更改来源地址与规则后，需在漫画源管理中另行确认下载授权。</small>
@@ -531,8 +574,10 @@ dialog.cn-overlay{inset:var(--window-chrome-height,0px) 0 0;margin:auto;padding:
 dialog.cn-overlay:not([open]){display:none}
 dialog.cn-overlay::backdrop{background:rgb(0 0 0 / 28%)}
 .cn{width:100%;min-width:0;min-height:0;overflow:auto;padding:22px clamp(22px,4vw,64px) 28px;flex:1}
-.cn-new{display:flex;flex-direction:column;padding:0;overflow:hidden}
-.cn-new>.cn-feedback{padding:12px 24px 0;margin:0}
+.cn-muted-cover{filter:blur(12px)}
+.cn-changes span+span::before{content:" · "}
+.cn-jacket{overflow:hidden}
+.cn-library{padding-inline:var(--folio-inset,32px)}
 .cn-group summary{cursor:pointer;color:var(--ui-accent);font-size:13px}
 .cn-preview img{display:block;max-width:100%;max-height:72vh;object-fit:contain;margin:auto}
 .cn-preview h2{overflow-wrap:anywhere}

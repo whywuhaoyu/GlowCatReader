@@ -22,9 +22,12 @@ export const writingPosition = 'inkdesk.writing.location'
 export function preferenceCacheKey(key:string,generation:string) {
   return key===writingPosition ? key+'.'+generation : key
 }
-const libraryKeys = new Set(['inkdesk.platforms', 'inkdesk.shelf.markers', 'inkdesk.reading.layouts', writingPosition])
+const libraryKeys = new Set([
+  'inkdesk.platforms', 'inkdesk.shelf.markers', 'inkdesk.reading.layouts', writingPosition,
+  'inkdesk.cover.design', 'inkdesk.sources', 'inkdesk.privacy', 'inkdesk.discovery', 'inkdesk.search.history',
+])
 const deviceKeys = [
-  'inkdesk.theme', 'inkdesk.pdf.night',
+  'inkdesk.theme', 'inkdesk.pdf.night', 'inkdesk.appearance',
   'inkdesk.shelf.view', 'inkdesk.shelf.density', 'inkdesk.comics.view', 'inkdesk.comics.density',
   'inkdesk.reading.display', 'inkdesk.navigation-order', 'inkdesk.navigation-layout',
   'inkdesk.sidebar-collapsed', 'inkdesk.corner-style', 'inkdesk.corner-custom', 'inkdesk.font-scale',
@@ -39,6 +42,69 @@ type Batch = {
   saving?:Promise<void>
 }
 let active:Batch|undefined
+
+const privacyKey='inkdesk.privacy'
+const missingSources=JSON.stringify({defaults:{novel:'!missing',comic:'!missing'}})
+export class PrivacyIssue extends Error{
+  constructor(readonly source:'database'|'cache'){
+    super(source==='database'?'书库隐私偏好损坏':'无法核实本机隐私偏好')
+  }
+}
+const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
+function validPrivacy(value:unknown){
+  if(!record(value))return false
+  const rating=(v:unknown)=>v==='general'||v==='teen'||v==='adult'||v==='unknown'
+  const id=(v:string)=>/^[\w.:-]{1,180}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v)
+  const switches=['localOnly','showAdult','search','discovery','random','home','recent','history','notifications','separate','allowGroups','saveHistory']
+  return Object.entries(value).every(([key,v])=>{
+    if(key==='covers')return v==='hide'||v==='blur'||v==='show'
+    if(key==='ratings')return record(v)&&Object.entries(v).every(([k,r])=>id(k)&&rating(r))
+    if(key==='works')return record(v)&&Object.entries(v).every(([k,w])=>id(k)&&record(w)&&
+      Object.entries(w).every(([field,rule])=>field==='rating'?rating(rule):
+        ['private','hideTitle','hideCover','hideRecent'].includes(field)&&typeof rule==='boolean'))
+    return switches.includes(key)&&typeof v==='boolean'
+  })
+}
+
+async function readPreferences(generation:string){
+  const remote=await api<Preferences>('/preferences')
+  if(!generation||remote?.generation!==generation)throw new Error('书库已经切换，请重新加载。')
+  if(!record(remote.items)||!Array.isArray(remote.invalid)||!remote.invalid.every(k=>typeof k==='string')||
+     typeof remote.restored!=='boolean'||privacyKey in remote.items&&!validPrivacy(remote.items[privacyKey]))
+    throw new Error('未能核实书库的隐私偏好，请重新加载。')
+  return remote
+}
+
+// 保全原文并解除同代旧值的同步标记。避免明确重设后响应丢失，重载又把旧值写回。
+function preserveLocal(key:string,generation:string){
+  const raw=localStorage.getItem(key)
+  if(raw!==null)localStorage.setItem(key+'.recovery.'+generation+'.'+crypto.randomUUID(),raw)
+  let previous
+  try{previous=JSON.parse(localStorage.getItem(cacheOwner)||'null')}catch{return}
+  if(previous?.generation===generation&&Array.isArray(previous.dirty)&&previous.dirty.includes(key)){
+    previous.dirty=previous.dirty.filter((item:unknown)=>item!==key)
+    localStorage.setItem(cacheOwner,JSON.stringify(previous))
+  }
+}
+
+export async function resetPrivacy(generation:string,issue:PrivacyIssue){
+  preserveLocal(privacyKey,generation)
+  if(issue.source==='database'){
+    await api('/preferences/privacy-reset',{generation,confirmed:true})
+  }else{
+    const latest=await readPreferences(generation)
+    if(latest.invalid.includes(privacyKey))throw new Error('隐私偏好状态已改变，请重新加载。')
+    const saved=latest.items[privacyKey]
+    const safe={...(record(saved)?saved:{}),localOnly:true,showAdult:false}
+    await api('/preferences',{generation,items:{[privacyKey]:safe}})
+  }
+  // 同代未同步标记可能仍指向旧值，重设后以本库重新读回的偏好为准。
+  const fresh=await readPreferences(generation)
+  const saved=fresh.items[privacyKey]
+  if(fresh.invalid.includes(privacyKey)||!record(saved)||saved.localOnly!==true)
+    throw new Error('未能确认重设结果，请重新加载。')
+  localStorage.setItem(privacyKey,JSON.stringify(saved))
+}
 
 function remember(batch:Batch) {
   // 只登记未确认的键，内容仍保存在原有键中。正常刷新不能丢掉尚在防抖窗口内的编辑。
@@ -66,22 +132,34 @@ export function saveLibraryPreference(key:string,value:unknown) {
 
 export async function hydratePreferencesFromDatabase(generation:string,restoring=false):Promise<string> {
   pausePreferenceSync()
-  const remote=await api<Preferences>('/preferences')
-  if(!generation||remote.generation!==generation)throw new Error('书库已经切换，请重新加载。')
+  const remote=await readPreferences(generation)
+  if(remote.invalid.includes(privacyKey))throw new PrivacyIssue('database')
   const owner=localStorage.getItem(cacheOwner)
   const unsaved=new Set<string>()
-  let sameLibrary=false
-  if(owner&&!restoring){
+  let sameLibrary=false,unknownOwner=false
+  if(owner!==null&&!restoring){
     try{
       const previous=JSON.parse(owner)
+      if(!previous||typeof previous.generation!=='string'||!Array.isArray(previous.dirty)||
+         !previous.dirty.every((key:unknown)=>typeof key==='string'))throw Error()
       sameLibrary=previous.generation===generation
-      if(sameLibrary&&Array.isArray(previous.dirty))for(const key of previous.dirty)unsaved.add(key)
-    }catch{ /* 无法确定来源时不把旧标记写进书库。 */ }
+      if(sameLibrary)for(const key of previous.dirty)unsaved.add(key)
+    }catch{unknownOwner=true}
   }
   const migrate:Record<string,unknown>={}
   const deferred=new Set<string>()
   const invalid=new Set(remote.invalid)
   const firstUpgrade=!owner&&!remote.restored&&!restoring
+  const localPrivacy=localStorage.getItem(privacyKey)
+  if(unknownOwner&&localPrivacy!==null&&localPrivacy!==JSON.stringify(remote.items[privacyKey]))
+    throw new PrivacyIssue('cache')
+  // 同库待同步的限制或升级前的本机限制不可静默丢失。先核对，异常时不改任何缓存。
+  if(unsaved.has(privacyKey)||!(privacyKey in remote.items)&&localPrivacy!==null&&(firstUpgrade||sameLibrary)){
+    try{
+      if(!localPrivacy||tooLarge(localPrivacy)||!validPrivacy(JSON.parse(localPrivacy)))throw Error()
+    }catch{throw new PrivacyIssue('cache')}
+    unsaved.add(privacyKey)
+  }
   for(const key of [...libraryKeys,...deviceKeys]){
     const cacheKey=preferenceCacheKey(key,generation)
     const local=localStorage.getItem(cacheKey)
@@ -101,6 +179,17 @@ export async function hydratePreferencesFromDatabase(generation:string,restoring
           localStorage.setItem(cacheKey,JSON.stringify(positions))
         }
         continue
+      }
+      if(key==='inkdesk.sources'){
+        // 失效范围只留在本机，不让首次升级或同代待同步值把默认范围扩大到全部。
+        if(invalid.has(key)||!present&&local===missingSources&&(sameLibrary||firstUpgrade)){
+          if(local!==missingSources){
+            if(unsaved.has(key))preserveLocal(key,generation)
+            localStorage.setItem(cacheKey,missingSources)
+          }
+          continue
+        }
+        if(local===missingSources)unsaved.delete(key)
       }
       if(local!==null&&(unsaved.has(key)||!present&&firstUpgrade&&!invalid.has(key))){
         if(tooLarge(local))deferred.add(key)
@@ -124,6 +213,10 @@ export async function hydratePreferencesFromDatabase(generation:string,restoring
   active=batch
   try{remember(batch)}catch{warn(batch)}
   if(batch.pending.size)await flushPreferences().catch(()=>{})
+  if(batch.dirty.has(privacyKey)){
+    pausePreferenceSync()
+    throw new Error('隐私偏好尚未同步到书库，请重新加载。')
+  }
   return (deferred.size?'有 '+deferred.size+' 项本机偏好格式异常或过大，原值保留在本机，未同步至书库。':'')+
     (invalid.size?'有 '+invalid.size+' 项书库偏好无法读取，已保留原记录。':'')
 }

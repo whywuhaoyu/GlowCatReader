@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,shallowRef,watch} from 'vue'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileSearch, FileText, List, LoaderCircle, Maximize, Minimize, Minus, Moon, MoveHorizontal, PanelLeft, Plus, Search, Sun, X } from 'lucide-vue-next'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns2, FileSearch, FileText, List, LoaderCircle, Maximize, Minimize, Minus, Moon, MoveHorizontal, PanelLeft, Plus, Search, Sun, X } from 'lucide-vue-next'
 import PdfPageNavigator from './PdfPageNavigator.vue'
 import '../reader-pdf.css'
 import {syncPreference} from '../preferences_sync'
@@ -9,19 +9,24 @@ import type { BookSelection } from '../book_types'
 import {loadPdf,LocalPdfResources,matchQuote,pdfText,quoteLocation,quoteOffsets,quoteRange,selectedLocation,
   type PdfDocument,type PdfAnchor,type PdfLocation,type ReaderPosition,type ReaderSelection} from '../pdf_reader'
 
-// 横向中心只进入查阅历史。书库的页码、缩放与纵向进度格式保持不变。
+// 横向记录视口中心在纸面上的比例，不依赖上次窗口像素宽度。
 type FitMode='width'|'page'|'custom'
-type PdfView=ReaderPosition&{centerX?:number;fitMode?:FitMode}
-const props=withDefaults(defineProps<{url:string;title:string;viewTarget?:HTMLElement;initialState:ReaderPosition;initialAnnotation?:Mark&{quote:string};bookDirectoryOpen?:boolean;selected?:BookSelection|null;fullscreen?:boolean}>(),{bookDirectoryOpen:undefined})
+type PdfView=ReaderPosition&{fitMode?:FitMode}
+const props=withDefaults(defineProps<{url:string;title:string;viewTarget?:HTMLElement;toolTarget?:HTMLElement;initialState:ReaderPosition;initialAnnotation?:Mark&{quote:string};bookDirectoryOpen?:boolean;selected?:BookSelection|null;fullscreen?:boolean}>(),{bookDirectoryOpen:undefined})
 const emit=defineEmits<{state:[value:ReaderPosition];selection:[value:ReaderSelection|null];availability:[value:boolean];readable:[value:boolean];endVisible:[value:boolean];ready:[pages:number];lookup:[origin:PdfView];anchor:[id:string,value:PdfLocation];'reveal-quote':[];'toggle-book-directory':[];'toggle-fullscreen':[event:MouseEvent]}>()
 const host=ref<HTMLElement>(),scrollArea=ref<HTMLElement>(),canvasHost=ref<HTMLElement>(),textLayer=ref<HTMLElement>(),paper=ref<HTMLElement>()
 const doc=shallowRef<PdfDocument|null>(null),page=ref(1),pageInput=ref(1),zoom=ref(1),baseWidth=ref(640),paintedWidth=ref(640),height=ref(900)
 const loading=ref(true),painting=ref(false),error=ref(''),hint=ref(''),hasText=ref(false),directory=ref(false),searchOpen=ref(false),query=ref(''),searching=ref(false)
 const nightFilter=ref(false),availableHeight=ref(0),panelWidth=ref(0)
 const railChoice=ref<boolean|null>(null),wideWindow=ref(window.innerWidth>=1100)
+// 切换容器只移动同一组按钮。查找和窄窗展开完整工具行，避免压缩书名或遮住页码。
+const wideTools=ref(window.innerWidth>=1240)
+const toolsInHeader=computed(()=>!!props.toolTarget&&wideTools.value&&!searchOpen.value)
 const viewInHeader=computed(()=>!!props.viewTarget&&wideWindow.value)
 const showThumbnails=computed(()=>count.value>1&&!directory.value&&!props.bookDirectoryOpen&&panelWidth.value>=540&&(railChoice.value??panelWidth.value>=1120))
 const zoomInput=ref(100),fitMode=ref<FitMode>('width')
+const columnsOpen=ref(false)
+const columnGroups=[{label:'双栏',names:['左栏','右栏']},{label:'三栏',names:['左栏','中栏','右栏']}]
 const pageField=ref<HTMLInputElement>(),selectionLow=ref(false)
 const fitLimitNotice='此页过长，缩至最小比例 25% 后仍需上下滚动。'
 function wholePageScale(width:number,naturalHeight:number){
@@ -117,32 +122,30 @@ function pagePosition(){
     clipped={scroll,y:last.pdf_y}
   }else if(clipped&&Math.abs(clipped.scroll-scroll)>.5)clipped=undefined
   viewportHeight=area?.clientHeight??0
-  return {page:page.value,zoom:zoom.value,scroll,pdf_y:clipped?.y??Math.min(1,Math.max(0,scroll/height.value))}
+  return {page:page.value,zoom:zoom.value,scroll,pdf_x:zoom.value>1?horizontalCenter(area):undefined,pdf_y:clipped?.y??Math.min(1,Math.max(0,scroll/height.value))}
 }
 function horizontalCenter(area=scrollArea.value){
   if(!area||!paintedWidth.value)return
   const visibleWidth=area.clientWidth-48
   // 边栏先改变视口，旧画布可能已被浏览器横向限位。此时只用变更前最后一次可见的中心。
-  if(Math.abs(visibleWidth-baseWidth.value)>2)return lastShown.value?.centerX
+  if(Math.abs(visibleWidth-baseWidth.value)>2)return lastShown.value?.pdf_x
   if(clippedX&&Math.abs(clippedX.scroll-area.scrollLeft)<=.5)return clippedX.center
   clippedX=undefined
-  return paintedWidth.value<=visibleWidth?0.5:(area.scrollLeft+visibleWidth/2)/paintedWidth.value
+  return paintedWidth.value<=visibleWidth?0.5:Math.min(1,Math.max(0,(area.scrollLeft+visibleWidth/2)/paintedWidth.value))
 }
 function publishPosition(){
   if(!positionReady||restoring||loading.value||painting.value||error.value||!doc.value)return
   const current=pagePosition(),last=lastShown.value,area=scrollArea.value
-  const visibleCenter=horizontalCenter(area)
   // 查找栏和窗口高度可改变末屏是否可见，即使书库中的位置无需更新。
   emit('endVisible',!!area&&current.page===count.value&&current.scroll+area.clientHeight>=area.scrollHeight-2)
-  // 横移和适配模式只在当前窗口恢复，不改变书库中的进度字段。
-  const moved=!last||last.page!==current.page||last.zoom!==current.zoom||last.scroll!==current.scroll||last.pdf_y!==current.pdf_y
-  if(moved||last.centerX!==visibleCenter||last.fitMode!==fitMode.value)
-    lastShown.value={...current,centerX:visibleCenter,fitMode:fitMode.value}
+  const moved=!last||last.page!==current.page||last.zoom!==current.zoom||last.scroll!==current.scroll||
+    last.pdf_x!==current.pdf_x||last.pdf_y!==current.pdf_y
+  if(moved||last.fitMode!==fitMode.value)lastShown.value={...current,fitMode:fitMode.value}
   if(moved)emit('state',current)
 }
 function viewPosition():PdfView{
   if(!positionReady)return lastShown.value??props.initialState
-  return {...pagePosition(),centerX:horizontalCenter(),fitMode:fitMode.value}
+  return {...pagePosition(),fitMode:fitMode.value}
 }
 function preservePosition(){
   if(!positionReady)return
@@ -150,7 +153,7 @@ function preservePosition(){
   const position=lastShown.value
   if(!position)return
   pendingPosition=position
-  centerX=position.centerX
+  centerX=position.pdf_x??.5
 }
 function restorePosition(){
   const area=scrollArea.value
@@ -323,7 +326,7 @@ async function paintPage(){
 }
 async function load(){
   const sequence=++documentSequence;++renderSequence;++searchSequence
-  emit('readable',false);centerX=undefined;clipped=undefined
+  emit('readable',false);centerX=undefined;clipped=undefined;clippedX=undefined;columnsOpen.value=false
   lastWheel=-Infinity;turnedByWheel=false
   panelWidth.value=host.value?.clientWidth??0;railChoice.value=null
   directory.value=false;searchOpen.value=false;selectionLow.value=false
@@ -335,6 +338,7 @@ async function load(){
   if(loadTask)await loadTask.destroy().catch(()=>{})
   if(sequence!==documentSequence||disposed)return
   page.value=Math.max(1,props.initialState.page||1);pageInput.value=page.value;zoom.value=Math.max(.25,Math.min(4,props.initialState.zoom||1));pendingPosition={scroll:Math.max(0,props.initialState.scroll||0),pdf_y:props.initialState.pdf_y}
+  if(zoom.value>1&&Number.isFinite(props.initialState.pdf_x))centerX=props.initialState.pdf_x
   fitMode.value=zoom.value===1?'width':'custom'
   firstSheet=props.initialState.updated_at===''&&page.value===1&&zoom.value===1&&
     pendingPosition.scroll===0&&pendingPosition.pdf_y===undefined&&!props.initialAnnotation
@@ -384,6 +388,7 @@ function measure(){
 }
 function resize(){
   wideWindow.value=window.innerWidth>=1100
+  wideTools.value=window.innerWidth>=1240
   panelWidth.value=host.value?.clientWidth??0
   clearTimeout(resizeTimer)
   resizeTimer=setTimeout(()=>{
@@ -424,6 +429,28 @@ function applyZoomInput(){
   hint.value=''
   changeZoom(value/100)
 }
+function focusColumn(count:number,index:number){
+  if(!positionReady||loading.value||painting.value||error.value)return
+  firstSheet=false
+  preservePosition()
+  centerX=(index+.5)/count
+  fitMode.value='custom'
+  if(hint.value===fitLimitNotice)hint.value=''
+  // 同一倍率切栏只移动视口，保留纵向原句和已有的摘录选区。
+  if(zoom.value===count){
+    restorePosition()
+    publishPosition()
+  }else{
+    zoom.value=count
+    void paint()
+  }
+  returnToPage()
+}
+function onColumn(count:number,index:number){
+  const x=lastShown.value?.pdf_x
+  return zoom.value===count&&x!==undefined&&Math.abs(x-(index+.5)/count)<.01
+}
+function closeColumns(){columnsOpen.value=false;returnToPage()}
 function fitPage(){
   if(!scrollArea.value||!positionReady)return
   availableHeight.value=viewportHeightForFit()
@@ -446,10 +473,10 @@ async function goTo(value:number,target?:Target,restore?:PdfView,fromBottom=fals
   }
   // 滚动可能先于下一帧的 scroll 回调，切页前取最后一幅成功绘制的页面。
   publishPosition()
-  centerX=Number.isFinite(restore?.centerX)?restore?.centerX:undefined
+  centerX=Number.isFinite(restore?.pdf_x)?restore?.pdf_x:undefined
   if(restore){
     zoom.value=restore.zoom
-    // 旧查阅记录只保存数值。新版查阅历史保留适应模式，书库进度仍用原来的格式。
+    // 旧查阅记录只保存缩放数值。新版查阅历史还保留适应模式。
     fitMode.value=restore.fitMode==='page'||restore.fitMode==='custom'?restore.fitMode:
       zoom.value===1?'width':'custom'
   }
@@ -507,6 +534,7 @@ function searchKey(event:KeyboardEvent){
   }else if(event.key==='F3'&&!control&&!event.altKey&&searchOpen.value&&query.value.trim()){
     event.preventDefault();void search(event.shiftKey?-1:1)
   }else if(event.key==='Escape'&&searchOpen.value){event.preventDefault();closeSearch()}
+  else if(event.key==='Escape'&&columnsOpen.value&&!inInput){event.preventDefault();closeColumns()}
   else if(event.key==='Escape'&&paper.value?.contains(window.getSelection()?.anchorNode??null)&&!window.getSelection()?.isCollapsed){
     event.preventDefault();clearSelection()
   }
@@ -624,6 +652,7 @@ defineExpose({goTo,outline,publishPosition,position:viewPosition})
 
 <template>
   <section ref="host" class="pdf-reader" :class="{'pdf-night':nightFilter,'pdf-selection-low':selectionLow,'pdf-with-thumbs':showThumbnails}" :aria-label="title+'阅读器'">
+    <Teleport :to="toolTarget" :disabled="!toolsInHeader">
     <div class="pdf-toolbar" :class="{'pdf-compact-bar':viewInHeader}" role="toolbar" aria-label="PDF 阅读工具">
       <div class="pdf-tool-group pdf-navigation" role="group" aria-label="页面导航">
         <button v-if="bookDirectoryOpen===undefined" class="icon" :aria-pressed="directory" aria-label="展开文档目录"
@@ -656,6 +685,9 @@ defineExpose({goTo,outline,publishPosition,position:viewPosition})
         <button class="pdf-fit" :aria-label="fitZoom<.25?'缩至 25%':'适合整页'" :aria-pressed="fitMode==='page'"
           :data-tooltip="fitZoom<.25?'本页过长，缩至 25% 后仍需滚动':'适合整页'" :disabled="!doc||loading||painting||!!error"
           @click="fitPage"><FileText/><span>适合整页</span></button>
+        <button class="pdf-split" aria-label="分栏阅读" :aria-expanded="columnsOpen" :aria-pressed="columnsOpen"
+          data-tooltip="在双栏、三栏文档中放大指定栏" :disabled="!doc||!!error"
+          @click="columnsOpen?closeColumns():columnsOpen=true"><Columns2/><span>分栏</span></button>
       </div>
       <span v-if="painting" class="pdf-rendering" role="status" aria-label="正在显示页面"><LoaderCircle/></span>
       <span v-else-if="doc&&!loading&&!error&&!hasText" class="pdf-no-text" role="status" data-tooltip="本页无可选文字，仍可阅读和添加书签"><FileSearch/><span>本页无可选文字</span></span>
@@ -686,6 +718,16 @@ defineExpose({goTo,outline,publishPosition,position:viewPosition})
         </button>
         <button type="button" class="icon" aria-label="关闭查找" data-tooltip="关闭查找 (Esc)" @click="closeSearch"><X/></button>
       </form>
+    </div>
+    </Teleport>
+    <div v-if="columnsOpen" class="pdf-column-bar" role="group" aria-label="选择要放大的栏">
+      <div v-for="group in columnGroups" :key="group.label" class="pdf-tool-group" role="group" :aria-label="group.label">
+        <span>{{group.label}}</span>
+        <button v-for="(name,index) in group.names" :key="name" :aria-label="group.label+' · '+name"
+          :aria-pressed="onColumn(group.names.length,index)" :disabled="loading||painting||!!error"
+          @click="focusColumn(group.names.length,index)">{{name}}</button>
+      </div>
+      <div class="pdf-tool-group"><button class="icon" aria-label="收起分栏选择" data-tooltip="收起分栏选择 (Esc)" @click="closeColumns"><X/></button></div>
     </div>
     <div v-if="hint" class="pdf-hint" role="status">{{hint}}<button class="icon" aria-label="关闭阅读提示" @click="hint=''"><X/></button></div>
     <div class="pdf-body">

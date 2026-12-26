@@ -12,6 +12,7 @@ const selected=defineModel<Record<string,string[]>>({required:true})
 const open=defineModel<boolean>('open',{required:true})
 const uid=useId(),trigger=ref<HTMLButtonElement>(),panel=ref<HTMLElement>(),search=ref<HTMLInputElement>()
 const current=ref(''),term=ref(''),choices=ref<HTMLElement>()
+const optionLimit=ref(120)
 const keys=computed(()=>Object.keys(props.fields))
 const field=computed(()=>props.fields[current.value])
 const values=computed(()=>selected.value[current.value]||[])
@@ -96,8 +97,8 @@ watch(open,(shown,_,onCleanup)=>{
   window.addEventListener('resize',position)
   onCleanup(()=>{observer.disconnect();window.removeEventListener('resize',position)})
 })
-watch(current,()=>{term.value='';choices.value?.scrollTo(0,0)})
-watch(term,()=>choices.value?.scrollTo(0,0))
+watch(current,()=>{term.value=''})
+watch([current,term],()=>{optionLimit.value=120;choices.value?.scrollTo(0,0)})
 watch([count,()=>props.results],()=>{if(open.value)void nextTick(position)})
 </script>
 
@@ -122,11 +123,12 @@ watch([count,()=>props.results],()=>{if(open.value)void nextTick(position)})
           </label>
           <div class="filter-mode">{{field.matchAll?'同时包含所选标签':'符合任一选项'}}<span>{{values.length?'已选 '+values.length:'不限'}}</span></div>
           <div ref="choices" class="filter-choices">
-            <button v-for="o in options" :key="current+':'+o.value" type="button" role="checkbox"
+            <button v-for="o in options.slice(0,optionLimit)" :key="current+':'+o.value" type="button" role="checkbox"
               :aria-checked="values.includes(o.value)" @click="change(o.value)">
               <span class="filter-check"><Check v-if="values.includes(o.value)"/></span>
               <span>{{o.label}}</span>
             </button>
+            <button v-if="options.length>optionLimit" type="button" @click="optionLimit+=120">继续显示余下 {{options.length-optionLimit}} 项</button>
             <div v-if="!options.length" class="filter-none">{{term?'没有匹配的选项':'暂无可选项'}}</div>
           </div>
         </div>

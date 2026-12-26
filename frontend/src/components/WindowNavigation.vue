@@ -1,5 +1,5 @@
 <script lang="ts">
-import {BookOpen, Compass, History, PanelsTopLeft, PenLine, Plus, Search, Settings} from 'lucide-vue-next'
+import {BookOpen, Compass, Network, Download, History, PanelsTopLeft, PenLine, Plus, Search, Settings} from 'lucide-vue-next'
 
 // 导航本身也是 Ctrl + 数字 的顺序。阅读和创作时整栏收起。
 export const windowTabs = [
@@ -7,9 +7,9 @@ export const windowTabs = [
   {id:'shelf',name:'书架',icon:BookOpen},
   {id:'comics',name:'漫画',icon:PanelsTopLeft},
   {id:'writing',name:'写作',icon:PenLine},
-  {id:'find',name:'找书',icon:Compass}
+  {id:'find',name:'发现',icon:Compass}
 ] as const
-export type WindowTab=typeof windowTabs[number]['id']|'settings'
+export type WindowTab=typeof windowTabs[number]['id']|'settings'|'sources'|'downloads'
 </script>
 
 <script setup lang="ts">
@@ -25,7 +25,7 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[]}>()
       <div class="folio-nameplate"><img :src="logo" alt=""><b>光猫阅读</b></div>
       <div class="main-links">
         <button v-for="(item,i) in windowTabs" :key="item.id" class="nav-link"
-          :aria-current="item.id===active?'page':undefined" :aria-keyshortcuts="'Control+'+(i+1)"
+          :aria-label="item.name" :aria-current="item.id===active?'page':undefined" :aria-keyshortcuts="'Control+'+(i+1)"
           :title="item.name+'　Ctrl + '+(i+1)" :disabled="disabled" @click="emit('navigate',item.id)">
           <component :is="item.icon"/><span>{{item.name}}</span>
         </button>
@@ -34,6 +34,14 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[]}>()
         <button v-if="active!=='recent'" class="quick-search" aria-label="搜索藏书" aria-keyshortcuts="Control+k"
           title="搜索藏书　Ctrl + K" :disabled="disabled" @click="emit('search')">
           <Search/><span>搜索</span><kbd>Ctrl K</kbd>
+        </button>
+        <button class="nav-link source-link" title="来源中心" aria-label="来源中心"
+          :aria-current="active==='sources'?'page':undefined" :disabled="disabled" @click="emit('navigate','sources')">
+          <Network/><span>来源<span class="full-name">中心</span></span>
+        </button>
+        <button class="nav-link download-link" title="下载管理" aria-label="下载管理"
+          :aria-current="active==='downloads'?'page':undefined" :disabled="disabled" @click="emit('navigate','downloads')">
+          <Download/><span>下载<span class="full-name">管理</span></span>
         </button>
         <button class="nav-link settings-link" title="偏好设置" aria-label="设置"
           :aria-current="active==='settings'?'page':undefined" :disabled="disabled" @click="emit('navigate','settings')">
@@ -58,20 +66,20 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[]}>()
 .folio-masthead{display:contents}
 .desk-rail{
   grid-area:1/1/3/2;width:var(--folio-rail);min-height:0;overflow:auto;
-  display:flex;flex-direction:column;gap:clamp(20px,4vh,45px);
-  padding:0 13px 17px;border-right:1px solid var(--ui-line);background:var(--ui-page);
+  display:flex;flex-direction:column;gap:clamp(12px,1.7vh,18px);
+  padding:0 8px 8px;border-right:1px solid var(--ui-line);background:var(--nav-bg);
 }
 .folio-nameplate{
-  flex:none;display:flex;align-items:center;justify-content:center;gap:9px;height:var(--folio-bar);
-  padding-top:9px;font:700 19px/1.25 var(--ink-serif);letter-spacing:.05em;white-space:nowrap;
+  flex:none;display:flex;align-items:center;justify-content:center;gap:10px;height:var(--folio-bar);
+  padding-top:4px;font:700 19px/1.25 var(--ink-serif);letter-spacing:.05em;white-space:nowrap;
 }
 .folio-nameplate img{width:27px;height:27px}
 :root[data-theme=dark] .folio-nameplate img{filter:brightness(1.85) saturate(.58)}
-.main-links,.desk-foot{display:flex;flex-direction:column;gap:6px}
+.main-links,.desk-foot{display:flex;flex-direction:column;gap:4px}
 .desk-foot{margin-top:auto;padding-top:15px;border-top:1px solid var(--ui-line)}
 .folio-masthead button{
-  display:flex;align-items:center;gap:14px;flex:none;white-space:nowrap;letter-spacing:.04em;
-  font:500 15px/1.4 var(--font-ui);min-height:0;height:44px;color:var(--ui-ink);cursor:pointer;
+  display:flex;align-items:center;gap:12px;flex:none;white-space:nowrap;letter-spacing:.04em;
+  font:500 15px/1.4 var(--font-ui);min-height:0;height:38px;color:var(--ui-ink);cursor:pointer;
   padding:0 14px;margin:0;border:0;border-radius:4px;background:none;box-shadow:none;
   transition:color var(--folio-tap),background-color var(--folio-tap);
 }
@@ -80,30 +88,34 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[]}>()
 .folio-masthead button:focus-visible{outline:2px solid var(--ui-focus);outline-offset:-2px}
 .folio-masthead button:enabled:hover{color:var(--ui-accent);background:var(--ui-hover)}
 .folio-masthead [aria-current],.folio-masthead button:enabled:active{
-  background:color-mix(in srgb,var(--chosen) 73%,var(--ui-page));color:var(--ui-accent);font-weight:650
+  background:color-mix(in srgb,var(--ui-accent) 12%,var(--nav-bg));color:var(--ui-accent);font-weight:650
 }
-.main-links .nav-link{position:relative}
-.main-links .nav-link::before{
-  content:'';position:absolute;left:0;width:3px;height:19px;border-radius:1px;
+.desk-rail button{justify-content:flex-start;color:color-mix(in srgb,var(--ui-ink) 82%,var(--nav-bg))}
+.desk-rail .nav-link{position:relative}
+.desk-rail .nav-link::before{
+  content:'';position:absolute;left:0;width:3px;height:21px;border-radius:1px;
   background:var(--ui-accent);transform:scaleY(0);transition:transform var(--folio-move)
 }
-.main-links button[aria-current]::before{transform:scaleY(1)}
-.desk-foot button{font-size:14px;color:var(--ui-muted);gap:11px;height:39px}
+.desk-rail button[aria-current]::before{transform:scaleY(1)}
+.desk-foot button{font-size:14px;gap:11px;height:37px}
 .quick-search kbd{font:12px var(--font-ui);margin-left:auto;letter-spacing:0;color:var(--ui-muted)}
 .mast-actions{
   grid-area:1/2/2/3;display:flex;align-items:center;justify-content:space-between;
   height:var(--folio-bar);padding:0 max(var(--folio-gutter),calc((100% - var(--folio-measure))/2));
-  border-bottom:1px solid var(--ui-line);gap:24px;
+  padding-top:clamp(8px,1.6vh,16px);gap:24px;
 }
 .mast-actions button{height:35px;font-size:14px;gap:10px}
 .mast-actions .quick-search{
-  font-weight:400;letter-spacing:.015em;border-radius:0;
-  border-bottom:1px solid color-mix(in srgb,var(--ui-muted) 40%,transparent);
-  padding:0 0 0 4px;width:clamp(249px,25vw,350px);color:var(--ui-muted);
+  font-weight:400;letter-spacing:.015em;border-radius:4px;justify-content:flex-start;
+  background:var(--nav-bg);padding:0 12px;width:clamp(246px,30vw,380px);color:var(--ui-muted);
 }
 .mast-actions .quick-search svg{color:var(--ui-ink)}
-.mast-actions kbd{border:1px solid var(--ui-line);padding:1px 6px}
-.mast-actions .desk-import{border:1px solid color-mix(in srgb,var(--ui-muted) 45%,transparent);gap:6px}
+.mast-actions kbd{font-size:13px;margin:0 0 0 6px}
+.mast-actions .desk-import{background:var(--nav-bg);gap:6px}
+:root[data-navigation=icons] .folio-masthead .desk-rail{padding:0 7px 10px;gap:12px}
+:root[data-navigation=icons] .desk-rail :is(button>span,kbd,.folio-nameplate b){display:none}
+:root[data-navigation=icons] .desk-rail .folio-nameplate{height:56px}
+:root[data-navigation=icons] .desk-rail button{height:40px;padding:0;justify-content:center;align-items:center}
 @media(max-width:1179px){
   .desk-rail{padding:0 6px 10px;gap:15px}
   .folio-nameplate{height:72px;flex-direction:column;gap:6px;font-size:12px;letter-spacing:0}
@@ -112,6 +124,10 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[]}>()
   .desk-rail button{height:54px;flex-direction:column;justify-content:center;gap:4px;font-size:12px;padding:0}
   .desk-rail :is(kbd,.full-name){display:none}
   .desk-foot{padding-top:8px}
+}
+@media(max-width:1179px) and (max-height:690px){
+  .desk-rail{gap:6px}.desk-rail button{height:45px}.desk-foot{padding-top:6px}
+  .folio-nameplate{height:61px}.main-links,.desk-foot{gap:2px}
 }
 @media(max-height:560px){
   .desk-rail{gap:5px;padding-bottom:4px}

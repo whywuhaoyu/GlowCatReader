@@ -60,6 +60,41 @@ class DownloadTests(unittest.TestCase):
         api.save('/comics/edit', ids=[key], trashed=True)
         self.assertEqual(api.volume(task)['offline'], 'trashed')
 
+    def test_volume_retry_keeps_work_policy_and_pending_preview_honors_revocation(self):
+        api = self.api
+        task, source = api.queued_file('bay.cbz')
+        self.volumes.run_one()
+        key = api.save(api.volumes + '/action', id=task, action='add')['id']
+        with self.store.transaction() as db:
+            db.execute('UPDATE comic_chapters SET downloaded=0 WHERE comic_id=?',(key,))
+        data = dict(source=source,item=dict(title='bay.cbz',mode='file',url='https://comic.example.org/bay.cbz'))
+        def restrict(value):
+            api.save('/preferences', items={'inkdesk.privacy':{'works':{key:{'rating':value}}}})
+        restrict('adult')
+        api.requests.reset_mock()
+        for endpoint in ('inspect','start'):
+            result = api.client.post('/api'+api.volumes+'/'+endpoint, json=dict(generation=api.generation,**data))
+            self.assertEqual(result.status_code,400)
+        api.requests.assert_not_called()
+        restrict('general')
+        self.assertEqual(api.save(api.volumes+'/start',**data)['task'],task)
+        self.assertEqual(api.volume(task)['comic_id'],key)
+        api.save(api.volumes+'/action',id=task,action='pause')
+        restrict('adult')
+        api.requests.reset_mock()
+        self.assertEqual(api.client.post('/api'+api.volumes+'/action',json=dict(
+            generation=api.generation,id=task,action='retry')).status_code,400)
+        api.requests.assert_not_called()
+        restrict('general')
+        api.save(api.volumes+'/action',id=task,action='retry')
+        self.volumes.run_one()
+        self.assertEqual(api.volume(task)['status'],'ready')
+        preview = '/api'+api.volumes+'/'+task+'/preview/0/0'
+        self.assertEqual(api.client.get(preview).status_code,200)
+        api.save('/comics/sources/rules/change',ids=[source],allow_download=False)
+        self.assertEqual(api.client.get(preview).status_code,400)
+        self.assertEqual(api.volume(task)['status'],'ready')
+
     def comic(self):
         api = self.api
         api.site['/a'] = '<section><img data-src="/p.png"></section>'
@@ -80,7 +115,7 @@ class DownloadTests(unittest.TestCase):
         def volume(name, count):
             url = 'https://comic.example.org/' + name
             api.site['/' + name] = api.bundle({f'{index:02}.png': api.png((index, 16, 120)) for index in range(count)})
-            sid = api.post('/comics/sources/save', kind='direct', url=url, name=name, enabled=True)['id']
+            sid = api.save('/comics/sources/save', kind='direct', url=url, name=name, enabled=True)['id']
             api.save('/comics/sources/rules/change', ids=[sid], allow_download=True)
             task = api.save(api.volumes + '/start', source=sid, item=dict(title=name, mode='file', url=url))['task']
             self.volumes.run_one()

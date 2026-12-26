@@ -100,9 +100,9 @@ class OnlineTests(unittest.TestCase):
                 before = {s['id']: s for s in self.get(listing)}
                 changed = dict(rule, bookSourceName='只更新乙')
                 selection = self.update_rule(changed, second, base)
-                self.post(base+'/order', ids=[second, first, *(k for k in before if k not in (first, second))])
+                self.save(base+'/order', ids=[second, first, *(k for k in before if k not in (first, second))])
                 # 故意再把甲放到前面，不能按优先级猜测覆盖对象。
-                self.post(base+'/order', ids=[first, *(k for k in before if k != first)])
+                self.save(base+'/order', ids=[first, *(k for k in before if k != first)])
                 self.assertEqual(self.save(base+'/import', items=[selection])['saved'], [second])
                 after = {s['id']: s for s in self.get(listing)}
                 self.assertEqual(before[first], after[first])
@@ -456,7 +456,8 @@ class OnlineTests(unittest.TestCase):
         self.save('/restore/commit',path=archive['path'],fingerprint=preview['fingerprint'])
         self.requests.reset_mock()
         item = self.get(self.path)
-        self.assertFalse(item['source_enabled'] or item['follow'] or self.get('/online-books')['scheduled'])
+        self.assertFalse(item['source_enabled'] or self.get('/online-books')['scheduled'])
+        self.assertTrue(item['follow'])
         self.assertEqual(self.get('/books/settings?book_id='+key)['book_settings']['fontSize'],24)
         self.assertEqual(self.get(self.path+'/chapters/1')['text'],'第二章内容')
         self.requests.assert_not_called()
@@ -602,7 +603,13 @@ class OnlineTests(unittest.TestCase):
         self.assertFalse(self.library.run_one())
         self.assertEqual({row['status'] for row in self.get('/online-books/downloads')},{'paused'})
         self.save('/novel-sources/rules/change',ids=[self.src],enabled=False)
-        self.assertFalse(self.get(self.path)['follow'])
+        self.assertTrue(self.get(self.path)['follow'])
+        self.requests.reset_mock()
+        self.assertEqual(self.library.check(), {'added':0,'errors':[]})
+        self.requests.assert_not_called()
+        self.save('/novel-sources/rules/change', ids=[self.src], enabled=True)
+        self.assertEqual(self.library.check()['errors'], [])
+        self.assertTrue(self.requests.called)
 
     def test_scheduled_refresh_respects_follow_switch_interval_and_shutdown(self):
         key = self.add()
@@ -671,9 +678,9 @@ class OnlineTests(unittest.TestCase):
         ids = self.save(endpoint+'/import',items=[dict(rule=batch[1])])['saved']
         self.assertEqual(self.post(endpoint+'/export',ids=ids)[0]['rules'],fields)
         self.save(endpoint+'/change',ids=ids,enabled=True,allow_download=True)
-        copy = self.post('/comics/sources/save',**rule,enabled=True)
+        copy = self.save('/comics/sources/save',**rule,enabled=True)
         self.assertFalse(copy['allow_download'])
-        changed = self.post('/comics/sources/save',**dict(rule,url='https://other.example.org'),enabled=True,id=ids[0])
+        changed = self.save('/comics/sources/save',**dict(rule,url='https://other.example.org'),enabled=True,id=ids[0])
         self.assertFalse(changed['allow_download'])
         self.site['/search'] = '<a href="/work?signature=test-marker">测试</a>'
         out = self.post('/comics/sources/search',source=ids[0])
@@ -727,7 +734,7 @@ class OnlineTests(unittest.TestCase):
     def queued_file(self, name):
         url = 'https://comic.example.org/'+name
         self.site['/'+name] = self.bundle({'01.png':self.png('red')})
-        sid = self.post('/comics/sources/save',kind='direct',url=url,name=name,enabled=True)['id']
+        sid = self.save('/comics/sources/save',kind='direct',url=url,name=name,enabled=True)['id']
         self.save('/comics/sources/rules/change',ids=[sid],allow_download=True)
         item = dict(title=name,mode='file',url=url)
         task = self.save(self.volumes+'/start',source=sid,item=item)['task']
@@ -823,7 +830,7 @@ class OnlineTests(unittest.TestCase):
             with self.subTest(filename=filename):
                 url = 'https://comic.example.org/'+filename
                 self.site['/'+filename]=blob
-                sid = self.post('/comics/sources/save',kind='direct',url=url,name=filename,enabled=True)['id']
+                sid = self.save('/comics/sources/save',kind='direct',url=url,name=filename,enabled=True)['id']
                 self.save('/comics/sources/rules/change',ids=[sid],allow_download=True)
                 item = dict(mode='file',title=filename,url=url)
                 meta = self.post(base+'/inspect',source=sid,item=item)
@@ -875,6 +882,10 @@ class OnlineTests(unittest.TestCase):
         flag = credential_path(root, target)
         flag.parent.mkdir(parents=True, exist_ok=True)
         flag.touch(exist_ok=False)
+        self.assertTrue(target['exportable'])
+        target['exportable'] = False
+        self.assertEqual(before, self.get(base))
+        self.assertEqual(self.post(base+'/export', ids=[ids[1]]), [])
         row = self.post(base+'/preview', content=json.dumps(rule))[0]
         self.assertEqual([t['id'] for t in row['targets']], ids[:1])
         result = self.client.post('/api'+base+'/import', json=dict(generation=self.generation, items=[update]))

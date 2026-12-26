@@ -78,10 +78,10 @@ export function useShelfLayout(section:'shelf'|'comics'){
     onCleanup(()=>observer.disconnect())
   },{flush:'post'})
   const gap=computed(()=>{
-    if(comics)return width.value<650?14:width.value<940?18:24
+    if(comics)return width.value<650?14:width.value<940?18:20
     // 书架按实际内容区排版，展开分类或调整系统缩放后自动重算。
     if(view.value==='cover')return Math.max(14,Math.min(28,Math.round(width.value*.02)))
-    return Math.max(14,Math.min(34,Math.round(width.value*.024)))
+    return Math.max(14,Math.min(30,Math.round(width.value*.019)))
   })
   const fit=(min:number)=>Math.max(1,Math.floor((width.value+gap.value)/(min+gap.value)))
   const columns=computed(()=>{
@@ -93,7 +93,7 @@ export function useShelfLayout(section:'shelf'|'comics'){
       const standard=width.value<860?118:126
       return fit(density.value==='compact'?114:density.value==='spacious'?178:standard)
     }
-    const standard=comics?154:width.value<860?136:143
+    const standard=comics?152:width.value>=860?154:136
     return fit(density.value==='compact'?128:density.value==='spacious'?202:standard)
   })
   const gridStyle=computed(()=>({

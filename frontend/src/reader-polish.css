@@ -32,6 +32,13 @@
 .book-reader .books-modal button { border-radius: min(var(--radius-control),6px) !important; box-shadow: none; }
 .book-reader .book-reader-status { background: var(--ui-control); }
 .book-reader .book-paper { --page-inset:44px; overflow-anchor:none; }
+.book-reader .book-paper .book-chapter{font-weight:var(--reader-weight,400)}
+.book-reader .book-paper.vertical-compact{
+  --reader-headspace:4px;--reader-footspace:clamp(9px,1.6vh,18px);--reader-tail:clamp(22px,4vh,54px)
+}
+.book-reader .book-paper.vertical-wide{
+  --reader-headspace:clamp(20px,4.2vh,48px);--reader-footspace:clamp(28px,5vh,58px);--reader-tail:clamp(56px,10vh,112px)
+}
 .book-reader .book-paper.margin-compact { --page-inset:24px; }
 .book-reader .book-paper.margin-wide { --page-inset:64px; }
 .book-reader .book-reader-notice { align-items: center; gap: 12px; padding: 6px 14px; min-height: 36px; font-size: 12px; }
@@ -50,11 +57,11 @@
   column-count: 1;
   column-width: auto;
   column-gap: 0;
-  padding: var(--reader-headspace) 0 clamp(18px, 3vh, 32px);
+  padding: var(--reader-headspace) 0 var(--reader-footspace,clamp(18px, 3vh, 32px));
 }
 /* 用实际分栏的可用高度约束插图。翻页时不能沿纵轴滚到图像的下半截。 */
 .book-reader .book-paper.is-paged .book-chapter-text img {
-  max-height:calc(100cqh - var(--reader-headspace) - clamp(18px, 3vh, 32px) - 1em);
+  max-height:calc(100cqh - var(--reader-headspace) - var(--reader-footspace,clamp(18px, 3vh, 32px)) - 1em);
   object-fit:contain;
 }
 .book-reader .book-paper.image-chapter .book-chapter-text p { text-indent:0; text-align:center; }
@@ -178,6 +185,18 @@
 
 /* 字号放大时工具栏可提前折行，避免工具组彼此挤压。 */
 .book-reader .book-reader-toolbar{height:auto;min-height:50px;flex-wrap:wrap;gap:8px;padding:5px 14px}
+.book-immersive .book-reader-toolbar{min-height:48px}
+.book-immersive .book-toolbar-title{font:650 calc(15px * var(--font-scale,1))/1.5 var(--ink-serif)}
+.book-immersive .book-toolbar-chapter{
+  min-width:0;max-width:clamp(82px,16vw,256px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+  margin-right:12px;color:var(--ui-muted);font-size:calc(13px * var(--font-scale,1))
+}
+@media(max-width:1120px){
+  .book-immersive :is(.book-toolbar-chapter,.book-quick-nav .quick-word){display:none}
+}
+@media(max-width:879px){
+  .book-immersive :is(.book-back-word,.book-toolbar-separator){display:none}
+}
 .book-reader .book-reader-identity{flex:1 1 300px;min-width:0}
 .book-reader .book-reader-identity>strong{flex:1;min-width:0}
 .book-reader .book-reader-identity>.books-muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100px}
@@ -218,6 +237,9 @@
 .book-immersive.reader-preview .book-reading-surface {
   margin-right:var(--reader-settings-size);
 }
+.book-immersive.reader-note-preview .book-reading-surface {
+  margin-right:var(--reader-left-size);
+}
 .book-immersive .book-reading-surface::before {
   content: '';
   position: absolute;
@@ -251,7 +273,7 @@
   margin-inline: auto;
   position:relative;
   left:var(--reader-shift,0px);
-  padding:var(--reader-headspace) var(--page-inset) max(2px,calc(clamp(36px,7vh,76px) - var(--reader-end-trim,0px)));
+  padding:var(--reader-headspace) var(--page-inset) max(2px,calc(var(--reader-tail,clamp(36px,7vh,76px)) - var(--reader-end-trim,0px)));
 }
 /* 整个分页视口平移，透明页边宽度和每一栏的实际步长保持一致。 */
 .book-immersive .book-paper.is-paged { translate:var(--reader-shift,0px) 0; }
@@ -283,6 +305,15 @@
 .book-chapter-number::before,.book-chapter-number::after { content:""; flex:0 1 42px; height:1px; background:currentColor; opacity:.36; }
 .book-chapter-name { max-width:100%; text-autospace:ideograph-alpha ideograph-numeric; }
 .book-immersive .book-chapter > h1.long-heading { max-width:100%; font-size:clamp(21px,1.32em,52px); line-height:1.52; }
+/* 浅色书页靠版心左缘起题，夜读沿用居中的章序及短线。 */
+.book-immersive.reader-day .book-chapter > h1 {
+  margin-inline:0; max-width:100%; text-align:start; text-wrap:pretty;
+  font-size:clamp(22px,1.33em,64px); letter-spacing:.018em;
+}
+.book-immersive.reader-day .book-chapter > h1.long-heading { font-size:clamp(21px,1.26em,52px); }
+.book-immersive.reader-day .book-chapter-number { justify-content:flex-start; margin-bottom:.55em; color:var(--reader-muted); }
+.book-immersive.reader-day .book-chapter-number::before,
+.book-immersive.reader-day .book-chapter-number::after { content:none; }
 @media (max-height:660px) {
   .book-immersive .book-chapter > h1 { margin-block:6px .78em; }
   .book-chapter-number { margin-bottom:.48em; }
@@ -409,6 +440,14 @@
   border-left:1px solid var(--ui-line);
 }
 .book-immersive.reader-preview .book-reader-main > .book-reader-settings { bottom:0; }
+@media (min-width:1100px) {
+  .book-immersive.reader-preview .book-reader-main > .book-reader-settings {
+    top:calc(var(--reader-main-top,var(--top-tools-height,48px)) + clamp(14px,3vh,32px));
+    right:20px;bottom:18px;width:calc(var(--reader-settings-size) - 20px);max-height:758px;
+    border:1px solid var(--ui-line);border-radius:9px;
+    box-shadow:0 8px 26px #0c23180e,0 2px 6px #0c231807;
+  }
+}
 @media (max-width:1099px) {
   .book-immersive.reader-preview { --option-dock-height:clamp(211px,37dvh,275px); }
   .book-immersive.reader-preview .book-reading-surface { margin:0 0 var(--option-dock-height); }

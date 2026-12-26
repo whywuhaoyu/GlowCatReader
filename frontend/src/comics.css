@@ -1,5 +1,5 @@
 /* 漫画以画幅和话数为主，保留分类拖放、作者与来源筛选。 */
-.books-space.cm-space{--cm-inset:clamp(26px,11vw - 105px,68px);padding:0;gap:0;overflow:hidden;position:relative;isolation:isolate;--cm-panel:var(--panel,var(--ui-control));--cm-tint:color-mix(in srgb,var(--ui-surface) 78%,transparent)}
+.books-space.cm-space{--cm-inset:max(var(--folio-gutter),calc((100vw - var(--folio-rail) - var(--folio-measure)) / 2));padding:0;gap:0;overflow:hidden;position:relative;isolation:isolate;--cm-panel:var(--panel,var(--ui-control));--cm-tint:color-mix(in srgb,var(--ui-surface) 78%,transparent)}
 .cm-space :is(h1,h2,h3,p){margin:0}
 .cm-space h1{font-size:1.48em;letter-spacing:.025em;margin:4px 8px 20px}
 .cm-space h2{font-size:1.2em}
@@ -7,19 +7,21 @@
 .cm-space small,.cm-muted{font-size:.91em;color:var(--ui-muted)}
 .cm-space :is(.cm-actions,.cm-top,.cm-dialog>header,.cm-dialog>footer,.cm-preview,.cm-empty) button,.cm-space .cm-dialog h2{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
 .cm-top,.cm-tabs,.cm-top nav,.cm-actions,.cm-dialog>header,.cm-dialog>footer,.cm-find{display:flex;align-items:center;gap:8px;min-width:0}
-.cm-top{flex:none;padding:0 var(--cm-inset);min-height:var(--folio-bar);justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--ui-line)}
-.cm-top nav{gap:clamp(12px,2vw,32px);flex-wrap:wrap}
-.cm-top nav button,.cm-space button.cm-link{border:0!important;background:none!important;border-radius:0;padding:0;min-height:0;color:var(--ui-muted)}
-.cm-top nav button{height:calc(var(--folio-bar) - 1px);position:relative;padding:0 2px;font-size:calc(14px * var(--font-scale,1))}
-.cm-top nav button[aria-current],.cm-top nav button:hover,.cm-space button.cm-link:hover{color:var(--ui-accent)}
-.cm-top nav button[aria-current]{font-weight:600}
-.cm-top nav button[aria-current]::after{content:"";position:absolute;bottom:-1px;height:2px;left:0;right:0;background:currentColor}
-.cm-top nav button:focus-visible{outline-offset:-4px}
-.cm-top .cm-actions button{background:none;min-height:32px;padding:5px 12px;border:1px solid var(--ui-line);font-size:13px}
-.cm-top .cm-actions button[aria-label="漫画存储"]{border-color:transparent;color:var(--ui-muted)}
-.cm-top .cm-actions button:is(:hover,[aria-pressed=true]){background:var(--ui-hover);color:var(--ui-accent)}
-.cm-top .cm-actions button.cm-add{background:var(--ui-control);color:var(--ui-accent);border-color:color-mix(in srgb,var(--ui-accent) 55%,var(--ui-line))}
-.cm-top .cm-actions button.cm-add:hover{color:var(--ui-on-accent);background:var(--ui-accent)}
+.cm-top{flex:none;padding:clamp(14px,2.3vh,24px) var(--cm-inset) 0;justify-content:space-between;flex-wrap:wrap;gap:8px 14px}
+.cm-tabs{gap:12px;flex-wrap:wrap}
+.cm-top .cm-tabs h1{margin:0;font:700 calc(22px * var(--font-scale,1))/1.45 var(--ink-serif)}
+.cm-tabs h1 button,.cm-top nav button,.cm-space button.cm-link{border:0!important;background:none!important;border-radius:0;padding:0;min-height:0;color:var(--ui-muted)}
+.cm-tabs h1 button{font:inherit;letter-spacing:.01em;color:var(--ui-ink)}
+.cm-tabs .cm-count{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cm-top nav{flex-wrap:wrap;gap:clamp(8px,1.35vw,22px);margin-left:10px}
+.cm-top nav button{height:32px;font-size:calc(13px * var(--font-scale,1))}
+.cm-top nav button:hover,.cm-space button.cm-link:hover{color:var(--ui-accent)}
+.cm-top nav button:focus-visible{outline-offset:1px}
+.cm-top .cm-actions{margin-inline-start:auto;gap:4px}
+.cm-top .cm-actions>button{flex:none;background:none;min-height:34px;padding:4px 8px;border:0;color:var(--ui-muted);font-size:13px}
+.cm-top .cm-actions button:is(:enabled:hover,[aria-pressed=true]){background:var(--ui-hover);color:var(--ui-accent)}
+.cm-top .cm-actions button.cm-add{background:var(--ui-accent);color:var(--ui-on-accent);border-radius:4px;padding-inline:15px;font-size:14px;font-weight:600}
+.cm-top .cm-actions button.cm-add:enabled:hover{color:var(--ui-on-accent);background:color-mix(in srgb,var(--ui-accent) 88%,var(--ui-ink))}
 .cm-layout{display:flex;flex:1;min-height:0;padding-inline:var(--cm-inset) calc(var(--cm-inset) - 8px)}
 .cm-aside,.cm-main{overflow:auto;scrollbar-gutter:stable;min-height:0;overscroll-behavior:contain}
 .cm-aside{overflow-x:hidden;flex:0 0 clamp(177px,14vw,232px);border-right:1px solid var(--ui-line)}
@@ -28,7 +30,6 @@
 .cm-collapsed .cm-main{padding-left:2px}
 .cm-collapsed .cm-drop{left:16px}
 .cm-library-head{position:sticky;top:0;z-index:4;background:var(--ui-page)}
-.cm-end{margin-left:auto!important}
 .cm-card-info{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
 .cm-space progress{display:block;appearance:none;width:100%;height:4px;border:0}
 .cm-space progress::-webkit-progress-bar{background:var(--ui-line);border-radius:5px}
@@ -38,12 +39,14 @@
 .cm-space .cm-dialog-body label:has(>input[type=checkbox]){display:inline-flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer;overflow-wrap:anywhere}
 .cm-grid article:has(.cm-restore:focus){outline:2px solid var(--ui-accent);outline-offset:3px}
 .cm-tools>.app-select{width:auto;min-width:108px}
-.cm-find{position:relative;flex:0 1 244px}
-.cm-find>svg{position:absolute;top:50%;transform:translateY(-50%);left:10px;width:16px;height:16px;color:var(--ui-muted)}
-.cm-find input{width:100%;padding-left:34px!important}
-.cm-library-tools .cm-find input::-webkit-search-cancel-button{display:none}
-.cm-library-tools .cm-find:has(button) input{padding-right:30px!important}
-.cm-library-tools .cm-find button svg{width:14px;height:14px;color:var(--ui-muted)}
+.cm-top .cm-find{position:relative;gap:0;width:clamp(170px,15vw,238px);margin-inline:8px 6px}
+.cm-top .cm-find>svg{position:absolute;left:10px;width:16px;height:16px;color:var(--ui-muted);pointer-events:none}
+.cm-top .cm-find input{width:100%;min-width:0;min-height:34px;height:34px;padding:0 8px 0 33px;background:var(--ui-surface);border:1px solid transparent;border-radius:5px;font-size:13px}
+.cm-top .cm-find input:focus{border-color:var(--ui-focus);background:var(--ui-control);box-shadow:none}
+.cm-top .cm-find input::-webkit-search-cancel-button{display:none}
+.cm-top .cm-find:has(button) input{padding-right:30px}
+.cm-top .cm-find button{position:absolute;right:3px;width:25px;min-height:26px;height:26px;padding:0;border:0;background:none}
+.cm-top .cm-find button svg{width:14px;height:14px;color:var(--ui-muted)}
 .cm-batch{
   flex:none;gap:6px;padding:6px clamp(10px,1.8vw,24px);
   border-top:1px solid var(--ui-line);background:var(--ui-control);font-size:13px
@@ -90,13 +93,12 @@
 .cm-space .cm-assignment .cm-create svg{width:15px;height:15px}
 .cm-space .cm-assignment .cm-create:hover{background:var(--ui-hover)}
 .cm-grid article{padding-bottom:5px;min-width:0;position:relative;display:flex;flex-direction:column;gap:10px;border-radius:6px}
-.cm-space .cm-cover{content-visibility:auto;width:100%;display:grid;place-items:center;aspect-ratio:2/3;position:relative;overflow:hidden;padding:0;min-height:0;background:var(--ui-surface);border:1px solid var(--ui-line);cursor:grab}
-.cm-cover img{pointer-events:none;position:absolute;width:100%;height:100%;inset:0;object-fit:cover;object-position:center top;transition:transform .18s}
-.cm-cover:hover img{transform:scale(1.016)}
-.cm-space .cm-grid:not(.list) .cm-cover{border:0;border-radius:2px;box-shadow:0 1px 2px #14211928,0 5px 12px #14211912}
+.cm-space .cm-cover{content-visibility:auto;width:100%;display:grid;place-items:center;aspect-ratio:3/4;position:relative;overflow:hidden;padding:0;min-height:0;background:var(--ui-surface);border:1px solid var(--ui-line);cursor:grab}
+.cm-cover img{pointer-events:none;position:absolute;width:100%;height:100%;inset:0;object-fit:contain;object-position:center}
+.cm-space .cm-grid:not(.list) .cm-cover{border:0;border-radius:4px;box-shadow:0 1px 2px #1421191a,0 3px 7px #14211910}
+.cm-grid:not(.list,.cm-featured) .cm-cover img{border-radius:inherit}
+.cm-grid .cm-cover .cm-fallback{position:absolute;inset:0;width:100%;height:100%;margin:auto}
 .cm-grid .cm-cover:active{cursor:grabbing}
-.cm-last{position:absolute;left:0;right:0;bottom:0;padding:30px 10px 9px;background:linear-gradient(transparent,#101317d9);color:#fff;font-size:13px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(prefers-reduced-motion:reduce){.cm-cover img{transition:none}.cm-cover:hover img{transform:none}}
 .cm-placeholder{
   display:flex;flex-direction:column;align-items:center;gap:9px;padding:18px 12px;
   width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;color:var(--ui-muted)
@@ -105,7 +107,8 @@
 .cm-placeholder b{font-size:14px;line-height:1.5;color:var(--ui-ink);overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3}
 .cm-placeholder small{font-size:12px}
 .cm-cover em{position:absolute;left:8px;top:8px;background:#252322d9;color:white;font-size:.86em;font-style:normal;padding:4px 7px;border-radius:4px}
-.cm-space .cm-heart{position:absolute;right:7px;top:7px;background:var(--ui-control);opacity:0;pointer-events:none}
+.cm-space .cm-heart{position:absolute;left:7px;top:7px;background:var(--ui-control);opacity:0;pointer-events:none}
+.cm-space .cm-heart[aria-pressed=true]{color:var(--ui-accent)}
 .cm-grid article:is(:hover,:focus-within) .cm-heart,.cm-space .cm-heart:is([aria-pressed=true],:focus){opacity:1;pointer-events:auto}
 @media(hover:none){.cm-grid article .cm-heart{opacity:1;pointer-events:auto}}
 .cm-mask,.cm-drop{display:grid;place-items:center;position:absolute;inset:0;z-index:35;background:#18150f42}
@@ -144,57 +147,59 @@ dialog.cm-dialog::backdrop{background:#18150f52}
 .cm-toast{position:absolute;max-width:calc(100% - 36px);width:max-content;left:50%;bottom:18px;transform:translateX(-50%);border:1px solid var(--ui-line);box-shadow:0 4px 24px #0002;background:var(--cm-panel);z-index:40}
 .cm-toast>span{min-width:0;max-height:6em;overflow:auto}
 .cm-toast>button{flex-shrink:0}
-@media(max-width:1100px){
-  .books-space.cm-space{--cm-inset:var(--folio-gutter)}
-  .cm-top .cm-actions{gap:5px}
-  .cm-top .cm-actions button{padding-inline:8px}
-  .cm-top nav{gap:15px}
+@media(max-width:1279px){
+  .cm-top nav{margin-left:4px;gap:12px}
+  .cm-top .cm-actions>button[aria-label="漫画存储"] span{display:none}
 }
-@media(max-width:890px){
-  .cm-top .cm-actions button[aria-label="漫画存储"] span{display:none}
-  .cm-top nav{gap:10px}
+@media(max-width:1000px){
+  .cm-top .cm-actions>button[aria-pressed] span{display:none}
+  .cm-top .cm-actions>button{padding-inline:6px}
+  .cm-top .cm-find{width:clamp(126px,16vw,160px);margin-left:3px}
+  .cm-top nav{margin-left:0;gap:9px}
+  .cm-tabs{gap:8px}
 }
-@media(max-width:750px){
-  .cm-top{padding-block:5px}
-  .cm-top nav button{height:36px}
+@media(max-width:790px){
+  .cm-top{gap:5px 8px}
+  .cm-top .cm-tabs h1{font-size:19px}
+  .cm-top .cm-actions>button{padding-inline:4px}
+  .cm-top .cm-actions button.cm-add{padding-inline:9px}
+  .cm-top .cm-actions{gap:1px}
+  .cm-top nav button{font-size:12px}
 }
 
 /* 两种封面视图共用列宽。批量选择只高亮封面，避免书名处再出现一圈描边。 */
 .ink-window .cm-aside.library-nav{--nav-row:36px;padding:16px 10px 16px 0;scrollbar-width:thin}
 .ink-window .cm-aside p{margin:18px 10px 0;font-size:12px;line-height:1.8}
 .ink-window .cm-main .cm-library-tools{
-  flex-wrap:nowrap;gap:6px;padding:16px 0 18px;margin:0;border:0
+  flex-wrap:nowrap;gap:6px;padding:clamp(10px,1.65vh,17px) 0 clamp(15px,2.2vh,23px);margin:0;border:0
 }
 .ink-window .cm-library-tools .cm-nav-toggle{
   display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 7px 0 3px;height:32px;min-height:0;
   border:0;background:none;flex:none;color:var(--ui-muted);font-size:13px
 }
 .cm-library-tools .cm-nav-toggle:is([aria-expanded=true],:hover){color:var(--ui-accent);background:var(--chosen)}
-.ink-window .cm-main .cm-library-tools .books-segments{gap:6px}
+.ink-window .cm-main .cm-library-tools .books-segments{gap:6px;margin-inline-end:auto}
 .ink-window .cm-main .cm-library-tools .books-segments button{
-  height:28px;padding:0 12px;border:1px solid var(--ui-line);border-radius:3px;font-size:13px
+  height:26px;padding:0 12px;background:var(--ui-surface)!important;border-radius:4px!important;font-size:13px
 }
-.ink-window .cm-main .cm-library-tools .books-segments button[aria-pressed=true]{
-  background:var(--ui-accent)!important;color:var(--ui-on-accent);border-color:var(--ui-accent);font-weight:500
+.ink-window .cm-main .cm-library-tools .books-segments button:is([aria-pressed=true],:hover){
+  background:var(--chosen)!important;color:var(--ui-accent);font-weight:600
 }
-.cm-count{margin-left:9px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ink-window .cm-main .shelf-modes{background:none;padding:0;gap:2px}
+.ink-window .cm-main .shelf-modes button{width:32px;height:32px;padding:0}
+.ink-window .cm-main .shelf-modes button span{display:none}
+.ink-window .cm-main .shelf-modes button[aria-pressed=true]{background:var(--ui-hover);box-shadow:none;color:var(--ui-accent)}
 .cm-grid.list article{cursor:pointer}
 .cm-space .cm-no-results{border:none;background:none;gap:12px}
 .cm-space .cm-no-results>svg{width:34px;height:34px;stroke-width:1.6}
 .cm-space .cm-no-results :is(h2,p){max-width:min(480px,90%);overflow-wrap:anywhere}
 .cm-space .cm-no-results .cm-actions{flex-wrap:wrap;justify-content:center}
 .ink-window .cm-main{scrollbar-width:thin}
-.ink-window .cm-library-tools .cm-find{min-width:106px;flex:0 1 228px;margin-right:5px}
-.ink-window .cm-library-tools .cm-find input{
-  height:34px;min-height:0;min-width:0;font-size:13px;background:transparent;border:0;border-bottom:1px solid var(--ui-line);border-radius:0
-}
-.ink-window .cm-library-tools .cm-find input:focus{border-bottom-color:var(--ui-accent);background:var(--ui-control);box-shadow:none}
-@container shelf (max-width:1100px){
-  .cm-library-tools .cm-count{display:none}
+@container comic-library (max-width:850px){
   .ink-window .cm-main .cm-library-tools .books-segments button{padding-inline:8px}
   .ink-window .cm-main .cm-library-tools{gap:4px}
 }
-@container shelf (max-width:970px){
+@container comic-library (max-width:760px){
   .cm-library-tools .cm-nav-toggle span{display:none}
   .ink-window .cm-main .cm-library-tools .books-segments{gap:4px}
   .ink-window .cm-main .cm-library-tools .books-segments button{padding-inline:6px}
@@ -204,11 +209,11 @@ dialog.cm-dialog::backdrop{background:#18150f52}
 }
 .ink-window .cm-library-tools .shelf-sort .app-select{width:103px}
 .cm-grid{
-  display:grid;gap:23px var(--shelf-gap);justify-items:center;align-items:start;
+  display:grid;gap:20px var(--shelf-gap);justify-items:center;align-items:start;
   grid-template-columns:repeat(var(--shelf-columns),minmax(0,1fr))
 }
 .cm-grid article{width:100%;max-width:clamp(216px,32vh,320px)}
-.cm-grid:not(.list) article:not(.cm-lead){container:comic-thumb/inline-size}
+.cm-grid:not(.list,.cm-featured) article{container:comic-thumb/inline-size}
 .cm-grid .cm-cover .cm-choice{
   display:grid;place-items:center;padding:0;width:21px;height:21px;
   border-radius:50%;border:1px solid #68766c90;background:#ffffffe8;color:white;z-index:1
@@ -222,19 +227,24 @@ dialog.cm-dialog::backdrop{background:#18150f52}
 /* 给卡片的键盘定位留出工具栏高度，工具栏本身始终原位。 */
 .cm-grid :is(.cm-cover,.cm-name,.cm-heart,.cm-restore){scroll-margin-top:80px}
 .cm-grid .cm-cover:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
-.cm-grid .cm-cover em:not(.cm-choice){max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
-.cm-grid article:is(:hover,:focus-within,:has(.cm-heart[aria-pressed=true])) .cm-cover em:not(.cm-choice){max-width:calc(100% - 54px)}
+.cm-grid .cm-cover em:not(.cm-choice){
+  top:8px;left:auto;right:0;max-width:calc(100% - 12px);padding:2px 8px;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:500;border-radius:2px 0 0 2px
+}
+.cm-grid .cm-cover em.cm-update{background:#205949;color:#fff}
+.cm-grid .cm-cover em.cm-archived{background:#893f2b;color:#fff}
+.cm-grid article:is(:hover,:focus-within,:has(.cm-heart[aria-pressed=true])) .cm-cover em:not(.cm-choice){max-width:calc(100% - 46px)}
 @container comic-thumb (max-width:150px){
-  .cm-grid .cm-cover em:not(.cm-choice){top:6px;left:6px;font-size:11px;padding:4px;word-spacing:-1px}
-  .cm-grid article:is(:hover,:focus-within,:has(.cm-heart[aria-pressed=true])) .cm-cover em:not(.cm-choice){max-width:calc(100% - 46px)}
-  .cm-grid article .cm-heart{width:28px;min-height:28px;height:28px;right:5px;top:5px}
+  .cm-grid .cm-cover em:not(.cm-choice){top:6px;padding:2px 5px;word-spacing:-1px}
+  .cm-grid article .cm-heart{width:28px;min-height:28px;height:28px;left:5px;top:5px}
 }
 .cm-grid .cm-card-info{width:100%;min-width:0}
 .cm-grid[data-view=grid] article{align-self:stretch}
 .cm-grid[data-view=grid] .cm-cover{flex:none}
-.cm-grid[data-view=grid] .cm-card-info{gap:8px}
-.cm-grid[data-view=grid] .cm-identity{margin-bottom:auto;gap:4px}
-.cm-grid[data-view=grid] article:not(.cm-lead) .cm-byline{display:none}
+.cm-grid[data-view=grid] .cm-card-info{gap:2px;padding-inline:2px}
+.cm-grid[data-view=grid] .cm-identity{gap:4px}
+.cm-grid[data-view=grid]:not(.cm-featured) .cm-byline{display:none}
+.cm-grid[data-view=grid]:not(.cm-featured) article{padding-bottom:0}
 .cm-identity,.cm-location,.cm-read-meter{min-width:0;display:flex;flex-direction:column;gap:5px}
 .cm-grid .cm-card-info small,.cm-current{font-size:13px;line-height:18px;color:var(--ui-muted)}
 .cm-space .cm-grid button.cm-name{
@@ -249,12 +259,12 @@ dialog.cm-dialog::backdrop{background:#18150f52}
 .cm-read-meter{gap:7px;font-variant-numeric:tabular-nums}
 .cm-space .cm-read-meter progress{height:2px}
 .cm-meter-label{display:flex;align-items:baseline;justify-content:space-between;gap:4px;white-space:nowrap}
-.cm-grid[data-view=grid] .cm-read-meter{gap:6px}
-.cm-grid[data-view=grid] .cm-meter-label{flex-wrap:wrap;row-gap:1px}
-.cm-grid[data-view=grid] .cm-read-meter small{font-size:12px}
-@container comic-thumb (max-width:165px){
-  .cm-meter-label span{display:none}
-  .cm-meter-label .cm-page{margin-left:auto}
+.cm-grid[data-view=grid] .cm-read-meter{gap:4px}
+.cm-grid[data-view=grid] .cm-read-meter small{font-size:12px;white-space:normal;overflow-wrap:anywhere}
+.cm-grid[data-view=grid]:not(.cm-featured) article:not(:hover,:focus-within) progress{opacity:0}
+@container comic-thumb (max-width:140px){
+  .cm-space .cm-grid button.cm-name{font-size:14px}
+  .cm-grid[data-view=grid] .cm-read-meter small{font-size:11px}
 }
 /* 版画只负责展台右侧的景深，漫画自身封面及进度保持独立可读。 */
 .cm-grid.cm-featured article.cm-lead,.cm-empty .cm-welcome{
@@ -262,18 +272,29 @@ dialog.cm-dialog::backdrop{background:#18150f52}
   width:100%;max-width:none;border-radius:0;border:1px solid var(--ui-line);background:var(--ui-page);
   padding:clamp(20px,3.1vh,34px) var(--inset);flex-direction:row;align-items:center;gap:clamp(16px,3.2cqi,42px)
 }
-.cm-lead::before,.cm-welcome::before{
+.cm-featured .cm-lead::before,.cm-welcome::before{
   content:'';position:absolute;z-index:-1;pointer-events:none;inset:0 0 0 auto;width:65%;
   background:url('./coast-comic.jpg') center / 132% 167% no-repeat;
   mask-image:linear-gradient(90deg,transparent 3%,#0002 23%,#000 55%);mix-blend-mode:multiply
 }
-:root[data-theme=dark] :is(.cm-lead,.cm-welcome)::before{
+:root[data-theme=dark] :is(.cm-featured .cm-lead,.cm-welcome)::before{
   mix-blend-mode:normal;filter:brightness(.7) saturate(.78);
   mask-image:linear-gradient(90deg,transparent 17%,#0002 32%,#000 75%)
 }
 .cm-grid.cm-featured article.cm-lead:only-child{padding-block:clamp(26px,6vh,68px)}
 .cm-grid.cm-featured article.cm-lead .cm-cover{width:clamp(110px,min(15cqi,17vh),182px)}
 .cm-grid.cm-featured article.cm-lead:only-child .cm-cover{width:clamp(122px,min(18cqi,23vh),208px)}
+/* 首话可能是横向跨页。展台随原图收边，普通宫格在统一的版心内保留全幅。 */
+.cm-grid.cm-featured article.cm-lead .cm-cover:has(>img){
+  --media-height:clamp(165px,min(22.5cqi,25.5vh),273px);
+  width:auto;max-width:min(32cqi,310px);aspect-ratio:auto;content-visibility:visible
+}
+.cm-grid.cm-featured article.cm-lead:only-child .cm-cover:has(>img){
+  --media-height:clamp(183px,min(27cqi,34.5vh),312px);width:auto
+}
+.cm-grid.cm-featured article.cm-lead .cm-cover>img{
+  position:static;display:block;width:auto;height:auto;max-width:100%;max-height:var(--media-height);min-width:0
+}
 .cm-grid.cm-featured .cm-lead .cm-heart{right:auto;left:calc(var(--inset) + 8px);top:calc(clamp(20px,3.1vh,34px) + 9px)}
 .cm-grid.cm-featured .cm-lead:only-child .cm-heart{top:calc(clamp(26px,6vh,68px) + 9px)}
 .cm-grid.cm-featured .cm-lead .cm-identity{margin-bottom:0;gap:5px}
@@ -314,22 +335,14 @@ dialog.cm-dialog::backdrop{background:#18150f52}
 }
 @media(max-height:680px){
   .ink-window .cm-main .cm-library-tools{padding-block:10px 12px}
-  .cm-grid.cm-featured article.cm-lead:not(:only-child){padding-block:14px}
-  .cm-grid.cm-featured .cm-lead:not(:only-child) .cm-heart{top:21px}
 }
-.cm-grid.cm-paired{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}
-.cm-grid.cm-paired article:not(.cm-lead){
-  flex-direction:row;align-items:center;max-width:none;gap:clamp(10px,1.6vw,18px);padding:0
+.cm-grid:not(.cm-featured) .cm-start{
+  position:absolute;inset-inline:0;top:calc(133.333cqi - 37px);z-index:1;justify-content:center;flex-wrap:nowrap;
+  opacity:0;pointer-events:none;margin:0;gap:5px
 }
-.cm-grid.cm-paired article:not(.cm-lead) .cm-cover{width:clamp(76px,29cqi,104px)}
-.cm-grid.cm-paired article:not(.cm-lead) .cm-cover em:not(.cm-choice){left:5px;top:5px;max-width:calc(100% - 10px);font-size:11px;padding:3px 5px}
-.cm-grid.cm-paired article:not(.cm-lead) .cm-heart{position:static;flex:none;align-self:flex-start;width:28px;min-height:28px;height:28px}
-.cm-grid.cm-paired article:not(.cm-lead) .cm-byline{display:block}
-.cm-grid.cm-paired article:not(.cm-lead) .cm-identity{gap:6px}
-.cm-grid.cm-paired .cm-current{color:var(--ui-accent)}
-.cm-grid.cm-paired .cm-current small{font:inherit}
-.cm-grid.cm-paired .cm-lead .cm-identity{gap:3px}
-.cm-grid.cm-paired .cm-lead .cm-card-info{gap:5px}
+.cm-grid:not(.cm-featured) .cm-start button{min-height:29px;height:29px;padding:0 7px;font-size:12px;gap:3px}
+.cm-grid:not(.cm-featured) .cm-start button svg{display:none}
+.cm-grid:not(.cm-featured) article:is(:hover,:focus-within) .cm-start{opacity:1;pointer-events:auto}
 .cm-grid[data-view=cover]{row-gap:var(--shelf-gap)}
 .cm-grid[data-view=cover] article{padding:0}
 .cm-grid[data-view=cover] .cm-card-info{
@@ -366,18 +379,13 @@ dialog.cm-dialog::backdrop{background:#18150f52}
   .cm-grid.list .cm-identity{gap:3px}
 }
 @media(max-height:680px){.cm-drag-help{display:none}}
-@container shelf (max-width:720px){
+@container comic-library (max-width:657px){
   .cm-grid :is(.cm-cover,.cm-name,.cm-heart,.cm-restore){scroll-margin-top:118px}
-  .ink-window .cm-main .cm-library-tools{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:7px 3px}
-  .ink-window .cm-main .cm-library-tools .cm-nav-toggle{grid-area:1/1}
-  .ink-window .cm-main .cm-library-tools .books-segments{grid-area:1/2/2/4;justify-self:start}
-  .ink-window .cm-main .cm-library-tools .cm-find{grid-area:1/4;justify-self:end;width:100%;margin:0}
-  .ink-window .cm-main .cm-library-tools .shelf-filter{grid-area:2/1/3/3;justify-self:start}
-  .ink-window .cm-main .cm-library-tools .shelf-sort{grid-area:2/3;justify-self:end}
-  .ink-window .cm-main .cm-library-tools .shelf-view-picker{grid-area:2/4;justify-self:end}
+  .ink-window .cm-main .cm-library-tools{display:flex;flex-wrap:wrap;gap:6px 3px}
+  .ink-window .cm-main .cm-library-tools .books-segments{flex:1 0 auto}
+  .ink-window .cm-main .cm-library-tools .shelf-sort{margin-left:auto}
 }
-@container shelf (max-width:535px){
-  .ink-window .cm-library-tools .cm-find{width:144px}
+@container comic-library (max-width:535px){
   .ink-window .cm-library-tools .books-segments button{padding-inline:5px}
   .ink-window .cm-library-tools .shelf-sort .app-select{width:87px}
   .cm-grid.list article{padding-inline:2px;gap:9px}

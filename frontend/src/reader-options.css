@@ -10,7 +10,7 @@
   --chosen:#2d473e;
 }
 .book-reader .reader-options {
-  --option-gutter:18px;
+  --option-gutter:16px;
   --option-gap:clamp(10px,1.6vh,16px);
   --option-field:32px;
   --option-divider:1px solid var(--ui-line);
@@ -104,7 +104,7 @@
   flex-direction:column; gap:5px; padding:1px; border:none; background:none; color:var(--ui-muted);
 }
 .reader-theme-swatch {
-  display:grid; place-items:center; width:34px; height:34px; border-radius:50%;
+  display:grid; place-items:center; width:36px; height:34px; border-radius:6px;
   background:var(--swatch-paper); color:var(--swatch-ink);
   border:1px solid color-mix(in srgb,var(--ui-ink) 26%,transparent);
   transition:box-shadow .15s,border-color .15s;
@@ -130,7 +130,7 @@
   flex:1; display:grid; place-items:center; min-width:0; min-height:calc(var(--option-field) - 2px);
   padding:2px; border:none; box-shadow:none; background:none; color:var(--ui-ink); font:inherit;
 }
-.book-reader .reader-options .book-stepper span { border-inline:var(--option-divider); font-weight:600; }
+.book-reader .reader-options .book-stepper span { flex:1.34;white-space:nowrap;border-inline:var(--option-divider);font-weight:600; }
 .book-reader .reader-options .book-choice { gap:6px; }
 .book-reader .reader-options .book-choice button {
   min-width:0; min-height:var(--option-field); border:var(--option-divider); padding:2px;
@@ -154,6 +154,15 @@
   width:13px; height:13px; margin-top:-5px; border:0; box-shadow:none;
 }
 .reader-font-choice > .app-select,.reader-option-fields .app-select { width:100%; }
+.reader-font-choice > .reader-print-faces{grid-column:1/-1}
+.book-reader .reader-options .reader-print-faces button{font-size:14px;line-height:1.6}
+@media(min-width:1100px){
+  .reader-font-choice:has(>.reader-print-faces){grid-template-columns:minmax(0,1fr);row-gap:7px}
+  .reader-font-choice>.book-setting-label{display:flex;justify-content:space-between}
+}
+@media(max-width:1099px){
+  .book-reader .reader-options .reader-font-choice>.reader-print-faces{display:none}
+}
 .book-reader .reader-options .reader-font-choice .app-select-trigger {
   min-height:var(--option-field); padding:4px 8px; line-height:1.4; font-size:inherit;
 }

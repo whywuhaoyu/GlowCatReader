@@ -15,8 +15,8 @@ MAX_IMPORT = 4 * 1024 * 1024
 MAX_CHAPTERS = 20000
 MAX_TEXT = 2_000_000
 FIELDS = {
-    'ruleSearch': ('bookList', 'name', 'bookUrl', 'author', 'intro', 'coverUrl', 'lastChapter', 'updateTime'),
-    'ruleBookInfo': ('init', 'name', 'author', 'intro', 'coverUrl', 'tocUrl', 'lastChapter', 'updateTime'),
+    'ruleSearch': ('bookList', 'name', 'bookUrl', 'author', 'intro', 'coverUrl', 'lastChapter', 'updateTime', 'bookStatus'),
+    'ruleBookInfo': ('init', 'name', 'author', 'intro', 'coverUrl', 'tocUrl', 'lastChapter', 'updateTime', 'bookStatus'),
     'ruleToc': ('chapterList', 'chapterName', 'chapterUrl', 'nextTocUrl'),
     'ruleContent': ('content', 'nextContentUrl'),
 }
@@ -123,12 +123,11 @@ def _json(node, path):
 
 def _css(part):
     index = None
-    legacy = re.fullmatch(r'(class|id|tag)\.([\w-]+)(?:\.(-?\d+))?', part)
+    legacy = re.fullmatch(r'(?:(class|id|tag)\.([\w-]+)|(children))(?:\.(-?\d+)|\[(-?\d+)\])?', part)
     if legacy:
-        part = {'class': '.', 'id': '#', 'tag': ''}[legacy[1]] + legacy[2]
-        index = int(legacy[3]) if legacy[3] else None
-    elif part == 'children':
-        part = ':scope > *'
+        part = ':scope > *' if legacy[3] else {'class': '.', 'id': '#', 'tag': ''}[legacy[1]] + legacy[2]
+        suffix = legacy[4] or legacy[5]
+        index = int(suffix) if suffix else None
     if len(part) > 350 or part.count(' ') > 24 or ':has(' in part.lower():
         raise ValueError('CSS 选择器过于复杂')
     return CSSSelector(part, translator='html'), index
@@ -151,35 +150,96 @@ def _kind(rule):
     return 'css'
 
 
-def _parts(rule):
-    path = re.sub(r'^@css:', '', rule, flags=re.I)
-    steps = path.split('@')
+def _parts(rule, elements):
+    path = re.sub(r'^@css:', '', rule, flags=re.I).strip()
+    steps = [step.strip() for step in path.split('@')]
     attr = ''
-    if len(steps) > 1 and ATTRIBUTE.fullmatch(steps[-1]) or path in ('text','ownText','textNodes','html','all','href','src','data-src'):
+    # 目录和列表需要节点，末尾的 @a、@children 仍是选择器，不是属性名。
+    if steps[-1] in ('html', 'all') or not elements and (
+            len(steps) > 1 and ATTRIBUTE.fullmatch(steps[-1])
+            or path in ('text', 'ownText', 'textNodes', 'href', 'src', 'data-src')):
         attr = steps.pop()
     return [s for s in steps if s and s not in ('.', ':scope')], attr
 
 
-def check_selector(rule):
+def check_selector(rule, *, elements=False):
     if not isinstance(rule, str) or not rule or len(rule) > 1024 or DYNAMIC.search(rule):
         raise ValueError('不支持脚本、正则替换或动态提取表达式')
     if rule.startswith('-'):
         rule = rule[1:]
     try:
-        for expr in re.split(r'\|\||&&', rule):
+        if '%%' in rule and (not elements or '||' in rule or '&&' in rule):
+            raise ValueError('交错取列仅支持用 %% 连接的独立 CSS 列表')
+        for expr in re.split(r'\|\||&&|%%', rule):
             expr = expr.strip()
             if not expr:
                 raise ValueError('选择器为空')
+            if '%%' in rule and _kind(expr) != 'css':
+                raise ValueError('交错取列仅支持静态 CSS 列表')
             if _kind(expr) == 'json':
                 _steps(expr)
             elif _kind(expr) == 'xpath':
                 _xpath(re.sub(r'^@xpath:', '', expr, flags=re.I))
             else:
-                steps, _ = _parts(expr)
+                steps, _ = _parts(expr, elements)
                 for step in steps:
                     _css(step)
     except (SelectorError, etree.LxmlError, SyntaxError, OverflowError, RecursionError):
         raise ValueError('选择器语法错误或超出当前支持范围') from None
+
+
+def _discoveries(value, base):
+    if isinstance(value, str):
+        if value.lstrip().startswith('['):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                raise ValueError('分类发现列表应为 JSON 数组或每行一个 分类::地址') from None
+        else:
+            value = [dict(zip(('name','url'),row.split('::', 1)))
+                     for row in re.split(r'\r?\n|&&',value) if row.strip()]
+    if not isinstance(value, list) or not 0 < len(value) <= 80:
+        raise ValueError('分类发现仅支持 1 至 80 项静态目录')
+    rows, names = [], set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError('发现分类需要名称和路径')
+        name, url = item.get('name',item.get('title')), item.get('url')
+        if (not isinstance(name, str) or not 0 < len(name.strip()) <= 60 or name.strip() in names or
+                not isinstance(url, str) or not 0 < len(url.strip()) <= 2048):
+            raise ValueError('分类名称不得重复，分类地址必须是静态路径')
+        if re.search(r'[{}<>]|,\s*\[|(?i:\bPOST\b)', substitute(url, '', 1)):
+            raise ValueError('分类只支持同站 HTTPS GET 和页码占位符')
+        search_address(url, base, '', 1)
+        names.add(name.strip())
+        rows.append(dict(name=name.strip(),url=url.strip()))
+    return rows
+
+
+def classification(data):
+    rule = {}
+    if data.get('glowRating'):
+        if data['glowRating'] not in ('general', 'teen', 'adult', 'unknown'):
+            raise ValueError('内容分级无效，请使用 general、teen、adult 或 unknown')
+        rule['glowRating'] = data['glowRating']
+    if data.get('glowLanguage'):
+        language = data['glowLanguage']
+        if not isinstance(language, str) or not 0 < len(language.strip()) <= 36:
+            raise ValueError('语言标签需要 1 至 36 个字符')
+        rule['glowLanguage'] = language.strip()
+    if data.get('glowGenres'):
+        tags = data['glowGenres']
+        if not isinstance(tags, list) or len(tags) > 32 or not all(isinstance(x,str) and 0 < len(x.strip()) <= 36 for x in tags):
+            raise ValueError('最多提供 32 个题材标签，每个不超过 36 个字符')
+        rule['glowGenres'] = list(dict.fromkeys(x.strip() for x in tags))
+    return rule
+
+
+def _extensions(data, rule, base):
+    rule.update(classification(data))
+    sections = data.get('glowExplore') or data.get('exploreUrl')
+    if sections:
+        rule['glowExplore'] = _discoveries(sections, base)
 
 
 def normalize(data, comic=False):
@@ -189,11 +249,13 @@ def normalize(data, comic=False):
     if comic and data.get('kind') in ('direct', 'site', 'webdav', 'opds'):
         if data.get('lan') or '{token}' in str(data):
             raise ValueError('个人服务器或本机凭据请通过手动添加配置')
-        src = net.validate_source(dict(data, enabled=False, lan=False))
+        src = net.validate_source(dict(data, enabled=False, lan=False), check_rules=True)
         public_url(src['url'])
         if src['kind'] == 'site':
             public_url(src['rules']['search'].replace('{query}', 'test'), src['url'])
         return src
+    if not data.get('ruleSearch') and {'ruleSearchUrl', 'ruleSearchList', 'ruleContentUrlContent'} <= data.keys():
+        raise ValueError('暂不兼容平铺字段的图源，请提供阅读 3 静态图片规则或光猫公开配置')
     typ = str(data.get('bookSourceType', '0'))
     if typ != ('2' if comic else '0'):
         if typ in ('0', '2'):
@@ -223,7 +285,11 @@ def normalize(data, comic=False):
     rule = dict(bookSourceName=name.strip(), bookSourceUrl=base, bookSourceType=int(typ), searchUrl=search_url)
     if hosts:
         rule['imageDomains'] = hosts
-    for section, supported in FIELDS.items():
+    _extensions(data, rule, base)
+    fields = dict(FIELDS)
+    if rule.get('glowExplore') and data.get('ruleExplore'):
+        fields['ruleExplore'] = FIELDS['ruleSearch']
+    for section, supported in fields.items():
         obj = data.get(section) or {}
         if isinstance(obj, str):
             try:
@@ -233,7 +299,7 @@ def normalize(data, comic=False):
             reject_dynamic(obj)
         if not isinstance(obj, dict):
             raise ValueError(f'{section} 需要 JSON 对象')
-        for field in supported[:REQUIRED.get(section, 0)]:
+        for field in supported[:REQUIRED.get(section, 3 if section == 'ruleExplore' else 0)]:
             if not obj.get(field):
                 raise ValueError(f'缺少 {section}.{field}')
         rule[section] = {}
@@ -241,7 +307,7 @@ def normalize(data, comic=False):
             if not obj.get(field):
                 continue
             try:
-                check_selector(obj[field])
+                check_selector(obj[field], elements=field in ('bookList', 'chapterList', 'init'))
             except ValueError as e:
                 raise ValueError(f'{section}.{field} 无法使用，{e}') from None
             rule[section][field] = obj[field].strip()
@@ -292,14 +358,14 @@ def _plain(node):
     return '\n'.join(s.strip() for s in ''.join(result).splitlines() if s.strip())
 
 
-def _select(node, expr):
+def _select(node, expr, elements):
     if not isinstance(node, etree._Element):
         return _json(node, expr)
     if _kind(expr) == 'xpath':
         path = re.sub(r'^@xpath:', '', expr, flags=re.I)
         rows = _xpath(path)(node)
         return rows if isinstance(rows, list) else [rows]
-    steps, attr = _parts(expr)
+    steps, attr = _parts(expr, elements)
     matches = [node]
     for step in steps:
         selector, index = _css(step)
@@ -317,22 +383,35 @@ def _select(node, expr):
         return matches
     if attr == 'text':
         return [_plain(item) for item in matches]
-    if attr in ('ownText','textNodes'):
+    if attr == 'ownText':
+        return [' '.join(''.join(item.xpath('./text()')).split()) for item in matches]
+    if attr == 'textNodes':
         return ['\n'.join(t.strip() for t in item.xpath('./text()') if t.strip()) for item in matches]
     return [item.get(attr) for item in matches if item.get(attr)]
 
 
-def select(node, rule):
+def select(node, rule, *, elements=False):
     if not rule:
         return []
     reverse = rule.startswith('-')
     if reverse:
         rule = rule[1:]
     try:
+        if elements and '%%' in rule:
+            # 阅读 3 双列目录以第一列的行数为准，末行允许只有左列。
+            columns, count = [], 0
+            for expr in rule.split('%%'):
+                column = _select(node, expr.strip(), True)
+                count += len(column)
+                if count > MAX_CHAPTERS:
+                    raise ValueError('规则返回条目过多')
+                columns.append(column)
+            rows = [col[i] for i in range(len(columns[0])) for col in columns if i < len(col)]
+            return rows[::-1] if reverse else rows
         for fallback in rule.split('||'):
             rows = []
             for expr in fallback.split('&&'):
-                rows.extend(x for x in _select(node, expr.strip()) if not isinstance(x, str) or x.strip())
+                rows.extend(x for x in _select(node, expr.strip(), elements) if not isinstance(x, str) or x.strip())
             if len(rows) > MAX_CHAPTERS:
                 raise ValueError('规则返回条目过多')
             if rows:
@@ -359,6 +438,11 @@ def metadata(src, row, spec, base, current=None):
         value = field(row, spec.get(key))
         if value:
             result[attr] = value[:size]
+    status = field(row, spec.get('bookStatus')).strip().casefold()
+    if status in ('完结','已完结','完本','全本','已完本','完結','已完結','完結済','completed','complete','finished'):
+        result['finished'] = True
+    elif status in ('连载','连载中','連載','連載中','ongoing','serializing'):
+        result['finished'] = False
     cover = field(row, spec.get('coverUrl'))
     if cover:
         try:
@@ -368,20 +452,49 @@ def metadata(src, row, spec, base, current=None):
     return result
 
 
+def takes_keyword(pattern):
+    return bool(re.search(r'\{\{\s*key\s*\}\}', urldefrag(pattern)[0]))
+
+
+def catalog_matches(rows, query):
+    from .novel_index import key
+
+    term = key(query)
+    if not term:
+        return rows
+    return [r for r in rows if term in key(r['title']) or term in key(r.get('author') or '')]
+
+
 def search(src, query='', page=1):
     rules = src['rules']
-    base = search_address(rules['searchUrl'], src['url'], query.strip(), page)
+    section = src.get('_category', '')
+    pattern, spec = rules['searchUrl'], rules['ruleSearch']
+    if section:
+        pattern = next((row['url'] for row in rules.get('glowExplore', []) if row['name'] == section), '')
+        if not pattern:
+            raise ValueError('此来源没有所选分类，请重新选择')
+        spec = rules.get('ruleExplore', spec)
+    base = search_address(pattern, src['url'], query.strip(), page)
     root = document(net.request(src, base))
-    spec = rules['ruleSearch']
     result = {}
-    for row in select(root, spec['bookList'])[:100]:
+    matches = select(root, spec['bookList'], elements=True)
+    if len(matches) > MAX_CHAPTERS:
+        raise ValueError('单页结果超过两万条，请缩小关键词或在规则中分批读取')
+    for row in matches:
         url = field(row, spec['bookUrl'])
         item = metadata(src, row, spec, base)
         if not url or not item.get('title'):
             continue
         url = public_url(url, base)
         result[url] = dict(item, url=url, mode='series')
-    return list(result.values())
+    items = list(result.values())
+    if takes_keyword(pattern):
+        return items
+    filtered = catalog_matches(items, query)
+    # 静态目录按当前页匹配，本页没命中仍可由读者主动翻页。
+    if items and not filtered and re.search(r'\{\{\s*page\s*\}\}', pattern):
+        src['_filtered_page'] = True
+    return filtered
 
 
 def book_info(src, item):
@@ -390,7 +503,7 @@ def book_info(src, item):
     spec = src['rules']['ruleBookInfo']
     row = root
     if spec.get('init'):
-        matches = select(root, spec['init'])
+        matches = select(root, spec['init'], elements=True)
         if not matches:
             raise ValueError('详情页没有匹配到内容')
         row = matches[0]
@@ -421,7 +534,7 @@ def chapters(src, toc, root=None):
     result = {}
     expression = spec['chapterList']
     for url, node in _pages(src, toc, root, spec.get('nextTocUrl'), 50):
-        for row in select(node, expression.removeprefix('-')):
+        for row in select(node, expression.removeprefix('-'), elements=True):
             title, link = field(row, spec['chapterName']), field(row, spec['chapterUrl'])
             if title and link:
                 link = public_url(link, url)
@@ -431,6 +544,25 @@ def chapters(src, toc, root=None):
     if not result:
         raise ValueError('没有找到可阅读的章节，请检查目录规则')
     return list(reversed(result.values())) if expression.startswith('-') else list(result.values())
+
+
+_GATE = re.compile(
+    r'^(?:请先登录|请登录后(?:阅读|查看)|登录后(?:阅读|查看)|本章(?:为付费章节|需要订阅)|'
+    r'请(?:先)?观看广告后(?:解锁本章|继续阅读)|请(?:先)?订阅本章|請先登入|本章為付費章節|'
+    r'请(?:完成|输入)验证码|正在验证你的身份|请先通过人机验证|页面不存在|章节不存在|'
+    r'please (?:log|sign) in to (?:read|view)|verify (?:that )?you are human|'
+    r'just a moment\W*$|access denied\W*$|this page does not exist|enable javascript to continue)', re.I)
+
+_CHAPTER_HEADING = re.compile(
+    r'^(?:第\s*[〇零一二三四五六七八九十百千万两\d]+\s*[章节回卷话]|序章|楔子|尾声|chapter\s+\d+).{0,60}$', re.I)
+
+
+def check_readable_text(text):
+    if len(text) >= 1000:
+        return
+    first, _, rest = text.strip().partition('\n')
+    if _GATE.match(first) or _CHAPTER_HEADING.fullmatch(first) and _GATE.match(rest.lstrip()):
+        raise ValueError('原站返回了访问提示，请到原站核对权限或页面状态')
 
 
 def body(src, url, comic=False):
@@ -462,4 +594,6 @@ def body(src, url, comic=False):
                     output.append(text)
         if len(output) == before:
             raise ValueError('本页没有可用的图片或文字')
+        if not comic:
+            check_readable_text('\n'.join(output[before:]))
     return list(dict.fromkeys(output)) if comic else '\n'.join(output)

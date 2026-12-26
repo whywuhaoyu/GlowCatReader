@@ -23,7 +23,7 @@ declare global {interface Window {
 export class ApiError extends Error {
   constructor(message:string,public status:number|null,public responseComplete:boolean,public detail?:unknown){super(message);this.name='ApiError'}
 }
-export async function api<T=any>(path:string, body?:unknown,signal?:AbortSignal):Promise<T>{
+export async function api<T=any>(path:string, body?:unknown,signal?:AbortSignal,onHeaders?:(headers:Headers)=>void):Promise<T>{
   let response:Response
   try{response=await fetch('/api'+path,body===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal})}
   catch(error){if(error instanceof Error&&error.name==='AbortError')throw error;throw new ApiError('未收到本机服务的响应。',null,false)}
@@ -42,6 +42,7 @@ export async function api<T=any>(path:string, body?:unknown,signal?:AbortSignal)
     const message=typeof detail==='string'?detail:typeof detail?.message==='string'?detail.message:fallback
     throw new ApiError(message,response.status,true,detail)
   }
+  onHeaders?.(response.headers)
   return data
 }
 /** 从光猫主界面发起桌面操作，官网标签不注入这套调用入口。

@@ -5,8 +5,9 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 
-from . import novel_sources, source_rules
+from . import novel_gutenberg, novel_sources, source_rules, source_policy as policy
 from .books import text_markup
 from .comic_net_sources import digest, request as fetch, verify_image
 from .store import dumps, now, uid
@@ -23,10 +24,11 @@ def error_message(error):
     return str(error)[:160] if type(error) is ValueError else '无法读取站点内容，请核对书源及网络连接'
 
 
-def source(db, key, *, offline=False):
+def source(db, key, *, offline=False, work='', purpose='read'):
     src = json.loads(one(db, 'SELECT data FROM novel_sources WHERE id=?',(key,))[0])
     if not src['enabled']:
         raise ValueError('来源已停用，仍可阅读已下载的章节')
+    policy.permit(db, src, 'novel', work=work, purpose=purpose)
     if offline and not src.get('allow_download'):
         raise ValueError('此来源尚未确认离线授权')
     return src
@@ -45,9 +47,9 @@ CHAPTERS = """FROM online_chapters c LEFT JOIN online_downloads d
 
 def summary(db, row):
     state = json.loads(row['position'])
-    count, cached, fresh, damaged = db.execute("""SELECT sum(c.missing=0),
+    count, cached, fresh, damaged, withdrawn = db.execute("""SELECT sum(c.missing=0),
         sum(c.content IS NOT NULL AND coalesce(d.status,'done')='done'),sum(c.is_new),
-        sum(c.content IS NOT NULL AND coalesce(d.status,'done')!='done') """+CHAPTERS,(row['id'],)).fetchone()
+        sum(c.content IS NOT NULL AND coalesce(d.status,'done')!='done'),sum(c.missing) """+CHAPTERS,(row['id'],)).fetchone()
     cid = state.get('chapter_id')
     current = chapter(db, row['id'], 0, cid)
     latest = one(db, '''SELECT title FROM online_chapters WHERE book_id=? AND missing=0
@@ -56,6 +58,9 @@ def summary(db, row):
                     scroll=state.get('scroll',0), updated_at=state.get('updated_at',''))
     progress = (current['ordinal'] + state.get('fraction',0)) / count * 100 if cid and not current['missing'] else 0
     src = json.loads(row['source'])
+    declared = policy.metadata(src, 'novel')['rating']
+    rating = 'adult' if declared == 'adult' or row['rating'] == 'adult' else (
+        declared if row['rating'] == 'unknown' else row['rating'])
     return dict(id=row['id'],title=row['title'],author=row['author'],format='web',category_id=None,group_ids=[],
                 status=row['status'],sha256=digest(row['id']),created_at=row['created'],updated_at=row['updated'],
                 state=position,chapter_count=count,progress=100 if row['status']=='read' else min(100,progress),
@@ -63,6 +68,8 @@ def summary(db, row):
                 cover_sha256=None,removed=bool(row['removed']),removed_at=row['removed'] or None,
                 last_opened_at=row['opened'],assistant_mode=None,assistant_preferences='',source_id=src['id'],
                 source_name=src['name'],source_enabled=src['enabled'],source_builtin=src['id'] in novel_sources.BUILTINS,
+                rating=rating,withdrawn=withdrawn,renamed=row['renamed'],last_success=row['last_success'],
+                finished=None if row['finished'] is None else bool(row['finished']),
                 allow_download=src.get('allow_download',False),current_missing=bool(current['missing']),damaged=damaged,
                 source_note=src.get('note',''),description=row['description'],current_title=current['title'],latest=latest,
                 downloaded=cached,fresh=fresh,follow=bool(row['follow']),checked=row['checked'],error=row['error'])
@@ -105,9 +112,11 @@ def merge(db, key, rows, update):
     # 移除的章节仍保留在目录末尾，不丢弃旧进度、笔记和离线内容。
     if not rows:
         raise ValueError('未读到有效目录，请稍后重试')
-    previous = dict(db.execute('SELECT id,missing FROM online_chapters WHERE book_id=? ORDER BY ordinal',(key,)))
+    previous = {r['id']:r for r in db.execute(
+        'SELECT id,missing,title FROM online_chapters WHERE book_id=? ORDER BY ordinal',(key,))}
     current = {digest(r['url']):r for r in rows}
-    added = [cid for cid in current if previous.get(cid, True)]
+    added = [cid for cid in current if cid not in previous or previous[cid]['missing']]
+    renamed = sum(row['title'] != previous[cid]['title'] for cid,row in current.items() if cid in previous)
     db.executemany('''INSERT INTO online_chapters(book_id,id,url,title,ordinal,is_new) VALUES(?,?,?,?,?,?)
         ON CONFLICT(book_id,id) DO UPDATE SET title=excluded.title,ordinal=excluded.ordinal,missing=0,
         is_new=CASE WHEN missing THEN excluded.is_new ELSE is_new END''',
@@ -119,7 +128,7 @@ def merge(db, key, rows, update):
         db.execute("""UPDATE online_downloads SET status='failed',ticket='',error='章节已从原站移除',updated=?
             WHERE book_id=? AND status IN ('waiting','running') AND chapter_id IN
             (SELECT id FROM online_chapters WHERE book_id=? AND missing=1)""", (now(), key, key))
-    return len(added)
+    return len(added), renamed
 
 
 class OnlineBooks:
@@ -129,8 +138,11 @@ class OnlineBooks:
         self.threads = []
         self.queue_error = ''
         self.check_lock = threading.Lock()
+        # 同一个预览窗口只暂存一份目录和当前试读章。入架核对目录后可交接给阅读器，不写入离线库。
+        self.preview_lock = threading.Lock()
+        self.preview_catalog = self.preview_chapter = self.transfer = None
 
-    def guarded(self, generation, key, *, offline=False, ticket=''):
+    def guarded(self, generation, key, *, offline=False, ticket='', work='', purpose='read'):
         original = None
         def guard():
             if self.stop.is_set():
@@ -138,8 +150,8 @@ class OnlineBooks:
             with self.store.read() as db:
                 if self.store.meta(db,'generation') != generation:
                     raise ValueError('书库已切换，请重新打开')
-                data = source(db,key,offline=offline)
-                if original is not None and data.get('rules') != original.get('rules'):
+                data = source(db,key,offline=offline,work=work,purpose=purpose)
+                if original is not None and data != original:
                     raise ValueError('来源规则已更新，请重新打开')
                 if ticket and not db.execute("SELECT 1 FROM online_downloads WHERE ticket=? AND status='running'",(ticket,)).fetchone():
                     raise ValueError('下载已暂停')
@@ -147,22 +159,98 @@ class OnlineBooks:
         original = guard()
         return dict(original, _guard=guard)
 
-    def search(self, key, query, page):
+    def search(self, key, query, page, purpose='', category='', headers=None):
         generation = self.store.generation()
-        src = self.guarded(generation,key)
+        purpose = purpose or ('search' if query.strip() else 'discovery')
+        src = self.guarded(generation,key,purpose=purpose)
+        src['_category'] = category
         try:
             items = novel_sources.search(src,query,page)
         except Exception as e:
             raise ValueError(error_message(e)) from None
         with self.store.transaction(generation) as db:
-            source(db,key)
-            known = {url: (bid, bool(removed)) for url,bid,removed in db.execute(
-                'SELECT url,id,removed FROM online_books WHERE source_id=?',(key,))}
+            src['_guard']()
+            meta = policy.permit(db, source(db,key), 'novel', purpose=purpose)
+            prefs = policy.settings(db)
+            known = {url: (bid, bool(removed), rating) for url,bid,removed,rating in db.execute(
+                'SELECT url,id,removed,rating FROM online_books WHERE source_id=?',(key,))}
         results = []
         for item in items:
-            bid, removed = known.get(item['url'], (None, False))
-            results.append(dict(item,source=key,source_name=src['name'],book_id=bid,removed=removed))
+            bid, removed, rating = known.get(item['url'], (None, False, 'unknown'))
+            result = dict(item,source=key,source_name=src['name'],book_id=bid,removed=removed)
+            if rating == 'adult':
+                result['rating'] = 'adult'
+            if policy.visible_result(result, meta, prefs, purpose, bid, headers):
+                results.append(result)
+        if headers is not None and (items or src.get('_filtered_page')) and not results:
+            headers['X-GlowCat-Continue'] = '1'
         return results
+
+    def _inspect(self, src, data, *, trial=False):
+        url = data.item.url
+        item = data.item.model_dump()
+        item['url'] = source_rules.public_url(url,src['url'])
+        if item['cover_url']:
+            item['cover_url'] = source_rules.image_url(src,item['url'],item['cover_url'])
+        self._check_preview(src, data, item)
+        cache_key = (data.generation, data.source, src.get('rules'), data.item)
+        if trial:
+            with self.preview_lock:
+                cached = self.preview_catalog
+            if cached and cached[0] == cache_key and cached[1] > time.monotonic():
+                self._check_preview(src, data, cached[2])
+                return cached[2], cached[3]
+        try:
+            info, toc, node = novel_sources.book_info(src,item)
+            self._check_preview(src, data, info)
+            rows = novel_sources.chapters(src,toc,node)
+            if not rows:
+                raise ValueError('未读到有效目录，请稍后重试')
+        except Exception as e:
+            raise ValueError(error_message(e)) from None
+        self._check_preview(src, data, info)
+        return info, rows
+
+    def _check_preview(self, src, data, info):
+        # 显示开关、来源规则和书库都可能在读取详情、试读正文之间改变。
+        src['_guard']()
+        with self.store.read() as db:
+            if self.store.meta(db, 'generation') != data.generation:
+                raise ValueError('书库已切换，请重新打开')
+            for url in {info.get('url'), data.item.url}:
+                stored = db.execute('SELECT id FROM online_books WHERE source_id=? AND url=?',
+                                    (data.source, url)).fetchone()
+                if stored:
+                    policy.permit(db, src, 'novel', work=stored[0])
+            if 'adult' in (data.item.rating, info.get('rating')) and policy.settings(db).get('showAdult') is not True:
+                raise ValueError('当前内容分级设置不允许访问')
+
+    def _expire_preview(self):
+        with self.preview_lock:
+            current = time.monotonic()
+            for name in ('preview_catalog','preview_chapter','transfer'):
+                cached = getattr(self, name)
+                if cached and cached[1] <= current:
+                    setattr(self, name, None)
+
+    def trial(self, data):
+        # 只接受当前来源、作品和目录中校验过的章节标识。
+        src = self.guarded(data.generation, data.source)
+        info, rows = self._inspect(src, data, trial=True)
+        row = next((r for r in rows if digest(r['url']) == data.chapter_id), None)
+        if not row:
+            raise ValueError('原站目录已变更，请重新打开作品选择试读章节')
+        try:
+            text = novel_sources.content(src, row['url'])
+        except Exception as e:
+            raise ValueError(error_message(e)) from None
+        self._check_preview(src, data, info)
+        if not text.strip() or len(text) > source_rules.MAX_TEXT:
+            raise ValueError('试读正文为空或超过允许长度')
+        with self.preview_lock:
+            self.preview_chapter = ((data.generation, data.source, src.get('rules'), data.item),
+                                    time.monotonic()+90, data.chapter_id, text)
+        return dict(id=data.chapter_id, title=row['title'], text=text)
 
     def add(self, data, preview=False):
         generation, sid = data.generation, data.source
@@ -170,32 +258,45 @@ class OnlineBooks:
         with self.store.transaction(generation) as db:
             existing = db.execute('SELECT id FROM online_books WHERE source_id=? AND url=?',(sid,url)).fetchone()
             if existing:
+                source(db, sid, work=existing[0])
+                if data.item.rating == 'adult' and policy.settings(db).get('showAdult') is not True:
+                    raise ValueError('当前内容分级设置不允许访问')
                 return detail(db,existing[0])
         src = self.guarded(generation,sid)
-        item = data.item.model_dump()
-        item['url'] = source_rules.public_url(url,src['url'])
-        if item['cover_url']:
-            item['cover_url'] = source_rules.image_url(src,item['url'],item['cover_url'])
-        try:
-            info, rows = catalog(src,item)
-        except Exception as e:
-            raise ValueError(error_message(e)) from None
+        info, rows = self._inspect(src, data)
+        rating = 'adult' if 'adult' in (data.item.rating, info.get('rating')) else data.item.rating
+        identity = (generation, sid, src.get('rules'), data.item)
         if preview:
+            with self.preview_lock:
+                self.preview_catalog = (identity, time.monotonic()+90, info, rows)
             return dict(info,source_id=sid,source_name=src['name'],chapter_count=len(rows),
+                        source_note=src.get('note',''), rating=rating,
                         chapters=[dict(index=i,title=row['title'],id=digest(row['url'])) for i,row in enumerate(rows)])
         with self.store.transaction(generation) as db:
             current = source(db,sid)
+            if rating == 'adult' and policy.settings(db).get('showAdult') is not True:
+                raise ValueError('当前内容分级设置不允许访问')
             if current.get('rules') != src.get('rules'):
                 raise ValueError('书源已更新，请重新搜索')
             existing = db.execute('SELECT id FROM online_books WHERE source_id=? AND url=?',(sid,info['url'])).fetchone()
             if existing:
+                source(db, sid, work=existing[0])
+                if data.item.rating == 'adult' and policy.settings(db).get('showAdult') is not True:
+                    raise ValueError('当前内容分级设置不允许访问')
                 return detail(db,existing[0])
             key, stamp = 'web-' + uid(), now()
-            db.execute('''INSERT INTO online_books(id,source_id,url,title,author,description,cover,created,updated,checked)
-                VALUES(?,?,?,?,?,?,?,?,?,?)''',(key,sid,info['url'],info['title'],info.get('author',''),
-                info.get('description',''),info.get('cover_url',''),stamp,stamp,stamp))
+            db.execute('''INSERT INTO online_books(id,source_id,url,title,author,description,cover,created,updated,checked,rating,last_success,finished)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',(key,sid,info['url'],info['title'],info.get('author',''),
+                info.get('description',''),info.get('cover_url',''),stamp,stamp,stamp,rating,stamp,info.get('finished')))
             merge(db,key,rows,False)
-            return detail(db,key)
+            added = detail(db,key)
+        with self.preview_lock:
+            sample = self.preview_chapter
+            if sample and sample[0] == identity and sample[1] > time.monotonic():
+                if any(c['id'] == sample[2] for c in added['chapters']):
+                    self.transfer = ((generation, key, src.get('rules'), sample[2]), sample[1], sample[3])
+                self.preview_chapter = None
+        return added
 
     def read(self, key, index, stable=''):
         with self.store.read() as db:
@@ -206,11 +307,18 @@ class OnlineBooks:
         if text is None:
             if row['missing']:
                 raise ValueError('原站已移除此章，且本机没有离线内容')
-            src = self.guarded(gen,sid)
-            try:
-                text = novel_sources.content(src,row['url'])
-            except Exception as e:
-                raise ValueError(error_message(e)) from None
+            src = self.guarded(gen,sid,work=key)
+            with self.preview_lock:
+                sample = self.transfer
+                if sample and sample[0] == (gen, key, src.get('rules'), row['id']) and sample[1] > time.monotonic():
+                    text = sample[2]
+                    self.transfer = None
+            if text is None:
+                try:
+                    text = novel_sources.content(src,row['url'])
+                except Exception as e:
+                    raise ValueError(error_message(e)) from None
+            src['_guard']()
         elif digest(text) != row['checksum']:
             with self.store.transaction(gen) as db:
                 current = chapter(db,key,index,row['id'])
@@ -229,7 +337,7 @@ class OnlineBooks:
         with self.store.read() as db:
             sid, url = one(db,'SELECT source_id,cover FROM online_books WHERE id=?',(key,))
             gen = self.store.meta(db,'generation')
-        src = self.guarded(gen,sid)
+        src = self.guarded(gen,sid,work=key,purpose='cover')
         return verify_image(fetch(src,source_rules.image_url(src,src['url'],url),5*1024*1024))
 
     def save_state(self, key, data):
@@ -297,11 +405,17 @@ class OnlineBooks:
                     return dict(added=0,errors=[])
                 generation = self.store.meta(db,'generation')
                 records = db.execute(BOOKS+"""WHERE b.removed='' AND
-                    ((?='' AND b.follow=1) OR b.id=?)""",(key,key)).fetchall()
+                    ((?='' AND b.follow=1 AND json_extract(s.data,'$.enabled')=1) OR b.id=?)""",(key,key)).fetchall()
             total, errors = 0, []
             for book in records:
                 if self.stop.is_set():
                     break
+                if not key:
+                    with self.store.read() as db:
+                        try:
+                            policy.permit(db, json.loads(book['source']), 'novel', work=book['id'])
+                        except ValueError:
+                            continue
                 if scheduled and book['checked'] and (datetime.now(timezone.utc)-datetime.fromisoformat(book['checked'])).total_seconds() < 21600:
                     continue
                 if scheduled:
@@ -309,26 +423,46 @@ class OnlineBooks:
                         if not self.store.meta(db,'novel_scheduled'):
                             break
                 try:
-                    src = self.guarded(generation,book['source_id'])
-                    info, rows = catalog(src,dict(url=book['url'],title=book['title'],author=book['author']))
+                    src = self.guarded(generation,book['source_id'],work=book['id'])
+                    original = json.loads(book['source'])
+                    if src != dict(original, _guard=src['_guard']):
+                        continue
+                    info, toc, root = novel_sources.book_info(src,dict(url=book['url'],title=book['title'],author=book['author']))
+                    if info.get('rating') == 'adult':
+                        # 来源升级分级后即使后续目录读取失败也不能继续作为普通作品显示。
+                        with self.store.transaction(generation) as db:
+                            if source(db,book['source_id'],work=book['id']) != original:
+                                raise ValueError('规则已更新，请重新检查')
+                            db.execute("UPDATE online_books SET rating='adult' WHERE id=?",(book['id'],))
+                        src['_guard']()
+                    rows = novel_sources.chapters(src,toc,root)
                     with self.store.transaction(generation) as db:
-                        current = source(db,book['source_id'])
-                        if current.get('rules') != src.get('rules'):
+                        current = source(db,book['source_id'],work=book['id'])
+                        if current != original:
                             raise ValueError('规则已更新，请重新检查')
                         if not db.execute("SELECT 1 FROM online_books WHERE id=? AND removed='' AND (?=0 OR follow=1)",
-                                          (book['id'],int(scheduled))).fetchone():
+                                          (book['id'],int(not key))).fetchone():
                             continue
-                        added = merge(db,book['id'],rows,True)
+                        added, renamed = merge(db,book['id'],rows,True)
                         stamp = now()
-                        db.execute("""UPDATE online_books SET checked=?,error='',updated=?,
+                        db.execute("""UPDATE online_books SET checked=?,last_success=?,error='',renamed=?,
+                            finished=COALESCE(?,finished),updated=CASE WHEN ? THEN ? ELSE updated END,
                             status=CASE WHEN ? AND status='read' THEN 'reading' ELSE status END WHERE id=?""",
-                            (stamp,stamp if added else book['updated'],added,book['id']))
+                            (stamp,stamp,renamed,info.get('finished'),added,stamp,added,book['id']))
                         total += added
                 except Exception as e:
                     message = error_message(e)
-                    errors.append(book['title'] + ' · ' + message)
+                    errors.append(message if key else '一本书的目录检查未完成')
                     with self.store.transaction(generation) as db:
-                        db.execute('UPDATE online_books SET checked=?,error=? WHERE id=?',(now(),message,book['id']))
+                        # 在途请求可能已经换源、停用或取消追更。旧失败不能推迟新配置的检查。
+                        try:
+                            current = source(db,book['source_id'],work=book['id'])
+                        except ValueError:
+                            continue
+                        if current != json.loads(book['source']):
+                            continue
+                        db.execute("UPDATE online_books SET checked=?,error=? WHERE id=? AND removed='' AND (? OR follow=1)",
+                                   (now(),message,book['id'],int(bool(key))))
             return dict(added=total,errors=errors)
         finally:
             self.check_lock.release()
@@ -336,7 +470,7 @@ class OnlineBooks:
     def enqueue(self, data):
         with self.store.transaction(data.generation) as db:
             book = one(db,BOOKS+"WHERE b.id=? AND b.removed=''",(data.book_id,))
-            source(db,book['source_id'],offline=True)
+            source(db,book['source_id'],offline=True,work=data.book_id)
             position = json.loads(book['position'])
             current = chapter(db,data.book_id,0,position.get('chapter_id'))
             wanted = set(data.ids)
@@ -360,7 +494,7 @@ class OnlineBooks:
         with self.store.transaction(data.generation) as db:
             sid = one(db,"SELECT source_id FROM online_books WHERE id=? AND removed=''",(data.book_id,))[0]
             if data.action != 'pause':
-                source(db,sid,offline=True)
+                source(db,sid,offline=True,work=data.book_id)
             eligible = {'pause':('waiting','running'),'resume':('paused',),'retry':('failed',)}[data.action]
             query = """UPDATE online_downloads SET status=?,error='',ticket='',updated=? WHERE book_id=?
                      AND status IN (""" + ','.join('?' for _ in eligible) + ')'
@@ -380,7 +514,7 @@ class OnlineBooks:
             return [dict(r) for r in db.execute('''SELECT d.book_id,d.chapter_id,d.status,d.error,d.updated,c.ordinal,
                 c.missing,c.content IS NOT NULL AND d.status!='done' damaged,
                 c.missing=0 AND json_extract(s.data,'$.enabled') AND json_extract(s.data,'$.allow_download') can_retry,
-                c.title chapter,b.title,json_extract(s.data,'$.name') source_name, length(c.content) chars
+                c.title chapter,b.title,b.rating,b.source_id,json_extract(s.data,'$.name') source_name, length(c.content) chars
                 FROM online_downloads d JOIN online_books b ON b.id=d.book_id JOIN novel_sources s ON s.id=b.source_id
                 JOIN online_chapters c ON c.book_id=d.book_id AND c.id=d.chapter_id WHERE b.removed=''
                 ORDER BY b.title,b.id,c.ordinal''')]
@@ -403,17 +537,31 @@ class OnlineBooks:
         try:
             if missing:
                 raise ValueError('章节已从原站移除')
-            src = self.guarded(gen,sid,offline=True,ticket=ticket)
+            src = self.guarded(gen,sid,offline=True,ticket=ticket,work=key)
             text = novel_sources.content(src,url)
             if not text.strip() or len(text)>source_rules.MAX_TEXT:
                 raise ValueError('正文为空或单章过长')
+            license_url = ''
+            if sid == 'gutenberg-zh':
+                # 随书许可是离线副本的一部分，即使读者只选择一回也要一并保存。
+                license_url = novel_gutenberg.license_url(url.partition('?')[0])
+                credit = text if url == license_url else novel_sources.content(src, license_url)
+                if not credit.strip() or len(credit) > source_rules.MAX_TEXT:
+                    raise ValueError('原版完整许可不可用，本次未保存离线正文')
             with self.store.transaction(gen) as db:
                 if self.stop.is_set():
                     return False
-                source(db,sid,offline=True)
+                source(db,sid,offline=True,work=key)
                 changed = db.execute("""UPDATE online_downloads SET status='done',ticket='',updated=?
                     WHERE ticket=? AND status='running'""",(now(),ticket))
                 if changed.rowcount:
+                    if license_url and url != license_url:
+                        companion = db.execute("""UPDATE online_chapters SET content=?,checksum=?
+                            WHERE book_id=? AND url=? AND missing=0""",(credit,digest(credit),key,license_url))
+                        if companion.rowcount != 1:
+                            raise ValueError('本书缺少完整许可，请更新目录后重试')
+                        db.execute("""UPDATE online_downloads SET status='done',ticket='',error='',updated=?
+                            WHERE book_id=? AND chapter_id=? AND status!='done'""",(now(),key,digest(license_url)))
                     db.execute('UPDATE online_chapters SET content=?,checksum=? WHERE book_id=? AND id=?',
                                (text,digest(text),key,cid))
         except Exception as e:
@@ -434,11 +582,14 @@ class OnlineBooks:
     def _worker(self, scheduled):
         delay = .5
         while not self.stop.wait(delay):
+            if not self.store.background_online:
+                continue
             try:
                 if scheduled:
                     self.check(scheduled=True)
                     delay = 60
                 else:
+                    self._expire_preview()
                     delay = 1 if self.run_one() else 1.5
                     self.queue_error = ''
             except ValueError:
@@ -456,6 +607,8 @@ class OnlineBooks:
 
     def shutdown(self):
         self.stop.set()
+        with self.preview_lock:
+            self.preview_catalog = self.preview_chapter = self.transfer = None
         with self.store.transaction() as db:
             db.execute("UPDATE online_downloads SET status='waiting',ticket='' WHERE status='running'")
         for t in self.threads:

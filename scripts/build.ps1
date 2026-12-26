@@ -68,6 +68,7 @@ try {
         '--onedir', '--noupx', '--name', $server,
         '--distpath', "$work/python-dist", '--workpath', "$work/python-work", '--specpath', $work,
         '--paths', "$root/backend", '--add-data', "$front;inkdesk/web",
+        '--add-data', "$root/desktop/platforms.json;inkdesk",
         '--collect-all', 'pypdfium2', '--collect-all', 'pypdfium2_raw',
         '--hidden-import', 'uvicorn.logging', '--hidden-import', 'uvicorn.loops.auto',
         '--hidden-import', 'uvicorn.protocols.http.auto', '--hidden-import', 'uvicorn.protocols.websockets.auto',

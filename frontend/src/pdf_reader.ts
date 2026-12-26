@@ -3,7 +3,7 @@ import type * as PdfModule from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 export type PdfDocument=Awaited<ReturnType<typeof PdfModule.getDocument>['promise']>
-export interface ReaderPosition {page:number;zoom:number;scroll:number;pdf_y?:number;updated_at?:string}
+export interface ReaderPosition {page:number;zoom:number;scroll:number;pdf_x?:number;pdf_y?:number;updated_at?:string}
 export interface PdfAnchor {occurrence:number;before:string;after:string}
 export interface PdfLocation {offset:number;pdf_anchor:PdfAnchor}
 export interface ReaderSelection extends PdfLocation {page:number;quote:string}

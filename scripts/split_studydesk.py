@@ -61,7 +61,7 @@ def include_comics(db, tables, files, data):
                 r'(?i)(?:[?&](?:token|key|api[_-]?key|password|secret|auth|signature)=|://[^/ ]+@)', value)
                 for value in rules.values()):
             raise ValueError('站点规则可能包含登录信息，请在隔离快照中先移除凭据')
-        fields = ('name', 'url', 'kind', 'id', 'lan', 'rules', 'domains')
+        fields = ('name', 'url', 'kind', 'id', 'lan', 'rules', 'domains', 'glowRating', 'glowLanguage', 'glowGenres')
         data['sources'].append({k: original[k] for k in fields if k in original})
     done = {t['chapter_id'] for t in tables['comic_downloads'] if t['status'] == 'done'}
     for task in tables['comic_downloads']:
@@ -87,7 +87,7 @@ def clean_episode(raw):
             url = urlsplit(raw[key])
             if url.username or url.password or url.query or url.fragment:
                 raise ValueError('请核对带有登录信息或临时参数的漫画链接')
-    return {k: raw[k] for k in ('url', 'title', 'mode', 'count', 'link') if k in raw}
+    return {k: raw[k] for k in ('url', 'title', 'mode', 'count', 'link', 'rating') if k in raw}
 
 
 def include_writing(db, tables, data, ids):

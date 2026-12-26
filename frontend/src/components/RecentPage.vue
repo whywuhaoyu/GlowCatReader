@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed,nextTick,ref,watch} from 'vue'
-import {ArrowRight,ChevronLeft,ChevronRight,Eye,FilePlus2,Info,PenLine} from 'lucide-vue-next'
+import {ArrowRight,ChevronLeft,ChevronRight,Eye,BookOpen,Info,LibraryBig,PanelsTopLeft,PenLine} from 'lucide-vue-next'
 import {api} from '../api'
 import type {Book,ChapterContent} from '../book_types'
 import {bookProgressText,localEditionLabels,readShelfFlags,recentTime,sourceLabels} from '../book_shelf'
-import {comicSource,pageLabel,type Comic} from '../comic_pages'
+import {comicSource,comicCompletion,pageLabel,type Comic} from '../comic_pages'
 import type {ProjectSummary} from '../writing'
 import RecentCover from './RecentCover.vue'
 import windowPrint from '../coast-cat.jpg'
+import emptyPrint from '../harbor-cat.svg?inline'
 
 const props=defineProps<{books:Book[];comics:Comic[];projects:ProjectSummary[];canImport:boolean;incomplete:boolean}>()
 const selected=defineModel<string>('previewKey',{required:true})
@@ -16,6 +17,7 @@ const emit=defineEmits<{
   inspect:[kind:'shelf'|'comics',id:string]
   create:[]
   importComic:[]
+  sources:[]
   import:[source:'file'|DragEvent]
 }>()
 const dragged=ref(false)
@@ -124,8 +126,7 @@ const leadNote=computed(()=>{
     }
     return ''
   }
-  const update=b.new_count?'更新 '+b.new_count+' 话':b.status==='done'?
-    (b.completed===0||b.completed==null&&b.source==='network'?'已追平':'已看完'):''
+  const update=b.new_count?'更新 '+b.new_count+' 话':b.status==='done'?comicCompletion(b):''
   return [entry.started?'已读 '+b.read_count+' / '+b.count+' 话':'',update,b.downloads?'离线 '+b.downloads+' 话':''].filter(Boolean).join('　·　')
 })
 function open(entry:Entry){emit('open',entry.kind,entry.item.id)}
@@ -163,34 +164,37 @@ watch(book,async(b,_,onCleanup)=>{
 <template>
   <div v-if="!lead&&!projects.length" class="first-book" :class="{dragged}" @dragenter.prevent="drag" @dragover.prevent="drag"
     @dragleave="leave" @drop.prevent="drop" @pointermove="dragged=false" @focusin="dragged=false">
-    <img :src="windowPrint" alt="" class="window-print" width="896" height="1200" draggable="false">
+    <img :src="emptyPrint" alt="" class="empty-print" width="510" height="166" draggable="false">
     <div class="welcome-copy">
       <h1>{{dragged?'松开以导入书籍':incomplete?'从本机导入书籍':'从第一本书开始'}}</h1>
-      <p>拖入 TXT、EPUB 或 PDF，或从本机选择文件。</p>
-      <button class="primary" :disabled="!canImport" @click="emit('import','file')"><FilePlus2/>选择文件导入</button>
+      <p>书库保存在这台电脑上。拖入 TXT、EPUB 或 PDF，<br>也可以导入漫画，或挑选自己信任的在线来源。</p>
       <div class="first-links">
-        <button class="link" @click="emit('importComic')">导入漫画</button>
-        <button class="link" @click="emit('create')">新建作品</button>
+        <button class="primary" :disabled="!canImport" @click="emit('import','file')"><BookOpen/>导入本地书籍</button>
+        <button @click="emit('importComic')"><PanelsTopLeft/>导入漫画</button>
+        <button @click="emit('sources')"><LibraryBig/>看看来源</button>
       </div>
+      <button class="link first-create" @click="emit('create')"><PenLine/>新建作品</button>
     </div>
   </div>
   <div v-else class="ink-home-body">
+    <header v-if="lead" class="resume-line">
+      <h2>{{lead.started?'上次读到':'新入库'}}</h2>
+      <time v-if="lead.stamp" :datetime="lead.stamp">{{shortDate(lead.stamp)}}</time>
+    </header>
     <article v-if="lead" ref="spread" class="ink-lead" :class="{'one-book':!strips.length&&!projects.length}">
       <button class="lead-cover" :aria-label="lead.item.title" @click="open(lead)">
         <RecentCover :item="lead.item" local-only/>
       </button>
       <div :key="lead.key" class="lead-copy">
-        <div class="ink-chapter">
-          {{lead.started?'上次读到':'新入库'}}
-          <time v-if="lead.stamp" :datetime="lead.stamp">{{shortDate(lead.stamp)}}</time>
-        </div>
         <h1 aria-live="polite" :title="lead.item.title" :class="{'long-name':Array.from(lead.item.title).length>13}">{{lead.item.title}}</h1>
         <div class="ink-byline clip" :title="lead.credit">{{lead.credit}}</div>
-        <div class="lead-place"><span class="clip" :title="place">{{place}}</span><span>{{lead.progress}}</span></div>
+        <div class="lead-place clip" :title="place">{{place}}</div>
         <p v-if="excerpt" class="ink-sample">{{excerpt}}</p>
         <small v-else-if="leadNote" class="lead-note">{{leadNote}}</small>
         <small v-else-if="failed" role="status">本章暂时无法预览</small>
-        <span v-if="lead.started" class="ink-meter" aria-hidden="true"><i :style="{width:meter(lead)}"></i></span>
+        <div v-if="lead.started" class="lead-reading">
+          <span class="ink-meter" aria-hidden="true"><i :style="{width:meter(lead)}"></i></span><span>{{lead.progress}}</span>
+        </div>
         <footer>
           <button ref="actionButton" class="primary" @click="open(lead)">{{action}}<ArrowRight/></button>
           <button class="plain" :data-inspect="lead.key" @click="emit('inspect',lead.kind,lead.item.id)">查看详情</button>

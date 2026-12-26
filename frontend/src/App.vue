@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import {computed,defineAsyncComponent,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {BookOpen,X} from 'lucide-vue-next'
+import {BookOpen,ShieldCheck,X} from 'lucide-vue-next'
 import {ApiError,api,native} from './api'
+import {hydrateAppearance} from './appearance'
+import {hydrateCoverDesign} from './cover_design'
+import {hydratePrivacy,canShow,privacy,privacyVersion,shield,toggleShield,inPrivate,curtainOpen} from './privacy'
+import {hydrateCenter,loadCenter,type CenterEntry,type DiscoverEntry} from './source_center'
+import {clearSessions,resetDiscovery} from './discovery'
 import {workbenchApi,requestId} from './workbench'
 import type {Book} from './book_types'
 import type {Comic} from './comic_pages'
 import {recentTime} from './book_shelf'
 import {UnsavedWriting,type WritingProject,type WritingReference,type ProjectSummary} from './writing'
-import {flushPreferences,hydratePreferencesFromDatabase,pausePreferenceSync,preferenceWarning,syncPreference} from './preferences_sync'
+import {flushPreferences,hydratePreferencesFromDatabase,pausePreferenceSync,preferenceWarning,syncPreference,
+  PrivacyIssue,resetPrivacy} from './preferences_sync'
 import WritingLibrary from './components/WritingLibrary.vue'
 import RecentPage from './components/RecentPage.vue'
 import WindowNavigation,{windowTabs,type WindowTab as Tab} from './components/WindowNavigation.vue'
@@ -22,6 +28,7 @@ import LibraryRecovery,{type Recovery} from './components/LibraryRecovery.vue'
 import LibraryListStatus from './components/LibraryListStatus.vue'
 import {useLibraryList} from './library_list'
 
+const Sources=defineAsyncComponent(()=>import('./components/SourceCenter.vue'))
 const Books=defineAsyncComponent(()=>import('./components/BooksWorkspace.vue'))
 const Comics=defineAsyncComponent(()=>import('./components/ComicsWorkspace.vue'))
 const Editor=defineAsyncComponent(()=>import('./components/WritingStudio.vue'))
@@ -29,12 +36,35 @@ const BookAssistant=defineAsyncComponent(()=>import('./components/BookAssistantP
 const ModelSettings=defineAsyncComponent(()=>import('./components/IndependentAssistantSettings.vue'))
 
 type Section='shelf'|'discover'|'platforms'|'updates'|'downloads'|'sources'
-type Opening={detail?:string;locate?:string;imported?:string[];section?:Section;query?:string;importComic?:boolean}
-type Page={flush:()=>Promise<void>;open?:(id:string)=>Promise<void>;requestSourceLeave?:(next:()=>void)=>void;requestExit?:(exit:()=>void)=>void}
+type Opening={detail?:string;locate?:string;imported?:string[];section?:Section;query?:string;importComic?:boolean;trash?:boolean;center?:CenterEntry;discovery?:DiscoverEntry;comic?:boolean}
+type Page={flush:()=>Promise<void>;consumeBack?:()=>boolean;open?:(id:string)=>Promise<void>;requestSourceLeave?:(next:()=>void)=>void;requestExit?:(exit:()=>void)=>void}
 const tab=ref<Tab>('recent'),generation=ref(''),root=ref(''),busy=ref(false),notice=ref(''),ready=ref(false)
 const reading=ref(false),bookId=ref(''),comicId=ref('')
 const section=ref<Section>('shelf'),opening=ref<Opening>({}),entryKey=ref(0)
-const currentTab=computed(()=>tab.value==='shelf'&&section.value!=='shelf'?'find':tab.value)
+const lastFamily=ref<'novel'|'comic'>('novel')
+const currentTab=computed<Tab>(()=>{
+  if((tab.value==='shelf'||tab.value==='comics')&&section.value==='downloads')return 'downloads'
+  if(section.value==='discover'||section.value==='platforms')return 'find'
+  if(section.value==='updates')return 'find'
+  return tab.value
+})
+const settingBusy=ref(false)
+type Destination={where:Tab;entry:Opening}
+const trail:Destination[]=[]
+function centerPage(center:CenterEntry={}){open('sources','','',{center})}
+function discover(discovery:DiscoverEntry){open('find','','',{discovery,section:'discover',query:discovery.query})}
+function back(){
+  if(activePlatform.value){activePlatform.value=0;return}
+  if(view.value?.consumeBack?.())return
+  const prior=trail.at(-1)
+  if(!prior){open('recent');return}
+  open(prior.where,'','',prior.entry,true)
+}
+function navigate(where:Tab){
+  if(where==='find'&&currentTab.value!=='find')discover({family:lastFamily.value})
+  else if(where==='downloads')open(where,'','',{comic:tab.value==='comics'})
+  else open(where)
+}
 const searchOpen=ref(false)
 const lastSearch=ref<{query:string;target:'shelf'|'comics';id:string}>()
 const homeImport=ref<InstanceType<typeof HomeImport>>()
@@ -47,7 +77,9 @@ const view=ref<Page>(),assistant=ref<Page&{refreshStatus:()=>Promise<void>}>(),h
 const config=ref<{unsaved:boolean;busy:boolean;requestLeave:(next:()=>void)=>void}>()
 const modelDialog=ref<HTMLDialogElement>()
 const immersive=computed(()=>reading.value||editing.value)
-const readTheme=()=>localStorage.getItem('inkdesk.theme')==='dark'?'dark':'light'
+const systemTheme=window.matchMedia('(prefers-color-scheme: dark)')
+const readTheme=()=>{const v=localStorage.getItem('inkdesk.theme');return v==='system'||v==='dark'||v==='paper'?v:'light'}
+function applyTheme(){document.documentElement.dataset.theme=theme.value==='system'?(systemTheme.matches?'dark':'light'):theme.value}
 const theme=ref<string>(readTheme())
 const archive=ref<{busy:boolean}>()
 const settings=ref<SettingsTab>('appearance'),modelOpen=ref(false)
@@ -58,7 +90,7 @@ const canCreate=computed(()=>titleLength.value>0&&titleLength.value<=200&&goalLe
 let creation:{generation:string;title:string;goal:string;request_id:string}|undefined
 let off:(()=>void)|undefined
 watch(theme,v=>{
-  document.documentElement.dataset.theme=v
+  applyTheme()
   if(v!==readTheme()){
     localStorage.setItem('inkdesk.theme',v)
     syncPreference('inkdesk.theme',v)
@@ -92,6 +124,10 @@ const searchLists=[localList,onlineList,comicList]
 const lists=[...searchLists,workList]
 const books=computed(()=>[...localBooks.value,...onlineBooks.value].sort((a,b)=>recentTime(b).localeCompare(recentTime(a))
   ||Number(b.progress>0)-Number(a.progress>0)||b.created_at.localeCompare(a.created_at)))
+const homeBooks=computed(()=>books.value.filter(b=>canShow(b,'novel','recent')))
+const homeComics=computed(()=>comics.value.filter(c=>canShow(c,'comic','recent')))
+const searchableBooks=computed(()=>books.value.filter(b=>canShow(b,'novel','search')))
+const searchableComics=computed(()=>comics.value.filter(c=>canShow(c,'comic','search')))
 const canImport=computed(()=>localList.state.value==='ready'&&!homeImport.value?.working)
 const settled=computed(()=>lists.every(list=>list.state.value!=='loading'))
 const incomplete=computed(()=>lists.some(list=>list.state.value==='failed'))
@@ -136,8 +172,18 @@ watch(settled,async loaded=>{
   savedHomeTop=0
 },{flush:'post'})
 let restoreNotice='',unconfirmedGeneration=''
+const privacyIssue=ref<PrivacyIssue>(),confirmReset=ref(false)
+async function resetAndReload(){
+  if(!privacyIssue.value||!confirmReset.value)return
+  confirmReset.value=false
+  await resetPrivacy(generation.value,privacyIssue.value)
+  await initialize()
+  if(ready.value)notice.value+='已重设隐私偏好，仅本地阅读已开启。'
+}
 async function initialize(){
   ready.value=false
+  privacyIssue.value=undefined;confirmReset.value=false
+  privacy.value={...privacy.value,localOnly:true,showAdult:false}
   clearSearch()
   savedHomeTop=0;returnControl=''
   pausePreferenceSync()
@@ -165,11 +211,20 @@ async function initialize(){
   let warning=''
   try{warning=await hydratePreferencesFromDatabase(info.generation,switched)}
   catch(e){
+    if(e instanceof PrivacyIssue){privacyIssue.value=e;return}
     const reason=e instanceof Error?e.message:String(e)
     throw new Error((switched?'数据已切换，请重新加载书架偏好。':'无法读取书架偏好。')+reason)
   }
+  trail.length=0;lastFamily.value='novel';section.value='shelf'
   theme.value=readTheme()
+  hydrateAppearance()
+  hydratePrivacy()
+  hydrateCoverDesign()
   hydratePlatforms()
+  hydrateCenter()
+  resetDiscovery()
+  await loadCenter()
+  await api('/preferences/confirm',{generation:info.generation,localOnly:privacy.value.localOnly})
   load()
   if(restoreNotice){
     tab.value='recent'
@@ -178,8 +233,29 @@ async function initialize(){
   }
   if(warning)notice.value+=warning
   ready.value=true
+  void checkFeeds()
 }
+let feedTimer:number|undefined,feedRun=0
+async function checkFeeds(){
+  clearTimeout(feedTimer)
+  const current=++feedRun,saved=generation.value
+  try{
+    if(!ready.value||privacy.value.localOnly)return
+    const list=await api<{id:string;due:boolean}[]>('/source-feeds')
+    for(const item of list){
+      if(current!==feedRun||!ready.value||saved!==generation.value||privacy.value.localOnly)return
+      if(item.due)await api('/source-feeds/check',{generation:saved,id:item.id}).catch(()=>{})
+    }
+  }catch{ /* 订阅状态由来源中心展示，不阻断本地书库。 */ }
+  finally{if(current===feedRun)feedTimer=window.setTimeout(()=>void checkFeeds(),30*60*1000)}
+}
+watch(privacyVersion,()=>{
+  clearSessions()
+  clearSearch()
+  homePreview.value=''
+})
 async function flush(){
+  if(settingBusy.value)throw Error('正在保存偏好，请稍后再离开。')
   if(homeImport.value?.working)throw new Error('请先结束文件选择、扫描或导入。')
   if(config.value?.unsaved||config.value?.busy)throw new Error('请先保存或取消模型设置。')
   await assistant.value?.flush()
@@ -197,16 +273,25 @@ function leaveWithLocalPreferences(){
   closePreferenceDialog.value?.close()
   void run(()=>close(true))
 }
-async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='',entry:Opening={}){
+async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='',entry:Opening={},returning=false){
   await flush()
+  if(returning)trail.pop()
+  else if(!immersive.value){
+    const prior={section:section.value,comic:tab.value==='comics',center:opening.value.center}
+    trail.push({where:tab.value,entry:prior})
+    if(trail.length>24)trail.shift()
+  }
+  inPrivate.value=false
   retryPreferences()
   if(home.value)savedHomeTop=home.value.scrollTop
   if(id&&(where==='shelf'||where==='comics'))homePreview.value=''
   for(const list of lists)list.cancel()
-  section.value=entry.section||(where==='find'?'discover':'shelf')
+  const family=entry.discovery?.family||(entry.comic?'comic':where==='find'?lastFamily.value:'novel')
+  section.value=entry.section||(where==='find'?'discover':where==='downloads'?'downloads':'shelf')
+  if(section.value==='discover')lastFamily.value=where==='comics'?'comic':family
   opening.value={...entry,section:section.value}
   entryKey.value++
-  if(where==='find')where='shelf'
+  if(where==='find'||where==='downloads')where=family==='comic'?'comics':'shelf'
   activePlatform.value=0
   editing.value=false;reading.value=false
   bookId.value=where==='shelf'?id:''
@@ -238,14 +323,14 @@ async function leaveSource(next:()=>void){
   if(view.value?.requestSourceLeave)view.value.requestSourceLeave(next)
   else next()
 }
-function open(where:Tab,id='',chapter='',entry:Opening={}){
+function open(where:Tab,id='',chapter='',entry:Opening={},returning=false){
   if(!ready.value||archive.value?.busy||busy.value||homeImport.value?.working)return
-  if(where===currentTab.value&&!id&&!Object.keys(entry).length&&!immersive.value){
+  if(where===currentTab.value&&!id&&!Object.keys(entry).length&&!immersive.value&&!returning){
     if(activePlatform.value)activePlatform.value=0
     else if(where==='recent')home.value?.scrollTo(0,0)
     return
   }
-  leaveSettings(()=>void leaveSource(()=>void run(()=>go(where,id,chapter,[],'',entry))))
+  leaveSettings(()=>void leaveSource(()=>void run(()=>go(where,id,chapter,[],'',entry,returning))))
 }
 function inspect(kind:'shelf'|'comics',id:string){open(kind,'','',{detail:id})}
 function returnFromPreview(){
@@ -343,44 +428,98 @@ async function readyDesktop(){
     await native('mark_ready')
   }
 }
+const curtain=ref<HTMLDialogElement>()
+function privacyShortcut(e:KeyboardEvent){
+  if(!e.ctrlKey||!e.shiftKey||e.altKey||e.metaKey||e.key.toLowerCase()!=='h')return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  if(e.repeat||!ready.value)return
+  if(curtain.value?.open){curtain.value.close();return}
+  void clearPlatforms()
+  // 沉浸模式或弹窗里不切页面、不卸载草稿。最上层实色遮挡，解除后仍是原来的阅读位置。
+  if(immersive.value||document.querySelector('dialog[open],[aria-modal=true]')){
+    curtain.value?.showModal()
+    curtainOpen.value=!!curtain.value?.open
+    return
+  }
+  toggleShield()
+  if(shield.value&&currentTab.value!=='settings')open('recent','','',{section:'shelf'})
+}
 function shortcut(e:KeyboardEvent){
+  if(e.defaultPrevented||e.isComposing||immersive.value||document.querySelector('dialog[open],[aria-modal=true]'))return
+  if(e.altKey&&e.key==='ArrowLeft'&&!e.ctrlKey&&!e.shiftKey&&!(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true]')){
+    e.preventDefault();back();return
+  }
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||immersive.value||!e.ctrlKey||e.altKey||e.shiftKey||e.metaKey)return
   if(document.querySelector('dialog[open],[aria-modal=true]'))return
   const target=e.target
   if(target instanceof HTMLElement&&(target.isContentEditable||target.closest('input,textarea,select,[role="textbox"],[role="combobox"]:not([aria-expanded="false"]),[role="listbox"]')))return
   if(e.key.toLowerCase()==='k'){e.preventDefault();showSearch();return}
   const page=windowTabs[Number(e.key)-1]
-  if(page){e.preventDefault();open(page.id)}
+  if(page){e.preventDefault();navigate(page.id)}
 }
 onMounted(async()=>{
+  window.addEventListener('keydown',privacyShortcut,true)
   window.addEventListener('keydown',shortcut)
+  systemTheme.addEventListener('change',applyTheme)
   await run(initialize)
   try{await readyDesktop()}catch(e){notice.value=String(e)}
 })
 onUnmounted(()=>{
   off?.()
+  window.removeEventListener('keydown',privacyShortcut,true)
   window.removeEventListener('keydown',shortcut)
+  systemTheme.removeEventListener('change',applyTheme)
+  feedRun++;clearTimeout(feedTimer)
 })
 </script>
 
 <template>
   <AppTooltip/>
+  <dialog ref="curtain" class="ui privacy-curtain" aria-label="内容已隐藏" @close="curtainOpen=!!curtain?.open" @cancel.prevent @keydown.stop>
+    <section>
+      <ShieldCheck aria-hidden="true"/>
+      <h2 tabindex="-1" autofocus>内容已隐藏</h2>
+      <p>按 Ctrl + Shift + H 回到刚才的位置</p>
+      <button @click="curtain?.close()">继续使用</button>
+    </section>
+  </dialog>
   <div class="frame ink-window" data-edition="folio-5217">
     <WindowNavigation v-show="!immersive" :active="currentTab" :disabled="!ready||busy||!!archive?.busy||!!homeImport?.working"
-      :can-import="canImport" @navigate="open" @search="showSearch" @import="homeImport?.start('file')"/>
+      :can-import="canImport" @navigate="navigate" @search="showSearch" @import="homeImport?.start('file')"/>
     <div class="content">
-      <PlatformTabs :return-label="section==='shelf'?'书架':'返回找书'" :visible="ready&&!searchOpen&&!immersive&&(tab==='shelf'||tab==='comics')" :comic="tab==='comics'"/>
+      <PlatformTabs :return-label="section==='shelf'?'书架':'返回发现'" :visible="ready&&!searchOpen&&!immersive&&(tab==='shelf'||tab==='comics'||tab==='sources')" :comic="tab==='comics'"/>
       <LibraryRecovery v-if="recovery" :recovery="recovery" :busy="busy" @retry="run(initialize)" @close="requestExit"/>
-      <div v-else-if="!ready" class="ui panel"><div class="blank"><BookOpen/><h2>{{busy?'正在打开书库':'无法打开书库'}}</h2><button v-if="!busy" @click="run(initialize)">重新加载</button></div></div>
+      <section v-else-if="privacyIssue" class="ui panel privacy-block" aria-labelledby="privacy-block-title">
+        <div>
+          <ShieldCheck aria-hidden="true"/>
+          <h2 id="privacy-block-title">{{privacyIssue.message}}</h2>
+          <p role="alert">已暂停联网并隐藏书库内容和封面。<br>原记录仍在，修复后可重新加载。</p>
+          <template v-if="confirmReset">
+            <p>重设会保留原记录并开启仅本地阅读。原先单独隐藏的书名、作品和封面可能重新显示，请先确认周围环境安全。</p>
+            <footer>
+              <button :disabled="busy" @click="confirmReset=false">取消</button>
+              <button :disabled="busy" @click="run(resetAndReload)">确认重设</button>
+            </footer>
+          </template>
+          <footer v-else>
+            <button :disabled="busy" @click="confirmReset=true">重设隐私偏好</button>
+            <button class="primary" :disabled="busy" @click="run(initialize)">重新加载</button>
+          </footer>
+        </div>
+      </section>
+      <div v-else-if="!ready" class="ui panel"><div class="blank"><BookOpen/><h2>{{busy?'正在打开书库':'无法打开书库'}}</h2><p v-if="!busy">无法核实隐私偏好，已暂停联网并隐藏书库内容。</p><button v-if="!busy" @click="run(initialize)">重新加载</button></div></div>
       <main v-else-if="tab==='recent'" ref="home" class="ui panel ink-home">
         <LibraryListStatus :lists="lists"/>
-        <RecentPage v-if="books.length||comics.length||projects.length||(settled&&localList.state.value==='ready')"
-          v-model:preview-key="homePreview" :incomplete="incomplete" :books="books" :comics="comics" :projects="projects"
+        <RecentPage v-if="homeBooks.length||homeComics.length||projects.length||(settled&&localList.state.value==='ready')"
+          v-model:preview-key="homePreview" :incomplete="incomplete" :books="homeBooks" :comics="homeComics" :projects="projects"
           :can-import="canImport" @open="open" @inspect="inspect" @import-comic="open('comics','','',{importComic:true})"
-          @create="showCreation" @import="homeImport?.start($event)"/>
+          @create="showCreation" @sources="centerPage()" @import="homeImport?.start($event)"/>
       </main>
+      <Sources v-else-if="tab==='sources'" v-show="!activePlatform" ref="view" :generation="generation" :entry="opening.center" @back="back" @discover="discover" @settings="switchSettings('content');open('settings')"/>
       <div class="tools-page" v-show="!activePlatform" v-else-if="tab==='shelf'">
-        <Books :key="entryKey" ref="view"
+        <Books :key="entryKey" ref="view" :initial-trash="opening.trash" :initial-discovery="opening.discovery"
+          @sources="centerPage" @discover="discover" @back="back" @downloads="(comic:boolean)=>open('downloads','','',{comic})" @updates="(comic:boolean)=>open(comic?'comics':'shelf','','',{comic,section:'updates'})"
           :generation="generation" :initial-book-id="bookId" :initial-section="opening.section"
           @close-preview="returnFromPreview" :initial-query="opening.query" :initial-detail-id="opening.detail" :initial-imported-ids="opening.imported" :initial-locate-id="opening.locate"
           :assistant-before-close="async()=>{await assistant?.flush()}" @section-change="section=$event" @view-change="reading=$event">
@@ -390,7 +529,9 @@ onUnmounted(()=>{
         </Books>
       </div>
       <div class="tools-page" v-show="!activePlatform" v-else-if="tab==='comics'">
-        <Comics :generation="generation" :key="entryKey" :initial-detail-id="opening.detail" @close-preview="returnFromPreview" :initial-import="opening.importComic" :initial-sources="opening.section==='sources'" ref="view" :initial-comic-id="comicId" @view-change="reading=$event"/>
+        <Comics :generation="generation" :key="entryKey" :initial-trash="opening.trash" :initial-discovery="opening.discovery"
+          :initial-section="opening.section" @section-change="section=$event"
+          @sources="centerPage" @discover="discover" @back="back" @downloads="(comic:boolean)=>open('downloads','','',{comic})" @updates="(comic:boolean)=>open(comic?'comics':'shelf','','',{comic,section:'updates'})"  :initial-detail-id="opening.detail" @close-preview="returnFromPreview" :initial-import="opening.importComic" :initial-sources="opening.section==='sources'" ref="view" :initial-comic-id="comicId" @view-change="reading=$event"/>
       </div>
       <div v-else-if="editing" class="tools-page">
         <Editor ref="view" :generation="generation" :initial-project-id="projectId" :initial-chapter-id="chapterId" :source-book-id="sourceBookId" :source-references="references" @references-consumed="references=[]" @saved="writingSaved" @close="closeEditor"/>
@@ -401,8 +542,8 @@ onUnmounted(()=>{
       </main>
       <WritingLibrary v-else-if="tab==='writing'" v-model:query="workQuery" v-model:project-id="projectId"
         :projects="projects" :generation="generation" @create="showCreation" @open="(id,chapter)=>open('writing',id,chapter)"/>
-      <SettingsPanel v-else :section="settings" :busy="!!(busy||archive?.busy||config?.busy)" v-model:theme="theme"
-        @change="switchSettings" @open="open" @sources="kind=>open(kind,'','',{section:'sources'})">
+      <SettingsPanel v-else :books="homeBooks" :generation="generation" :section="settings" :busy="!!(busy||archive?.busy||config?.busy)" v-model:theme="theme"
+        @change="switchSettings" @busy="settingBusy=$event" @sources="centerPage" @trash="kind=>open(kind==='novel'?'shelf':'comics','','',{trash:true})">
         <template #data>
           <DataPanel ref="archive" :generation="generation" :root="root" :flush="flushBeforeArchive" @restored="afterRestore"/>
         </template>
@@ -413,8 +554,8 @@ onUnmounted(()=>{
   <HomeImport v-if="ready&&tab==='recent'" :key="generation" ref="homeImport" :generation="generation"
     @error="notice=$event" @changed="localList.reload()" @read="open('shelf',$event)"
     @locate="open('shelf','','',{locate:$event})" @imported="open('shelf','','',{imported:$event})"/>
-  <LibrarySearch v-if="searchOpen" :lists="searchLists" :books="books" :comics="comics" :initial="lastSearch"
-    @close="clearSearch" @open="selectResult" @discover="clearSearch();open('find','','',{section:'discover',query:$event})"/>
+  <LibrarySearch v-if="searchOpen" :lists="searchLists" :books="searchableBooks" :comics="searchableComics" :initial="lastSearch"
+    @close="clearSearch" @open="selectResult" @discover="(query,family)=>{clearSearch();discover({family,query,submit:false})}"/>
   <dialog ref="createDialog" class="ui new-work create-manuscript" aria-labelledby="create-heading" @cancel.prevent="cancelCreation">
     <form class="sheet" @submit.prevent="run(newProject)" @keydown.ctrl.enter.exact="submitCreation">
       <div class="sheet-top">
@@ -469,3 +610,25 @@ onUnmounted(()=>{
   </div>
   <div class="ui toastline" role="alert" v-if="notice&&!createDialog?.open&&!modelOpen">{{notice}}<button class="compact" aria-label="关闭提示" @click="notice=''"><X/></button></div>
 </template>
+
+<style>
+.privacy-block{display:grid;place-items:center;overflow:auto;padding:28px}
+.privacy-block>div{display:grid;justify-items:center;gap:16px;text-align:center;max-width:420px}
+.ui.privacy-block>div>svg{height:38px;width:38px;stroke-width:1.5;color:var(--ui-accent)}
+.ui.privacy-block h2{font:600 24px/1.45 var(--ink-serif)}
+.privacy-block p{color:var(--ui-muted);font-size:14px;line-height:1.85}
+.privacy-block footer{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:6px}
+dialog.privacy-curtain[open]{
+  inset:0;width:100vw;height:100vh;max-width:none;max-height:none;
+  margin:0;padding:0;border:0;border-radius:0;box-shadow:none;animation:none;transition:none;
+  background:var(--ui-page,#faf9f5);color:var(--ui-ink,#222d29);display:grid;place-items:center;text-align:center
+}
+dialog.privacy-curtain::backdrop{background:#1c2723;animation:none;transition:none}
+.privacy-curtain section{display:grid;justify-items:center;gap:16px}
+.privacy-curtain section>svg{width:36px;height:36px;stroke-width:1.5;color:var(--ui-accent)}
+.privacy-curtain h2{font:600 24px/1.45 var(--ink-serif)}
+.privacy-curtain p{color:var(--ui-muted);font-size:14px}
+body:has(.privacy-curtain[open]) #app>:not(.privacy-curtain),
+body:has(.privacy-curtain[open]) #app>:not(.privacy-curtain) *,
+body:has(.privacy-curtain[open]) dialog[open]:not(.privacy-curtain){visibility:hidden!important}
+</style>

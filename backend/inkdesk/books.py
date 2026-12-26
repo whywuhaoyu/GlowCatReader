@@ -2,6 +2,7 @@
 
 原书复制到既有 assets，个人标记与阅读状态单独保存；不会改写用户原件。
 """
+import base64
 import codecs
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -25,7 +26,7 @@ import zipfile
 import zlib
 
 from fastapi import HTTPException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .store import dumps, now, uid
 from .books_models import PdfAnchorEdit
@@ -563,6 +564,12 @@ def epub_text_length(path, checksum, legacy, chapter, version):
     return text_length(''.join(parsed.plain))
 
 
+# 装帧需要分类名。与书目一起查询，分类改名、移动或删除后无需维护第二份资料。
+_BOOK_QUERY = ("SELECT b.*,d.path,c.name AS cover_category FROM books b "
+               "JOIN documents d ON d.id=b.document_id "
+               "LEFT JOIN categories c ON c.id=b.category_id AND c.domain='books'")
+
+
 class Books:
     def __init__(self, store, materials, jobs=None):
         self.store, self.materials, self.jobs = store, materials, jobs
@@ -576,7 +583,7 @@ class Books:
 
     @staticmethod
     def row(db, book_id, *, include_removed=False):
-        row = db.execute('SELECT b.*,d.path FROM books b JOIN documents d ON d.id=b.document_id WHERE b.id=?', (book_id,)).fetchone()
+        row = db.execute(_BOOK_QUERY + ' WHERE b.id=?', (book_id,)).fetchone()
         if not row:
             raise ValueError('书籍不存在')
         if not include_removed and json.loads(row['data']).get('removed_at'):
@@ -660,7 +667,7 @@ class Books:
             'document_id': row['document_id'], 'encoding': row['encoding'], 'chapter_count': count,
             'state': state, 'progress': progress, 'duration_seconds': data.get('duration_seconds', 0),
             'cover_url': '/api/books/' + quote(row['id'], safe='') + '/cover?v=' + cover_digest if cover_digest else None,
-            'cover_sha256': cover_digest, 'group_ids': data.get('group_ids', []),
+            'cover_sha256': cover_digest, 'category': row['cover_category'] or '', 'group_ids': data.get('group_ids', []),
             'last_opened_at': data.get('last_opened_at', ''),
             'assistant_mode': 'fiction',
             'assistant_preferences': data.get('assistant_preferences', '')}
@@ -671,8 +678,7 @@ class Books:
             order = ("json_extract(b.data,'$.removed_at') DESC,b.created_at DESC" if removed else
                      "MAX(COALESCE(json_extract(b.data,'$.last_opened_at'),''),"
                      "COALESCE(json_extract(b.data,'$.state.updated_at'),'')) DESC,b.created_at DESC")
-            rows = list(db.execute("SELECT b.*,d.path FROM books b JOIN documents d ON d.id=b.document_id "
-                                   f"WHERE json_extract(b.data,'$.removed_at') {predicate} ORDER BY {order}"))
+            rows = list(db.execute(_BOOK_QUERY + f" WHERE json_extract(b.data,'$.removed_at') {predicate} ORDER BY {order}"))
             return {'items': [self.item(row) for row in rows]}
 
     def visibility(self, request, removed):
@@ -1212,7 +1218,7 @@ class Books:
                     raise ValueError('文件在预览后发生变化，请重新扫描')
                 with self.store.transaction(request.generation) as db:
                     self.materials.require_category(db, entry.category_id, 'books')
-                    duplicate = db.execute('SELECT b.*,d.path FROM books b JOIN documents d ON d.id=b.document_id WHERE b.sha256=?', (details['sha256'],)).fetchone()
+                    duplicate = db.execute(_BOOK_QUERY + ' WHERE b.sha256=?', (details['sha256'],)).fetchone()
                     if entry.repair_id and (not duplicate or duplicate['id'] != entry.repair_id):
                         raise ValueError('待补回的书籍与原件不匹配，请重新扫描。')
                     if duplicate:
@@ -1280,25 +1286,51 @@ class Books:
                         dumps(data), now(), book_id))
             return self.item(self.row(db, book_id))
 
-    def cover_import(self, book_id, generation, source):
-        """验证本地图片后保存受管副本，成功写入前保留原封面。"""
-        file = Path(source).expanduser().resolve()
-        extension = file.suffix.lower()
-        if not file.is_file() or extension not in COVER_FORMATS:
-            raise ValueError('请选择 PNG、JPEG 或 WebP 封面图片')
-        before = file.stat()
-        if not 0 < before.st_size <= MAX_COVER:
-            raise ValueError('封面图片不能超过 12 MB')
-        with file.open('rb') as handle:
-            content = handle.read(MAX_COVER + 1)
-        after = file.stat()
+    def _read_cover(self, source):
+        try:
+            file = Path(source).expanduser().resolve()
+            extension = file.suffix.lower()
+            if not file.is_file() or extension not in COVER_FORMATS:
+                raise ValueError('请选择 PNG、JPEG 或 WebP 封面图片')
+            before = file.stat()
+            if not 0 < before.st_size <= MAX_COVER:
+                raise ValueError('封面图片不能超过 12 MB')
+            with file.open('rb') as handle:
+                content = handle.read(MAX_COVER + 1)
+            after = file.stat()
+        except (OSError, RuntimeError) as error:
+            raise ValueError('无法读取所选图片，请重新选择') from error
         if (len(content) != before.st_size or after.st_size != before.st_size
                 or after.st_mtime_ns != before.st_mtime_ns):
             raise ValueError('封面文件在读取时发生变化，请重新选择')
-        dimensions = self._validate_cover(content, extension)
+        return content, extension, self._validate_cover(content, extension)
+
+    def cover_preview(self, book_id, generation, source):
+        """仅读取所选图片，在内存中制作不含原路径和元数据的缩略图。"""
+        with self.store.read() as db:
+            if self.store.meta(db, 'generation') != generation:
+                raise ValueError('书库已切换，请重新选择封面')
+            self.row(db, book_id)
+        content, _, (width, height) = self._read_cover(source)
+        thumbnail = io.BytesIO()
+        with Image.open(io.BytesIO(content)) as image:
+            image.thumbnail((480, 700), Image.Resampling.LANCZOS)
+            scaled = ImageOps.exif_transpose(image).convert('RGBA')
+            scaled.info.clear()
+            scaled.save(thumbnail, 'PNG')
+        return {'width': width, 'height': height, 'sha256': hashlib.sha256(content).hexdigest(),
+                'preview': 'data:image/png;base64,' + base64.b64encode(thumbnail.getvalue()).decode('ascii')}
+
+    def cover_import(self, book_id, generation, source, sha256=None, expected_cover_sha256=None):
+        """验证本地图片后保存受管副本，成功写入前保留原封面。"""
+        content, extension, dimensions = self._read_cover(source)
+        if sha256 and sha256 != hashlib.sha256(content).hexdigest():
+            raise ValueError('所选图片在预览后已变化，请重新选择')
         with self.store.transaction(generation) as db:
             row = self.row(db, book_id)
             data = json.loads(row['data'])
+            if sha256 and (data.get('cover') or {}).get('sha256') != expected_cover_sha256:
+                raise ValueError('书籍封面在预览后已变化，请刷新书架后重试')
             data['cover'] = self._store_cover(content, extension, dimensions)
             db.execute('UPDATE books SET data=?,updated_at=? WHERE id=?', (dumps(data), now(), book_id))
             return self.item(self.row(db, book_id))
@@ -1431,7 +1463,7 @@ class Books:
     def save_state(self, book_id, request):
         with self.store.transaction(request.generation) as db:
             row = self.row(db, book_id)
-            if request.pdf_y is not None and row['format'] != 'pdf':
+            if (request.pdf_x is not None or request.pdf_y is not None) and row['format'] != 'pdf':
                 raise ValueError('仅 PDF 可以保存页内坐标')
             request_hash = None
             if request.request_id:
@@ -1439,6 +1471,8 @@ class Books:
                 excluded = {'generation', 'request_id'}
                 if request.active_seconds is None:
                     excluded.add('active_seconds')
+                if request.pdf_x is None:
+                    excluded.add('pdf_x')  # 没有横向位置的旧版回执仍能重放。
                 if request.pdf_y is None:
                     excluded.add('pdf_y')  # 保留旧版带基准版本和不带基准版本的两种请求摘要。
                 if request.base_revision is None:
@@ -1464,6 +1498,8 @@ class Books:
                 })
             state = {'chapter': request.chapter, 'offset': request.offset, 'page': request.page, 'zoom': request.zoom,
                      'scroll': request.scroll, 'updated_at': now(), 'revision': current['revision'] + 1}
+            if request.pdf_x is not None:
+                state['pdf_x'] = request.pdf_x
             if request.pdf_y is not None:
                 state['pdf_y'] = request.pdf_y
             data['state'] = state
@@ -1640,10 +1676,13 @@ class Books:
 
     def save_settings(self, request):
         choices = {'chapterBoundary': ('stop', 'next'), 'scrollChapterBoundary': ('stop', 'next'),
-                   'arrowStep': ('lines', 'half', 'page')}
+                   'arrowStep': ('lines', 'half', 'page'), 'verticalMargin': ('compact', 'standard', 'wide')}
         for key, allowed in choices.items():
             if key in request.settings and request.settings[key] not in allowed:
                 raise ValueError('阅读操作设置无效，请重新选择')
+        if 'fontWeight' in request.settings and (type(request.settings['fontWeight']) is not int
+                or request.settings['fontWeight'] not in (400, 500, 600, 700)):
+            raise ValueError('正文字重无效，请重新选择')
         if 'arrowLines' in request.settings and (type(request.settings['arrowLines']) is not int
                 or not 1 <= request.settings['arrowLines'] <= 20):
             raise ValueError('按键滚动行数应为 1 至 20 行')

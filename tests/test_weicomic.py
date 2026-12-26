@@ -22,6 +22,7 @@ class WeicomicTests(unittest.TestCase):
         self.pages = {
             'b.html': card('bookcase/demo.htm') + card('https://invalid.example/bookcase/test.htm'),
             'c.html': card('/comicview-shocomic/xyz/', '短篇', '作者：乙') + card('/comicview-shocomic/uncredited/', author='作者：'),
+            'f.html': '',
             'cgirl.html': card(wc.BASE + 'comicview-shocomic/xyz/') + card('https://other.example/comicview-shocomic/z/'),
             'bookcase/demo.htm': '''<a href="/comicview-strcomic/demo02/">2</a>
                 <a href="../comicview-strcomic/demo01/">1</a><a href="/comicview-strcomic/demo02/">占位</a>

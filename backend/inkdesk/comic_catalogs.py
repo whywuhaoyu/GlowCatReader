@@ -7,7 +7,7 @@ BH3_IMAGES = 'act-webstatic.mihoyo.com'
 
 def _catalog(key, name, url, chapters, images, *, region='欧美漫画', language='英文',
              title='', author='', note='', domains=(), search=None, search_url='/', info=None,
-             chapter_name='text', next_page=''):
+             chapter_name='text', next_page='', allow_download=False):
     # 单作品站直接用公开的目录地址标识作品，不为检索每次加载上千话的归档页。
     if not search:
         search = dict(bookList='head', name=f"@xpath:'{title}'", bookUrl=f"@xpath:'{url}'")
@@ -21,7 +21,7 @@ def _catalog(key, name, url, chapters, images, *, region='欧美漫画', languag
         rules['imageDomains'] = list(domains)
     return dict(id=key, name=name, kind='legado', url=url, title=title, author=author,
                 note=note or f'{author} · 仅在线阅读', region=region, language=language,
-                rules=rules, domains=','.join(domains), allow_download=False)
+                rules=rules, domains=','.join(domains), allow_download=allow_download)
 
 
 CATALOGS = [
@@ -45,7 +45,7 @@ CATALOGS = [
              next_page='@xpath://a[contains(text(),"Next")]/@href'),
     dict(id='weicomic', name='創意漫畫大亂鬥', kind='weicomic', url='https://www.weicomic.com/',
          region='国漫', language='繁体中文', author='創意漫畫大亂鬥 · 各作品作者',
-         note='繁体中文 · 原创连载和短篇 · 仅在线阅读，作者见作品详情', allow_download=False),
+         note='繁体中文 · 连载、短篇和四格 · 原站有年龄或风险提示的作品请在原站查看，部分短篇未分级', allow_download=False),
     _catalog('fgo', 'Fate/Grand Order 官方漫画', 'https://www.fate-go.jp/manga_fgo3/',
              "-a[href^='comic'][href$='.html']", 'p.comic img@src', chapter_name='img@alt',
              region='日漫', language='日文', title='ますますマンガで分かる！Fate/Grand Order', author='リヨ'),
@@ -58,6 +58,28 @@ CATALOGS = [
     _catalog('sandra', 'Sandra and Woo', 'https://www.sandraandwoo.com/archive/',
              "-a[rel='bookmark'][href^='https://www.sandraandwoo.com/2'][title*='[']", "img[src^='/comics/']",
              title='Sandra and Woo', author='Oliver Knörzer · Powree'),
+    _catalog('greysky', 'GreySky', 'https://greysky.helioho.st/?show=archive',
+             "a[href^='?show=20']", "img[src^='comics/']",
+             chapter_name="@xpath:concat(../../preceding-sibling::h2[1], ' · ', normalize-space(.))",
+             title='GreySky', author='Yabo Vinkindo',
+             note='Yabo “Yalyn” Vinkindo · 原站日期目录 · CC BY-SA 4.0', allow_download=True),
+    _catalog('turnoff', 'turnoff.us 程序员漫画', 'https://turnoff.us/all',
+             "-a.post-link[href^='/geek/']", "img[src^='/image/en/']",
+             title='turnoff.us', author='Daniel Stori', note='编程与系统幽默 · CC BY-NC-SA 4.0 · 仅非商业使用',
+             allow_download=True),
+    _catalog('ludicrital', 'LUDICRITAL', 'https://ludicrital.neocities.org/booklist.html',
+             "a[href^='pages/'][href$='.html']:not([href='pages/WIP.html'])", "img[src$='.png']:not([src^='../'])",
+             title='LUDICRITAL', author='UptownRascal', note='作者公开的漫画页 · CC0 1.0', allow_download=True),
+    _catalog('nose-ears', 'Nose Ears', 'https://wuzzy.neocities.org/comic/',
+             "@xpath://td/a[(starts-with(@href,'/comic/') or starts-with(@href,'/de/comic/')) "
+             "and not(normalize-space(.)='de') and not(normalize-space(.)='en')]", 'img.comic',
+             title='Nose Ears', author='Wuzzy', language='英文、德文',
+             note='英语、德语独立目录 · Wuzzy · CC BY-SA 3.0', allow_download=True),
+    _catalog('floraverse', 'Floraverse', 'https://floraverse.com/comic/seeds/seeds-a-mini-story/',
+             "li a[href^='https://floraverse.com/comic/seeds-a-mini-story/seeds/']",
+             "img.comic-page-image[src^='https://floraverse.com/filestore/']",
+             title='Seeds: A Mini Story', author='Glip', note='奇幻漫画 · Seeds 短篇 · CC BY-SA 4.0',
+             allow_download=True),
     _catalog('gaia', 'Gaia', 'https://www.sandraandwoo.com/gaia/archive/',
              "-a[rel='bookmark'][href^='https://www.sandraandwoo.com/gaia/2']", "img[src^='/gaia/comics/']",
              title='Gaia', author='Oliver Knörzer · Powree'),
@@ -70,17 +92,25 @@ def utopia_entries(src):
 
     result = {}
     error = None
-    for slug,language in [('zh-CN','简体中文'), ('en','英文')]:
-        rules = dict(src['rules'], searchUrl='/category/lang/'+slug)
+    for slug, language in [('zh-CN', '简体中文'), ('en', '英文')]:
+        # 不改写内置规则，两个分类页仍受同一来源的域名与访问条件约束。
+        page = src['url'].rstrip('/') + '/category/lang/' + slug
+        spec = src['rules']['ruleSearch']
         try:
-            rows = source_rules.search(dict(src, rules=rules))
+            root = source_rules.load(src, page)
+            rows = []
+            for card in source_rules.select(root, spec['bookList']):
+                link = source_rules.field(card, spec['bookUrl'])
+                row = source_rules.metadata(src, card, spec, page)
+                if link and row.get('title'):
+                    rows.append(dict(row, url=source_rules.public_url(link, page), mode='series'))
         except ValueError as exc:
             if src.get('_guard'):
                 src['_guard']()
             error = exc
             continue
         for row in rows:
-            result.setdefault(row['url'], dict(row,language=language))
+            result.setdefault(row['url'], dict(row, language=language))
     if not result and error:
         raise error
     return list(result.values())

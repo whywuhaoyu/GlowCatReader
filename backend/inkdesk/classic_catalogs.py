@@ -1,8 +1,12 @@
 """中文名著、现代文学和青空文库。作品索引与正文分开，打开目录时再取原站内容。"""
+import csv
+from io import BytesIO, TextIOWrapper
 from urllib.parse import quote, urljoin
+from zipfile import BadZipFile, ZipFile
 import re
 
 from . import comic_net_sources as net, source_rules as rules
+from .novel_index import indexed_book, key, page_of, public_index
 
 SOURCES = [
     dict(id='libershelf', kind='libershelf', name='LiberShelf 简体书库',
@@ -15,7 +19,22 @@ SOURCES = [
          allow_download=False, note='日文原著 · 支持中文译名检索 · 保留录入与校对署名'),
 ]
 
-_LUXUN = {'03':'呐喊', '04':'彷徨', '05':'野草', '06':'朝花夕拾', '07':'故事新编', '25':'中国小说史略'}
+_LUXUN = {
+    '03': '呐喊', '04': '彷徨', '05': '野草', '06': '朝花夕拾', '07': '故事新编', '25': '中国小说史略',
+    '01': '坟', '02': '热风', '08': '华盖集', '09': '华盖集续编', '10': '华盖集续编补编',
+    '11': '而已集', '12': '三闲集', '13': '二心集', '14': '南腔北调集', '15': '伪自由书',
+    '16': '准风月谈', '17': '花边文学', '18': '且介亭杂文', '19': '且介亭杂文二集',
+    '20': '且介亭杂文末编', '21': '且介亭杂文附集', '22': '集外集', '23': '集外集拾遗',
+    '24': '集外集拾遗补编', '26': '中国小说的历史的变迁', '27': '汉文学史纲要',
+    '28': '古籍序跋集', '29': '译文序跋集', '30': '鲁迅诗集',
+}
+LUXUN_CATEGORIES = {
+    '小说集': ('03', '04', '07'), '散文与散文诗': ('05', '06'), '诗集': ('30',),
+    '杂文': ('01', '02', *(f'{n:02d}' for n in range(8, 22))), '文史研究': ('25', '26', '27'),
+    '集外文字与序跋': ('22', '23', '24', '28', '29'),
+}
+AOZORA_CATEGORIES = ('中文译名精选', '公开作品书目', '夏目漱石', '太宰治', '宫泽贤治', '芥川龙之介', '中岛敦', '江户川乱步')
+
 # 卡片编号是青空文库的作品标识。正文文件名随校订改变，以原站卡片的 XHTML 链接为准。
 _AOZORA = [
     ('银河铁道之夜', '銀河鉄道の夜', '宫泽贤治', '000081/card456'),
@@ -37,7 +56,8 @@ _AOZORA = [
 def _index(src):
     if src['kind'] == 'luxun':
         for number, title in _LUXUN.items():
-            yield dict(title=title, author='鲁迅', url=urljoin(src['url'], number+'/000.htm'),
+            catalog = 'index.htm' if number == '02' else '000.htm'
+            yield dict(title=title, author='鲁迅', url=urljoin(src['url'], number + '/' + catalog),
                        description=src['note'])
     else:
         for chinese, title, author, card in _AOZORA:
@@ -45,16 +65,129 @@ def _index(src):
                        description=src['note'])
 
 
-def _liber_search(src, query):
-    if query:
+def _aozora_index(src):
+    # 青空文库专供检索的单一 CSV。只取官方标记为著作权已到期且提供 XHTML 的条目。
+    raw = net.request(src, urljoin(src['url'], '/index_pages/list_person_all_extended.zip'))
+    try:
+        with ZipFile(BytesIO(raw)) as bundle:
+            listing, = bundle.infolist()
+            if listing.filename != 'list_person_all_extended.csv' or listing.file_size > 32 * 1024 * 1024:
+                raise ValueError('青空文库书目包的格式或大小已变化')
+            with bundle.open(listing) as stream, TextIOWrapper(stream, encoding='cp932', errors='replace') as file:
+                for row in csv.DictReader(file):
+                    card = row['図書カードURL']
+                    if (row['作品著作権フラグ'] != 'なし' or row['役割フラグ'] != '著者'
+                            or not row['XHTML/HTMLファイルURL'] or not _card_link(src, card)):
+                        continue
+                    author = (row['姓'] + row['名']).strip()
+                    title = '　'.join(filter(None, (row['作品名'], row['副題'])))
+                    if title:
+                        yield dict(title=title[:256], author=author[:160], url=card, description=src['note'],
+                                   updated=row['最終更新日'], _match=key(' '.join((
+                                       title, author, row['作品名読み'], row['姓読み'], row['名読み'], row['原題'],
+                                       row['姓ローマ字'], row['名ローマ字']))))
+    except (BadZipFile, csv.Error, RuntimeError, KeyError, TypeError, ValueError):
+        raise ValueError('无法读取青空文库公开书目，请稍后重试') from None
+
+
+def _card_link(src, url):
+    return bool(url and re.fullmatch(re.escape(src['url']) + r'\d{6}/card\d{1,8}\.html', url))
+
+
+def _aozora_search(src, term, page):
+    all_cards = src.get('_category') == '公开作品书目'
+    picks = list(_index(src))
+    if not term and page == 1 and not all_cards:
+        # 首屏保留读者熟悉的中文译名。继续浏览时才按需取约 2 MB 的官方书目压缩包。
+        return [dict(item, has_next=True) for item in picks]
+    famous = {item['url']: item for item in picks}
+    if term and any(term == key(chinese) or len(term) >= 2 and term in key(chinese) for chinese, *_ in _AOZORA):
+        return [item for item in picks if term in key(item['title'])] if page == 1 else []
+    # 中文常见译名也可以找到同一作者的其他青空作品。
+    for chinese, japanese in (('芥川龙之介', '芥川竜之介'), ('芥川龍之介', '芥川竜之介'),
+                              ('宫泽贤治', '宮沢賢治'), ('中岛敦', '中島敦'), ('江户川乱步', '江戸川乱歩')):
+        if term == key(chinese):
+            term = key(japanese)
+            break
+    rows = public_index(src, _aozora_index).values()
+    found = [row for row in rows if (term and term in row['_match']) or (not term and (all_cards or row['url'] not in famous))]
+    found.sort(key=lambda row: row['updated'], reverse=True)
+    page_rows = page_of(found, page if term or all_cards else page - 1)
+    return [dict({k: v for k, v in row.items() if k != '_match'}, **famous.get(row['url'], {})) for row in page_rows]
+
+
+# 民国专题支持原站分页。其余四个专题在本次核验中各为独立单页。
+TOPICS = (('古典小说', 'sida-mingzhu'), ('课本古文', 'keben-guwen'), ('四书五经', 'jingdian'),
+           ('史学名著', 'shi-ji'), ('民国名家', 'minguo-mingjia'))
+
+
+ERAS = {
+    '先秦精选': 'xianqin', '秦汉精选': 'han', '魏晋南北朝精选': 'weijin', '隋唐五代精选': 'sui-tang',
+    '宋辽金精选': 'song', '元代精选': 'yuan', '明代精选': 'ming', '清代精选': 'qing', '民国精选': 'minguo',
+}
+
+
+def _liber_entry(src, link, title, author, more=False):
+    url = rules.public_url(link.get('href'), src['url'])
+    if title and re.fullmatch(re.escape(src['url']) + r'shu/[0-9]+-[a-z0-9]+/?', url):
+        return dict(title=title[:256], author=author[:160], url=url, description=src['note'], has_next=more)
+
+
+def _liber_era(src, era, page):
+    if page != 1:
+        return []
+    root = rules.load(src, urljoin(src['url'], 'chaodai/' + ERAS[era]))
+    result = {}
+    for card in root.cssselect('main a.bcard[href^="/zh-hans/shu/"]'):
+        entry = _liber_entry(src, card, rules.field(card, '.title@text'), rules.field(card, '.au@text'))
+        if entry:
+            result[entry['url']] = entry
+    if not result:
+        raise ValueError('暂未读到该朝代的精选书目')
+    return list(result.values())
+
+
+def _liber_author(src, root, query):
+    # 仅在书库返回同名作者时访问其公开资料页。先取原站排首位的同名档案，避免跨人混合。
+    for link in root.cssselect('main a.acard[href^="/zh-hans/zuozhe/"]'):
+        name = rules.field(link, 'strong@text')
+        if not name or key(name) != key(query):
+            continue
+        address = rules.public_url(link.get('href'), src['url'])
+        if not re.fullmatch(re.escape(src['url']) + r'zuozhe/[a-z0-9-]+/?', address):
+            continue
+        page = rules.load(src, address)
+        if key(rules.field(page, 'main h1@text')) != key(name):
+            raise ValueError('作者档案与检索结果不符')
+        for work in page.cssselect('main ul.works a[href^="/zh-hans/shu/"]'):
+            item = _liber_entry(src, work, rules._plain(work), name)
+            if item:
+                yield item
+        break
+
+
+def _liber_search(src, query, page):
+    if query in ERAS:
+        return _liber_era(src, query, page)
+    topic = dict(TOPICS).get(query)
+    if query and not topic:
         address = 'sousuo?q=' + quote(query, safe='')
     else:
-        address = 'zhuanti/sida-mingzhu'
+        if topic and page > 1 and topic != 'minguo-mingjia':
+            return []
+        topic = topic or TOPICS[min(page, len(TOPICS)) - 1][1]
+        remote_page = page if query else max(1, page - len(TOPICS) + 1)
+        address = 'zhuanti/' + topic + (f'?page={remote_page}' if remote_page > 1 else '')
     base = urljoin(src['url'], address)
     root = rules.load(src, base)
+    if not hasattr(root, 'cssselect'):
+        raise ValueError('未能获取简体书库的公开书目')
+    has_next = bool(topic and (
+        (not query and page < len(TOPICS)) or
+        root.cssselect(f'a[href^="/zh-hans/zhuanti/{topic}?page={remote_page + 1}"]')))
     result = {}
     for link in root.cssselect('a[href^="/zh-hans/shu/"]'):
-        if query:
+        if not topic:
             title = rules.field(link, 'h3@text')
             container = link.getparent() if 'best-t' in link.classes else link
         else:
@@ -65,18 +198,41 @@ def _liber_search(src, query):
         if not title:
             continue
         author = rules.field(container, '.t-sm@text').split(' · ')[0]
-        address = rules.public_url(link.get('href'),base)
-        result[address] = dict(title=title[:256], author=author[:160], url=address, description=src['note'])
-    return list(result.values())[:100]
+        item = _liber_entry(src, link, title, author, has_next)
+        if item:
+            result[item['url']] = item
+    if not result and not root.cssselect('main'):
+        raise ValueError('未能识别简体书库目录，请核对原站访问条件')
+    if topic:
+        return list(result.values())
+    try:
+        for item in _liber_author(src, root, query):
+            result[item['url']] = item
+    except ValueError:
+        if not result or page > 1:
+            raise
+        if src.get('_guard'):
+            src['_guard']()
+    return page_of(list(result.values()), page)
 
 
 def search(src, query='', page=1):
+    term = query.strip()
+    if not key(term) or len(key(term)) > 1 and key(term) in key(src['name']):
+        term = ''
+    category = src.get('_category')
+    if src['kind'] == 'libershelf':
+        return _liber_search(src, category or term, page)
+    if src['kind'] == 'aozora':
+        if category == '中文译名精选':
+            return list(_index(src)) if page == 1 else []
+        if category == '公开作品书目':
+            return _aozora_search(src, '', page)
+        return _aozora_search(src, key(category or term), page)
     if page != 1:
         return []
-    term = query.strip()
-    if src['kind'] == 'libershelf':
-        return _liber_search(src, '' if term and term.casefold() in src['name'].casefold() else term)
-    return [b for b in _index(src) if term.casefold() in (b['title']+b['author']+src['name']).casefold()]
+    volumes = LUXUN_CATEGORIES.get(category, _LUXUN)
+    return [b for b in _index(src) if b['url'].split('/')[-2] in volumes and key(term) in key(b['title'] + b['author'])]
 
 
 def book_info(src, item):
@@ -84,9 +240,22 @@ def book_info(src, item):
     if src['kind'] == 'libershelf':
         if not re.fullmatch(re.escape(src['url'])+r'shu/[0-9]+-[a-z0-9]+/?',url):
             raise ValueError('无效的简体书库作品地址')
+        root = rules.load(src, url)
         info = dict(item, description=src['note'])
+        title = rules.field(root, 'h1.t-h1@text')
+        if title:
+            info['title'] = title[:256]
+            author = rules.field(root, 'p.meta > :first-child@text')
+            if author:
+                info['author'] = author[:160]
+            facts = rules.field(root, 'p.book-facts@text')
+            if facts:
+                info['description'] = (facts + '\n' + src['note'])[:3000]
+        return info, url, root
     else:
         info = next((b for b in _index(src) if b['url']==url), None)
+        if not info and src['kind'] == 'aozora' and _card_link(src, url):
+            info = indexed_book(src, _aozora_index, url)
         if not info:
             raise ValueError('这部作品不在当前书源的选集内')
     return info, url, rules.load(src,url)
@@ -95,7 +264,7 @@ def book_info(src, item):
 def chapters(src, toc, root):
     kind = src['kind']
     if kind == 'aozora':
-        if not any(b['url']==toc for b in _index(src)):
+        if not _card_link(src, toc):
             raise ValueError('未找到对应的青空文库作品卡')
         if not root.cssselect('a[href*="files/"][href$=".html"]'):
             raise ValueError('原站暂未提供可阅读的 XHTML 版本')
@@ -106,7 +275,8 @@ def chapters(src, toc, root):
         path = re.escape(toc.rstrip('/').replace('/shu/', '/du/'))+r'/[0-9]+/?'
     else:
         links = root.cssselect('td:not([class]) a[href]')
-        path = re.escape(toc.rsplit('/',1)[0])+r'/(?!000)[0-9]{3}\.htm'
+        folder = toc.rsplit('/', 1)[0]
+        path = re.escape(folder) + (r'/[0-9]{3}\.htm' if folder.endswith('/02') else r'/(?!000)[0-9]{3}\.htm')
     result = {}
     for a in links:
         url = rules.public_url(a.get('href'),toc)
@@ -148,7 +318,8 @@ def content(src, url):
     if src['kind'] == 'aozora':
         rows = _aozora(src,url)
     elif src['kind'] == 'luxun':
-        if not re.fullmatch(re.escape(src['url'])+r'(?:0[3-7]|25)/(?!000)\d{3}\.htm',url):
+        entry = re.fullmatch(re.escape(src['url'])+r'(\d{2})/(\d{3})\.htm', url)
+        if not entry or entry[1] not in _LUXUN or entry[2] == '000' and entry[1] != '02':
             raise ValueError('无效的文集章节地址')
         rows = rules.load(src,url).xpath('//td[not(@class) and not(ancestor::td[not(@class)])]')
     else:

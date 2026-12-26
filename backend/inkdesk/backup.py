@@ -251,8 +251,11 @@ class Backups:
         yield Path(path)
 
     def inspect(self, path):
-        with self.local_archive(path) as local:
-            return self._inspect_file(local)
+        try:
+            with self.local_archive(path) as local:
+                return self._inspect_file(local)
+        except (OSError, sqlite3.Error, zipfile.BadZipFile, json.JSONDecodeError) as error:
+            raise ValueError('备份无法完整读取。请核对 ZIP 文件和备份清单，当前书库未改变。') from error
 
     def _inspect_file(self, path, *, allow_preservation=False):
         file = Path(path)
@@ -399,7 +402,9 @@ class Backups:
             self.store.maintenance = True
             old_directory = self.store.directory
             destination_store = self.store.root / 'stores' / uid()
-            new_directory = self.store.root / 'runtime' / ('restore-' + destination_store.name)
+            # 让解压路径与最终 stores/<UUID> 等长，避免有效附件仅在 Windows 中转时超长。
+            temporary_id = destination_store.name.replace('-', '')[:27]
+            new_directory = self.store.root / 'runtime' / ('restore-' + temporary_id)
             stage = '解压待恢复备份'
             try:
                 new_directory.mkdir()
@@ -466,7 +471,7 @@ class Backups:
                 self.store.directory = new_directory
             except (OSError, sqlite3.Error, zipfile.BadZipFile) as error:
                 self.store.directory = old_directory
-                raise ValueError(f'{stage}失败，原书库仍在使用。请检查磁盘空间、文件完整性与读写权限。') from error
+                raise ValueError(f'{stage}失败，原书库仍在使用。请检查书库路径长度、磁盘空间、文件完整性与读写权限。') from error
             except Exception:
                 self.store.directory = old_directory
                 raise

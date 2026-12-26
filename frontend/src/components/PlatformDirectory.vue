@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {computed,nextTick,ref,watch} from 'vue'
 import {ArrowDown,ArrowUp,ArrowUpRight,ChevronRight,ExternalLink,Eye,EyeOff,PanelsTopLeft,Pin,Plus,Search,SlidersHorizontal,Star,X} from 'lucide-vue-next'
-import {activePlatform,addPlatform,moveSite,openPlatform,platformHints,platformNotes,platformPrefs as prefs,platforms,platformTabs,toggleSite,type Platform} from '../platforms'
+import {activePlatform,siteFamily,addPlatform,moveSite,openPlatform,platformHints,platformNotes,platformPrefs as prefs,platforms,platformTabs,toggleSite,type Platform} from '../platforms'
 const props=defineProps<{comic?:boolean;region?:string;language?:string}>()
 const emit=defineEmits<{added:[id:string]}>()
 const cardsPane=ref<HTMLElement>(),search=ref<HTMLInputElement>()
 const query=ref(''),group=ref('全部'),manage=ref(false),dialog=ref<HTMLDialogElement>()
 const name=ref(''),url=ref(''),issue=ref(''),notice=ref('')
-const all=computed(()=>platforms.value.filter(s=>!!s.language===!!props.comic))
+const all=computed(()=>platforms.value.filter(s=>(siteFamily(s)==='comic')===!!props.comic))
 const visible=computed(()=>all.value.filter(s=>manage.value||!prefs.value.hidden.includes(s.id)))
 const groups=computed(()=>['全部','常用',...new Set(visible.value.flatMap(p=>p.group.split(' · ')))])
 const cards=computed(()=>visible.value.filter(p=>

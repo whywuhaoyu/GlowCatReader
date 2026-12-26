@@ -434,12 +434,14 @@ def _linked_files(locator):
 
 def linked_usage(locators):
     """仅统计已确认引用的文件，不扫描目录中未入库的其他图片。"""
-    seen, roots, missing, total = set(), set(), set(), 0
+    seen, owners, missing, total = set(), {}, set(), 0
     for loc in locators:
         pathname = loc.get('path', '')
         if not isinstance(pathname, str):
             pathname = ''
-        roots.add(pathname)
+        key = loc['comic_id']
+        owners.setdefault(pathname,{})[key] = dict(path=pathname,id=key,comic_id=key,
+                                                   source_id=loc.get('source_id'),rating=loc.get('rating'))
         try:
             for file in _linked_files(loc):
                 stat = file.stat()
@@ -449,7 +451,8 @@ def linked_usage(locators):
                     total += stat.st_size
         except (ValueError, OSError, TypeError):
             missing.add(pathname)
-    return {'linked': len(roots), 'linked_bytes': None if missing else total, 'missing': sorted(missing)}
+    return {'linked': len(owners), 'linked_bytes': None if missing else total,
+            'missing': [owner for path in sorted(missing) for owner in owners[path].values()]}
 
 
 def _copy_key(locator):
@@ -512,8 +515,14 @@ def copy_locator(directory, locator, copies):
         raise ValueError('只有原位置引用的漫画需要复制')
     key = _copy_key(locator)
     if key not in copies:
-        _verify(locator)
-        copies[key] = _prepare_copy(directory, locator)
+        # 全库备份覆盖私密引用，普通区的报错不能带出目录名或文件名。
+        try:
+            _verify(locator)
+            copies[key] = _prepare_copy(directory, locator)
+        except ValueError:
+            raise ValueError('漫画原件缺失、已变化或无法读取，请核对原位置引用后再备份') from None
+        except OSError:
+            raise ValueError('无法复制漫画原件，请核对文件读写权限和磁盘空间') from None
     copied = copies[key]
     return dict(locator, kind='copy', path=copied['path'], format=copied['format'], sha256=copied['sha256'])
 

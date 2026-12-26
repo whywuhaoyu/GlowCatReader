@@ -12,7 +12,7 @@ async function test(){
     page.setDefaultTimeout(9000)
     const problems=[],sent=[]
     page.on('pageerror',e=>problems.push(e.message))
-    page.on('console',m=>{if(/Failed to resolve component: ArrowRight/.test(m.text()))problems.push('图标未解析')})
+    page.on('console',m=>{if(/Failed to resolve component: Arrow(?:Up)?Right/.test(m.text()))problems.push('图标未解析')})
     await page.route('**/*',route=>{
       const url=new URL(route.request().url())
       if(url.origin===origin||['data:','blob:'].includes(url.protocol))return route.continue()
@@ -78,11 +78,16 @@ async function test(){
     await page.keyboard.press('Escape')
     await click('设置')
     await page.getByLabel('窗口外观').selectOption('dark')
-    await click('阅读与来源')
-    const manage=page.getByRole('button',{name:'管理漫画',exact:true})
+    await click('书源与内容')
+    const manage=page.locator('.content-prefs').getByRole('button',{name:'来源中心',exact:true})
     await manage.waitFor()
     assert.equal(await manage.locator('svg[aria-hidden=true]').count(),1)
     await manage.press('Enter')
+    const comicCategory=page.getByRole('group',{name:'来源种类'}).getByRole('button',{name:'漫画',exact:true})
+    await comicCategory.click()
+    assert.equal(await comicCategory.getAttribute('aria-pressed'),'true')
+    await page.locator('.source-item').first().waitFor()
+    await page.locator('.folio-masthead').getByRole('button',{name:'漫画',exact:true}).press('Enter')
     await page.locator('.cm-main').waitFor()
     const {generation}=await (await page.request.get(origin+'/api/bootstrap')).json()
     const created=await page.request.post(origin+'/api/books/categories',{data:{generation,name:'临时分拣'}})
@@ -91,9 +96,9 @@ async function test(){
     const result=page.locator('.shelf-total')
     await result.filter({hasText:'2001 本'}).waitFor()
     const folderPanel=page.locator('#book-folders')
-    assert.equal(await page.locator('.novel-nav').count(),0,'书架中不重复展示找书导航')
+    assert.equal(await page.locator('.novel-nav,.discovery-page nav[aria-label="内容发现"]').count(),0,'书架中不重复展示找书导航')
     assert(!(await folderPanel.isVisible()),'日常浏览不常驻分类树')
-    for(const [scope,count] of [['在读',0],['想读',2001],['收藏',0],['已读',0],['全部',2001]]){
+    for(const [scope,count] of [['在读',0],['想读',2001],['收藏',0],['已读',0],['全部书籍',2001]]){
       await page.locator('.shelf-scopes').getByRole('button',{name:scope,exact:true}).click()
       await page.waitForFunction(n=>document.querySelector('.shelf-total')?.textContent?.trim()===n+' 本',count)
       assert.equal(await result.innerText(),count+' 本')
@@ -305,7 +310,8 @@ async function test(){
     const title='天光集',site='山海书院'
     const local=[
       {...books[0],title,format:'pdf',status:'reading',progress:100,chapter_count:1,state:{...books[0].state,page:1}},
-      {...books[1],title:'海边的手稿 · Paper Boat 03 '.repeat(7),author:'佚名'.repeat(35),progress:99.99},
+      {...books[1],title:'海边的手稿 · Paper Boat 03 '.repeat(7),author:'佚名'.repeat(35),progress:99.99,
+        status:'reading',last_opened_at:'2026-12-20T12:00:00',current_title:'归航'},
       {...books[2],title:'夜航',cover_url:'/api/test-missing-cover'}
     ]
     const remote={...books[3],id:'web-shelf-test',source_id:'ui-source',source_name:site,format:'web',
@@ -323,7 +329,7 @@ async function test(){
     await click('切换宫格')
     assert.equal(await row(local[0]).locator('.books-item-meta span:last-child').innerText(),'末页')
     assert.equal(await row(local[1]).locator('.books-item-meta span:last-child').innerText(),'>99%')
-    assert.equal(await row(local[1]).locator('.books-item-meta span:last-child').getAttribute('title'),'阅读进度 >99.9%')
+    assert.equal(await row(local[1]).locator('.books-item-meta span:last-child').getAttribute('title'),'归航 · 阅读进度 >99.9%')
     await row(local[2]).scrollIntoViewIfNeeded()
     await row(local[2]).locator('svg.diagram').waitFor()
     const shelfSearch=page.getByLabel('搜索书架'),organize=page.getByRole('button',{name:'整理书架',exact:true})

@@ -219,7 +219,6 @@
 .book-reader .book-reader-left .book-result-list > button mark{border-radius:0;background:var(--chosen);color:var(--ui-accent);box-shadow:inset 0 -1px currentColor}
 .book-reader .book-reader-left .book-result-list > button[aria-current] mark{background:var(--ui-line)}
 .book-reader .book-reader-left .book-chapter-list > button[aria-current]{border-radius:0;box-shadow:inset 3px 0 var(--ui-accent)}
-.book-reader .book-reader-left .book-side-entry.book-note-entry>button:first-child small:not(:empty){padding-left:9px;border-left:2px solid var(--ui-line)}
 @media(prefers-reduced-motion:no-preference){
   .book-nav-tabs button,.book-side-list button,.book-search-scope button{transition:color var(--folio-tap),background-color var(--folio-tap)}
 }
@@ -261,12 +260,79 @@
 .book-reader .book-side-heading .note-export:hover:not(:disabled){background:var(--chosen)}
 .book-reader .book-side-heading .note-export svg {width:14px;height:14px}
 .book-reader .book-reader-left .book-note-entry .book-note-source {color:var(--ui-accent);min-width:0}
-.book-reader .book-reader-left .book-side-entry.book-note-entry {align-items:start; padding-block:13px}
-.book-reader .book-reader-left .book-side-entry.book-note-entry > button:first-child strong {line-height:1.8; font-size:16px}
-.book-reader .book-reader-left .book-side-entry.book-note-entry > button:first-child small {line-height:1.7; font-size:13px}
 .book-reader .book-note-dialog header h2{font:650 20px/1.5 var(--ink-serif)}
 .book-note-dialog .book-note-source { margin-top:12px; }
 .book-reader .book-note-dialog blockquote {
   padding:12px 15px; border-left:2px solid var(--folio-rust);background:var(--ui-surface);
   color:var(--ui-ink); font:400 16px/1.85 var(--ink-serif,serif);
 }
+/* 摘录的正文、心得和出处各占一层。短窗仍可通过整栏滚动定位原文。 */
+.book-immersive .book-reader-main > .book-reader-left.book-notes-right {
+  left:auto;
+  right:var(--reader-outer);
+  border:0;
+  border-left:1px solid var(--ui-line);
+  background:color-mix(in srgb,var(--ui-control) 64%,var(--ui-surface));
+}
+.book-reader.reader-night .book-reader-main > .book-reader-left.book-notes-right {
+  background:color-mix(in srgb,var(--reader-ink) 7%,var(--reader-paper));
+}
+.book-reader .book-reader-left .book-side-list > .book-side-entry.book-note-entry {
+  position:relative;
+  display:block;
+  padding:14px 15px;
+  margin:10px 0;
+  border:1px solid color-mix(in srgb,var(--ui-line) 75%,transparent);
+  border-radius:6px;
+  background:var(--ui-control);
+}
+.book-reader .book-reader-left .book-side-list > .book-note-entry:focus-within {
+  border-color:var(--ui-accent);
+}
+.book-reader .book-reader-left .book-side-list > .book-note-entry > button:first-child {
+  display:block;
+  width:100%;
+  text-align:left;
+  padding:0;
+}
+.book-reader .book-reader-left .book-side-list > .book-note-entry > button:first-child strong {
+  display:-webkit-box;
+  -webkit-line-clamp:3;
+  -webkit-box-orient:vertical;
+  border-inline-start:2px solid color-mix(in srgb,var(--ui-accent) 67%,transparent);
+  padding-left:11px;
+  overflow:hidden;
+  color:color-mix(in srgb,var(--ui-ink) 76%,var(--ui-muted));
+  font:400 calc(14px * var(--font-scale,1))/1.68 var(--ink-serif);
+  white-space:pre-line;
+}
+.book-reader .book-reader-left .book-side-list > .book-note-entry > button:first-child small {
+  margin-top:9px;
+  padding:0;
+  border:0;
+  color:var(--ui-ink);
+  font-size:calc(14px * var(--font-scale,1));
+  line-height:1.68;
+  -webkit-line-clamp:4;
+}
+.book-reader .book-reader-left .book-side-entry.book-note-entry .book-note-source {
+  color:var(--ui-muted);margin-top:10px;padding-right:60px;min-height:20px;
+}
+.book-reader .book-reader-left .book-side-entry.book-note-entry > button:not(:first-child) {
+  position:absolute;
+  bottom:9px;
+  right:10px;
+  color:var(--ui-muted);
+}
+.book-reader .book-reader-left .book-side-entry.book-note-entry > button:nth-child(2){right:39px}
+.book-reader .book-reader-left .book-side-entry.book-note-entry > button:not(:first-child):hover { color:var(--ui-accent); }
+.book-reader.reader-night .book-selection-actions {
+  border-radius:6px;
+  background:color-mix(in srgb,var(--reader-paper) 89%,var(--reader-ink));
+  border-color:color-mix(in srgb,var(--reader-paper) 75%,var(--reader-ink));
+  box-shadow:0 2px 10px #0003;
+}
+.book-reader.reader-night .book-selection-actions button.book-quick-quote {
+  color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 10%,transparent);
+}
+.book-reader.reader-night .book-selection-actions button.book-quick-quote:hover:not(:disabled){background:var(--ui-hover)}

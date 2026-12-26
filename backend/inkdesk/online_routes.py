@@ -12,6 +12,8 @@ class Search(BaseModel):
     source: str
     query: str = Field(default='',max_length=160)
     page: int = Field(default=1,ge=1,le=1000)
+    purpose: Literal['', 'search', 'discovery', 'private', 'random'] = ''
+    category: str = Field(default='',max_length=60)
 
 
 class Item(BaseModel):
@@ -20,11 +22,17 @@ class Item(BaseModel):
     author: str = Field(default='',max_length=160)
     description: str = Field(default='',max_length=3000)
     cover_url: str = Field(default='',max_length=4096)
+    finished: bool | None = Field(default=None, strict=True)
+    rating: Literal['unknown', 'general', 'teen', 'adult'] = 'unknown'
 
 
 class Add(m.Write):
     source: str
     item: Item
+
+
+class Trial(Add):
+    chapter_id: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
 class Passage(BaseModel):
@@ -71,6 +79,8 @@ class Finish(m.Write):
 
 
 def register(app, store, comics):
+    from . import source_feeds
+    source_feeds.register(app, store)
     library = OnlineBooks(store)
     source_import.register(app, store)
     source_import.register(app, store, comic_network=comics)
@@ -78,12 +88,16 @@ def register(app, store, comics):
     book = base+'/{book_id}'
 
     @app.post('/api/novel-sources/search')
-    def novel_search(data: Search):
-        return library.search(data.source,data.query,data.page)
+    def novel_search(data: Search, response: Response):
+        return library.search(data.source,data.query,data.page,data.purpose,data.category,response.headers)
 
     @app.post('/api/novel-sources/detail')
     def novel_detail(data: Add):
         return library.add(data,preview=True)
+
+    @app.post('/api/novel-sources/trial')
+    def novel_trial(data: Trial):
+        return library.trial(data)
 
     @app.post(base+'/add')
     def add_online(data: Add):

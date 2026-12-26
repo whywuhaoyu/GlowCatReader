@@ -1,0 +1,74 @@
+/* 来源、设置和发现均在主窗右侧，页面标题、分区与筛选复用同一套尺寸。 */
+:root{--desk-size:14px;--page-gap:24px;--control-height:36px;--shelf-space:24px}
+:root[data-density=compact]{--page-gap:16px;--control-height:32px;--shelf-space:16px;--folio-bar:52px}
+:root[data-motion=reduce] *, :root[data-motion=reduce] *::before,:root[data-motion=reduce] *::after{
+  animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important
+}
+@media(prefers-reduced-motion:reduce){
+  :root *, :root *::before,:root *::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+}
+.ink-window :is(.desk-rail,.ui.panel,.ui.online-page,.books-space,.cm-space,.ui.harbor){font-size:var(--desk-size)}
+.ink-window .desk-rail .main-links button{font-size:calc(15px * var(--font-scale))}
+.ink-window .desk-rail .desk-foot button{font-size:var(--desk-size)}
+.ink-window .ui :is(input,select,button,textarea){font-size:inherit}
+.ui .top-tabs{display:flex;align-items:stretch;flex-wrap:wrap;gap:4px clamp(16px,2vw,30px);border-bottom:1px solid var(--ui-line)}
+.ui .top-tabs button{
+  border-radius:0;border:0;border-bottom:2px solid transparent;padding:10px 1px 11px;
+  background:none;color:var(--ui-muted);font-size:var(--desk-size);gap:7px;line-height:1.5
+}
+.ui .top-tabs button:enabled:hover{background:none;color:var(--ui-ink)}
+.ui .top-tabs button[aria-current=page],.ui .top-tabs button[aria-selected=true]{
+  color:var(--ui-accent);border-bottom-color:currentColor;font-weight:650
+}
+.ui .top-tabs svg{width:17px;height:17px;stroke-width:1.75}
+.ui .field-search{
+  display:flex;align-items:center;gap:9px;border:1px solid var(--ui-line);border-radius:6px;padding:0 10px;
+  width:clamp(192px,20vw,285px);min-width:0;background:var(--ui-control);color:var(--ui-muted)
+}
+.ui .field-search:focus-within{border-color:var(--ui-accent);box-shadow:0 0 0 2px var(--chosen)}
+.ui .field-search input,.ui .field-search input:focus{color:var(--ui-ink);height:var(--control-height);border:0;padding:0;background:transparent;box-shadow:none}
+.ui .field-search input::-webkit-search-cancel-button{display:none}
+.ui .field-search svg{width:17px;height:17px;flex-shrink:0}
+.ui .field-search .compact{padding:0;border:0;background:none}
+.ui input[role=switch][type=checkbox]{
+  cursor:pointer;appearance:none;width:37px;height:22px;padding:2px;border-radius:20px;
+  background:color-mix(in srgb,var(--ui-muted) 50%,var(--ui-control));border:0;display:inline-flex;align-items:center
+}
+.ui input[role=switch][type=checkbox]::after{content:'';width:18px;height:18px;background:#fff;border-radius:50%;transition:transform var(--folio-move)}
+.ui input[role=switch][type=checkbox]:checked{background:var(--ui-accent)}
+.ui input[role=switch][type=checkbox]:checked::after{transform:translateX(15px);background:var(--ui-on-accent)}
+.ui input[role=switch][type=checkbox]:focus-visible{outline:2px solid var(--ui-focus);outline-offset:3px}
+.ui input[role=switch][type=checkbox]:disabled{opacity:.45;cursor:default}
+.ui .harbor-error{color:var(--danger);overflow-wrap:anywhere}
+.ui .harbor-muted{color:var(--ui-muted);font-size:calc(13px * var(--font-scale))}
+.ui .harbor-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.ui .harbor-primary{font:600 26px/1.42 var(--ink-serif)}
+.ui .harbor-empty{display:grid;gap:12px;justify-items:center;text-align:center;align-content:center;min-height:210px;padding:30px 18px;max-width:52em;margin:auto}
+.ui .harbor-empty h2{font:600 21px/1.5 var(--ink-serif)}
+.ui .harbor-empty p{color:var(--ui-muted);line-height:1.8;max-width:35em}
+.ui .harbor-empty>svg{width:32px;height:32px;stroke-width:1.4;color:var(--ui-accent)}
+.ui .harbor-empty .harbor-actions{justify-content:center}
+@media(max-width:1179px){
+  .ink-window .desk-rail :is(.main-links,.desk-foot) button{font-size:clamp(11px,calc(12px * var(--font-scale)),13px)}
+}
+
+/* 提升到顶层的原生对话框不保留系统黑边，只由内页定义描边。 */
+dialog.ui:is(.group-editor,.scope-picker,.find-compare,.find-sample,.novel-trial,.work-privacy),
+.source-center dialog.ui,.preferences dialog.ui{
+  background:transparent;color:var(--ui-ink);padding:0;border:none;border-radius:10px;max-height:94vh;overflow:hidden;
+  box-shadow:0 14px 60px #101b1933;font:400 var(--desk-size)/1.5 var(--font-ui)
+}
+dialog.ui:is(.group-editor,.scope-picker,.find-compare,.find-sample,.novel-trial,.work-privacy)::backdrop,
+.source-center dialog.ui::backdrop,.preferences dialog.ui::backdrop{background:var(--folio-scrim)}
+dialog.ui:is(.group-editor,.scope-picker,.find-compare,.find-sample,.novel-trial,.work-privacy)>.sheet,
+.source-center dialog.ui>.sheet,.preferences dialog.ui>.sheet{width:100%;box-shadow:none;border-radius:10px}
+.ui .sheet>.sheet-top h2{overflow-wrap:anywhere}
+.private-toggle[aria-pressed=true]{color:var(--ui-accent);background:var(--chosen)}
+.private-shelf-note{
+  display:flex;flex:none;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:0 var(--folio-gutter);
+  font:400 calc(13px * var(--font-scale))/1.65 var(--font-ui);color:var(--ui-muted)
+}
+.private-shelf-note button{
+  color:var(--ui-accent);font:inherit;background:transparent;border:none;padding:5px 2px;cursor:pointer
+}
+.private-shelf-note button:hover{text-decoration:underline;text-underline-offset:3px}

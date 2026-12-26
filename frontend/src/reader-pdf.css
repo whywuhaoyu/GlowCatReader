@@ -1,5 +1,5 @@
-/* PDF 固定版式。宽窗将显示操作放在书名栏右侧，缩略图、翻页与缩放靠左连续排列。 */
-.book-reader.reader-pdf { --pdf-rail:clamp(112px,10vw,144px); }
+/* PDF 固定版式。宽窗共用一行，窄窗和展开查找时保留完整工具区。 */
+.book-reader.reader-pdf { --pdf-rail:clamp(118px,min(16.8vw,24vh),218px); }
 .book-reader.reader-pdf .book-reader-toolbar {
   min-height:48px;
   flex-wrap:nowrap;
@@ -68,7 +68,7 @@
   --pdf-desk:#111715;
   --pdf-shadow:0 0 0 1px #b6d1c421,0 6px 20px #0004;
 }
-.pdf-reader .pdf-toolbar,.pdf-reader .pdf-hint {
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar,:is(.pdf-reader,.book-pdf-dock) .pdf-column-bar,:is(.pdf-reader,.book-pdf-dock) .pdf-hint {
   display:flex;
   flex:none;
   align-items:center;
@@ -80,12 +80,16 @@
   font-size:calc(13px * var(--font-scale,1));
   font-variant-numeric:tabular-nums;
 }
-.pdf-reader .pdf-toolbar { flex-wrap:wrap; }
-:is(.pdf-reader,.book-pdf-view) .pdf-tool-group { display:flex; align-items:center; gap:3px; }
-.pdf-reader .pdf-scaling { border-inline-start:1px solid var(--ui-line); padding-inline-start:12px; }
-.pdf-reader .pdf-view-tools { margin-inline-start:auto; }
-:is(.pdf-reader,.book-pdf-view) .pdf-toolbar-divider { height:16px; border-inline-start:1px solid var(--ui-line); margin-inline:6px; }
-:is(.pdf-reader,.book-pdf-view) :is(.pdf-tool-group,.pdf-search,.pdf-hint,.pdf-directory) button {
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar,:is(.pdf-reader,.book-pdf-dock) .pdf-column-bar { flex-wrap:wrap; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-column-bar { min-height:36px; padding-block:2px; color:var(--ui-muted); }
+:is(.pdf-reader,.book-pdf-dock) .pdf-column-bar .pdf-tool-group > span { margin-inline-end:5px; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-column-bar .pdf-tool-group:last-child { margin-inline-start:auto; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-column-bar button.icon svg { width:16px; height:16px; }
+:is(.pdf-reader,.book-pdf-view,.book-pdf-dock) .pdf-tool-group { display:flex; align-items:center; gap:3px; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-scaling { border-inline-start:1px solid var(--ui-line); padding-inline-start:12px; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-view-tools { margin-inline-start:auto; }
+:is(.pdf-reader,.book-pdf-view,.book-pdf-dock) .pdf-toolbar-divider { height:16px; border-inline-start:1px solid var(--ui-line); margin-inline:6px; }
+:is(.pdf-reader,.book-pdf-view,.book-pdf-dock) :is(.pdf-tool-group,.pdf-search,.pdf-hint,.pdf-directory) button {
   display:inline-flex;
   justify-content:center;
   align-items:center;
@@ -100,22 +104,22 @@
   border-radius:4px;
   font-size:inherit;
 }
-.pdf-reader :is(.pdf-toolbar,.pdf-hint,.pdf-directory) button.icon { width:32px; padding:6px; }
-:is(.pdf-reader,.book-pdf-view) :is(.pdf-tool-group,.pdf-search,.pdf-hint,.pdf-directory) button:enabled:hover {
+:is(.pdf-reader,.book-pdf-dock) :is(.pdf-toolbar,.pdf-hint,.pdf-directory) button.icon { width:32px; padding:6px; }
+:is(.pdf-reader,.book-pdf-view,.book-pdf-dock) :is(.pdf-tool-group,.pdf-search,.pdf-hint,.pdf-directory) button:enabled:hover {
   color:var(--ui-accent); background:var(--ui-hover);
 }
-:is(.pdf-reader,.book-pdf-view) .pdf-tool-group button[aria-pressed=true],
-:is(.pdf-reader,.book-pdf-view) .pdf-tool-group button[aria-pressed=true]:hover {
+:is(.pdf-reader,.book-pdf-view,.book-pdf-dock) .pdf-tool-group button[aria-pressed=true],
+:is(.pdf-reader,.book-pdf-view,.book-pdf-dock) .pdf-tool-group button[aria-pressed=true]:hover {
   color:var(--ui-accent); background:var(--chosen); font-weight:600;
 }
-:is(.pdf-reader,.book-pdf-view) .pdf-tool-group button:is(.pdf-thumb-toggle,.pdf-search-toggle)[aria-pressed=true] {
+:is(.pdf-reader,.book-pdf-view,.book-pdf-dock) .pdf-tool-group button:is(.pdf-thumb-toggle,.pdf-search-toggle)[aria-pressed=true] {
   color:var(--ui-on-accent); background:var(--ui-accent);
 }
-:is(.pdf-reader,.book-pdf-view) :is(.pdf-toolbar,.pdf-hint,.pdf-directory,.pdf-view-tools) svg {
+:is(.pdf-reader,.book-pdf-view,.book-pdf-dock) :is(.pdf-toolbar,.pdf-hint,.pdf-directory,.pdf-view-tools) svg {
   flex:none; width:16px; height:16px; stroke-width:1.8;
 }
-.pdf-reader .pdf-toolbar .pdf-page-input,
-.pdf-reader .pdf-toolbar .pdf-scaling .pdf-zoom {
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-page-input,
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-scaling .pdf-zoom {
   display:inline-flex;
   flex:none;
   align-items:center;
@@ -124,8 +128,8 @@
   gap:7px;
   white-space:nowrap;
 }
-.pdf-reader .pdf-toolbar .pdf-page-input input,
-.pdf-reader .pdf-toolbar .pdf-scaling .pdf-zoom {
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-page-input input,
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-scaling .pdf-zoom {
   height:30px;
   border:1px solid transparent;
   border-radius:3px;
@@ -133,22 +137,22 @@
   color:var(--ui-ink);
   font-weight:600;
 }
-.pdf-reader .pdf-toolbar .pdf-scaling .pdf-zoom:hover,
-.pdf-reader .pdf-toolbar .pdf-page-input input:hover { border-color:var(--ui-line); background:var(--ui-control); }
-.pdf-reader .pdf-toolbar .pdf-scaling .pdf-zoom { width:60px; gap:1px; padding-inline:4px 8px; }
-.pdf-reader .pdf-toolbar input[type=number] { appearance:textfield; text-align:center; width:44px; padding:3px 4px; font:inherit; }
-.pdf-reader .pdf-toolbar input::-webkit-inner-spin-button { appearance:none; }
-.pdf-reader .pdf-toolbar .pdf-zoom input {
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-scaling .pdf-zoom:hover,
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-page-input input:hover { border-color:var(--ui-line); background:var(--ui-control); }
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-scaling .pdf-zoom { width:60px; gap:1px; padding-inline:4px 8px; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar input[type=number] { appearance:textfield; text-align:center; width:44px; padding:3px 4px; font:inherit; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar input::-webkit-inner-spin-button { appearance:none; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-zoom input {
   flex:1 1 0; min-width:0; width:0; padding:0; height:auto; text-align:right; font:inherit; box-shadow:none; border:0; background:none;
 }
-.pdf-reader .pdf-toolbar .pdf-scaling .pdf-zoom:focus-within,.pdf-reader .pdf-toolbar .pdf-page-input input:focus {
+:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-scaling .pdf-zoom:focus-within,:is(.pdf-reader,.book-pdf-dock) .pdf-toolbar .pdf-page-input input:focus {
   background:var(--ui-control); border-color:var(--ui-accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--ui-accent) 16%,transparent);
 }
-.pdf-reader .pdf-rendering,.pdf-reader .pdf-no-text {
+:is(.pdf-reader,.book-pdf-dock) .pdf-rendering,:is(.pdf-reader,.book-pdf-dock) .pdf-no-text {
   display:flex; align-items:center; gap:5px; padding-inline:3px;
   color:var(--ui-muted); font-size:calc(12px * var(--font-scale,1)); white-space:nowrap;
 }
-.pdf-reader .pdf-rendering svg,.pdf-reader .spin { animation:pdf-spin 1s linear infinite; }
+:is(.pdf-reader,.book-pdf-dock) .pdf-rendering svg,:is(.pdf-reader,.book-pdf-dock) .spin { animation:pdf-spin 1s linear infinite; }
 /* 宽窗让查找框占用工具栏右侧留白，侧栏打开或窗口变窄时整行下移，始终告知正文真实可用高度。 */
 .pdf-reader .pdf-search {
   display:flex; align-items:center; justify-content:flex-end;
@@ -217,6 +221,7 @@
   .pdf-reader .pdf-search-field { flex:0 1 370px; }
 }
 @container pdf-reader (max-width:960px) {
+  .pdf-reader .pdf-toolbar .pdf-split > span { display:none; }
   .pdf-reader .pdf-toolbar .pdf-tool-group { gap:2px; }
   .pdf-reader .pdf-toolbar .pdf-toolbar-divider { margin-inline:4px; }
   .pdf-reader .pdf-toolbar button:not(.icon) { padding-inline:7px; }
@@ -236,6 +241,8 @@
   .pdf-reader .pdf-search-field { flex:1; }
 }
 @container pdf-reader (max-width:480px) {
+  .pdf-reader .pdf-column-bar { gap:4px 8px; padding-inline:6px; }
+  .pdf-reader .pdf-column-bar .pdf-tool-group button { padding-inline:4px; }
   .pdf-reader .pdf-toolbar { justify-content:space-between; }
   .pdf-reader .pdf-toolbar .pdf-view-tools { margin-inline-start:0; }
   .pdf-reader .pdf-toolbar:not(.pdf-compact-bar) .pdf-scaling { order:1; flex:1 0 100%; justify-content:center; }
@@ -250,4 +257,35 @@
   .pdf-reader .pdf-rendering svg,.pdf-reader .spin { animation:none; }
   .pdf-reader .pdf-canvas,.pdf-reader .pdf-miniature canvas,
   :is(.pdf-reader,.book-pdf-view) :is(button,input) { transition:none; }
+}
+.book-pdf-dock:not(:has(.pdf-toolbar)) { display:none; }
+.book-reader.reader-pdf .book-pdf-dock {
+  margin-inline:auto;
+  flex:none;
+}
+.book-reader.reader-pdf .book-pdf-dock .pdf-toolbar {
+  padding:0;
+  min-height:34px;
+  gap:9px;
+  flex-wrap:nowrap;
+  border:0;
+  background:transparent;
+}
+.book-reader.reader-pdf .book-pdf-dock .pdf-tool-group { gap:2px; }
+.book-reader.reader-pdf .book-pdf-dock .pdf-scaling { padding-inline-start:8px; }
+.book-reader.reader-pdf .book-pdf-dock .pdf-page-input { background:var(--ui-surface);border-radius:4px;padding-right:6px; }
+.book-reader.reader-pdf .book-pdf-dock :is(.pdf-fit,.pdf-fit-width) svg,
+.book-reader.reader-pdf .book-pdf-dock :is(.pdf-split,.pdf-no-text) span { display:none; }
+.book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) { gap:8px;min-height:52px; }
+.book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-window-tools { margin-left:0; }
+.book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-reader-identity {
+  flex:1 1 200px;min-width:0;
+}
+.book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-reader-identity > .books-muted,
+.book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-travel span { display:none; }
+.book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-quick-nav { margin-inline-start:auto; }
+@media(max-width:1560px) {
+  .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) :is(.book-quick-nav,.book-window-tools,.book-reader-identity) .book-tool span,
+  .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .pdf-view-tools button span { display:none; }
+  .book-reader.reader-pdf .book-pdf-dock .pdf-thumb-toggle span { display:none; }
 }
