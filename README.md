@@ -1,144 +1,126 @@
 <div align="center">
 
-<img src="desktop/loading/icon.svg" width="68" alt="" />
+<img src="desktop/loading/icon.svg" width="64" alt="" />
 
-# 光猫阅读 GlowCat Reader
+# 光猫阅读 GlowCat&nbsp;Reader
 
-**把想读的书、在追的漫画和自己写的故事收在一处**
+**在 Windows 上读书、追漫画，也写自己的故事。**
 
-Windows 桌面 · 本地书架 · 官方平台 · 自定义书源 · 漫画离线 · 原创写作
+[![Windows CI](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml/badge.svg)](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml)
+[![正式版 v0.2.4](https://img.shields.io/badge/Release-v0.2.4-246354?style=flat-square)](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.4)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-396794?style=flat-square)](#安装与升级)
+[![MIT 许可](https://img.shields.io/badge/License-MIT-815f36?style=flat-square)](LICENSE)
 
-[![CI](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml/badge.svg)](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml)
-[![当前版本](https://img.shields.io/badge/version-v0.2.4-5d6b57?style=flat-square&labelColor=252a25)](docs/releases/v0.2.4.md)
-[![平台](https://img.shields.io/badge/platform-Windows%20x64-396794?style=flat-square&labelColor=252a25)](BUILD.md)
-[![下载](https://img.shields.io/github/downloads/whywuhaoyu/GlowCatReader/total?label=downloads&style=flat-square&labelColor=252a25&color=6c5b7b)](https://github.com/whywuhaoyu/GlowCatReader/releases)
-[![许可](https://img.shields.io/badge/license-MIT-815f36?style=flat-square&labelColor=252a25)](LICENSE)
+**[下载安装版](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-windows-x64-setup.exe)**　·　**[下载便携版](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-windows-x64.zip)**　·　[安装与升级](#安装与升级)
 
-[下载与安装](#下载与安装) · [书架](#按你习惯的方式找书) · [网络阅读](#在官网和光猫之间选择) · [小说阅读](#安静地读一本书) · [漫画](#在本机读漫画) · [原创写作](#从灵感写到成稿) · [使用说明](docs/使用说明.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/whywuhaoyu/GlowCatReader/issues)
+[使用指南](docs/使用说明.md) · [来源速查](docs/内置来源速查.md) · [全部文档](docs/README.md) · [新版变化](docs/releases/v0.2.4.md)
 
-<br />
-
-<img src="docs/assets/hero-showcase.png" alt="光猫阅读最近页，从雾港来信第七章接着读，或回到最近写的故事" width="100%" />
-
-<sub>原项目名为 InkDesk。v0.2.0 起使用 GlowCat Reader，保留原书库、偏好和备份兼容性。</sub>
+![光猫阅读最近页，继续读《雾港来信》第七章，回看最近读过的书和漫画](docs/assets/v024/recent.png)
 
 </div>
 
----
+昨天读到《雾港来信》第七章，今天打开「最近」，点「继续阅读」就能回到那一段。漫画会记住看到的那一话和图页，写到一半的作品也能从上次的章节继续。
 
-> [v0.2.4](docs/releases/v0.2.4.md) 新增独立来源中心、来源组合、五种发现页陈列和封面工坊。下方演示图来自 v0.2.3。新版操作见[从哪里开始](docs/使用说明.md#从哪里开始)。
+**第一次打开是空书库。** 本地阅读和手工写作无需账号或模型。上图使用项目自带的演示数据，你的书、笔记和文稿保存在本机。
 
-## 一打开就能接着读
+## 第一次用光猫
 
-上次读到《雾港来信》第 7 章，书里那封信还没拆开。打开光猫阅读，点「继续阅读」，就回到离开时的位置。最近看过的漫画、正在写的作品也在旁边。
+- **导入自己的书**　把 TXT、EPUB、PDF 拖进「书架」。图片目录、CBZ、ZIP 和漫画 PDF 从「漫画」导入。[支持的格式](docs/漫画格式.md#本地文件)
+- **试读小说**　在「来源中心」搜「简思阅」，点名称，选择「启用来源 → 浏览作品」。搜「四大名著」，打开《三国演义》。
+- **找一部漫画**　启用「食品有意思 · 原创科普漫画」，在「发现漫画」搜《看清食品谣言》，先试读一话。[漫画来源](docs/内置来源速查.md#按话漫画)
+- **回到原站书架**　在「发现」选小说或漫画，再点「官方平台」，用原账号继续读。[查找官网](docs/官网入口.md)
+- **写第一章**　在「写作 → 新建作品」填标题，新建章节就能写。人物和大纲可以稍后补。[保存和找回旧稿](docs/作品历史.md)
 
-第一次打开是空书架。可以从一份本地 TXT 开始，或直接新建作品。截图使用本项目的虚构小说、书封和示例漫画，不会写入你的书库。
+## 先选来源，再找作品
 
-## 按你习惯的方式找书
+在「来源中心」看一个来源支持什么，在「发现」里搜书、比较版本或试读。可以按语言、题材和离线能力筛选，只启用自己会用的几个。
 
-记得封面，忘了书名？切到「纯封面」，每行摆几本由你定。想从一堆长书名里找出正在读的那本，切到「列表」看章节，或用「表格」对照作者、分类和进度。切换视图时，书架会尽量留住你刚看到的那本书。
+| 来源中心 · 已启用的来源 | 发现 · 在选定范围内找书 |
+| :---: | :---: |
+| [![已启用的六个小说和漫画来源](docs/assets/v024/sources.png)](docs/assets/v024/sources.png) | [![古典小说与散文组合下的书目、筛选和分页](docs/assets/v024/discover.png)](docs/assets/v024/discover.png) |
 
-![在同一批书中切换宫格、纯封面、列表和表格，再按分组找书](docs/assets/shelf.gif)
+### 书名能搜到，能不能直接读或离线看？
 
-查看原图　[宫格](docs/assets/bookshelf.png) · [纯封面](docs/assets/shelf-covers.png) · [列表](docs/assets/shelf-list.png) · [表格](docs/assets/shelf-table.png)
+v0.2.4 有 **85 个作品来源**，另列 **236 个官网入口**。点来源名称可看到检索范围、阅读方式和离线条件。
 
-《雾港来信》可以放在「短篇小说」分类，同时加入「周末慢读」和「海边故事」两个分组。把封面拖到侧栏就能整理，选错了可以撤销。[整理和筛选书架](docs/使用说明.md#筛选书籍和漫画)
+| 类型 | 怎么找 | 在哪里读 | 离线能力 |
+| --- | --- | --- | --- |
+| [42 个小说来源](docs/内置来源速查.md#小说) | 1 个站内检索，28 个目录筛选，13 个固定书目 | 光猫小说阅读器 | 22 个支持分章保存 |
+| [32 个按话漫画来源](docs/内置来源速查.md#按话漫画) | 1 个站内检索，14 个目录筛选，17 个固定书目 | 光猫漫画阅读器 | 18 个支持分话保存 |
+| [11 个纯整卷来源](docs/内置来源速查.md#完整文件) | 选作品、版本和卷册 | 下载并确认入架后阅读 | 保存整卷文件 |
+| [146 个小说官网、90 个漫画官网](docs/官网入口.md) | 使用原站的搜索和账号 | 内嵌标签或系统浏览器 | 依平台规则，光猫不提取正文或图页 |
 
-## 在官网和光猫之间选择
+内置直读来源中，**LiberShelf** 和 **islieb** 可以向原站提交关键词。其他来源在取得的目录或固定选集内匹配。维基共享资源既能按话读，也能整卷下载，表里只计入按话漫画一次。可用性和授权可能变化，详见[小说核验记录](docs/小说来源核验.md)和[漫画核验记录](docs/漫画来源核验.md)。
 
-新书库从「来源中心」按需启用。打开「发现」搜索书名、作者或逛书店。常看的十几个站可以组成一个搜索范围。小说与漫画分别设默认，临时改选不会修改默认值。多个来源失败时，已返回的结果仍可阅读。
+### 给通勤和周末各留一组来源
 
-**想用光猫的排版**　内置 [42 个小说来源](docs/小说来源核验.md)，包括中文古典小说、近现代作品、独立作者自刊及多语书目。书目筛选和向原站检索的范围不同。按版本分别保存进度、书签和笔记。先试读，再决定是否入架。只有标注可离线的来源才能保存章节。
+在「我的组合」建一组「古典小说与散文」作为小说默认，再建一组「漫画小馆」给漫画。常用来源可以同时加入「通勤书单」。发现页临时换组不会改掉默认设置，重叠的成员在同一次查询中只查一次。
 
-**已经在平台追书**　从「发现 → 官方平台」或「来源中心」选择网站。146 个小说入口和 90 个漫画入口分别在内嵌标签或系统浏览器中打开。登录、书架、付费以及阅读进度仍由原站管理。官网入口不计入光猫可直读来源。
+[![三个组合分别显示成员、可查来源和默认范围](docs/assets/v024/groups.png)](docs/使用说明.md#让小说和漫画使用不同的来源)
 
-[内置来源速查](docs/内置来源速查.md) · [官网入口](docs/官网入口.md) · [网络阅读和规则示例](docs/网络阅读.md) · [账号、联网与隐私](docs/数据与隐私.md)
+- **逛书和试读**　切换五种陈列，翻页、筛选、比较同书版本。返回时保留本次浏览位置，某个来源超时可以单独重试。
+- **追更和离线**　追更检查新章节，下载另行管理。出门前在「下载管理」核对完成状态，打开「仅本地阅读」试读。整卷下载后还需[确认入架](docs/网络阅读.md#整卷下载)。
+- **使用自己的来源**　可[预览并导入静态规则](docs/网络阅读.md#导入示例)、[订阅公开规则](docs/网络阅读.md#订阅规则)，或连接自己的 [OPDS、WebDAV 书库](docs/漫画格式.md#连接私人书库)。采用订阅更新前可以先看差异。
 
-## 安静地读一本书
+## 让书架看起来像自己的
 
-![从最近阅读打开小说，查阅目录，试用护眼和黑夜主题](docs/assets/reader.gif)
+记得封面就用宫格或纯封面，核对长书名、作者和进度时切到列表或表格。同一本书可以加入多个分组。按 **Ctrl + K** 搜索藏书，也可从书架找回书签、摘录和笔记。
 
-- **打开和整理**　导入 TXT、EPUB 或 PDF。按分类收书，用搜索找书，需要时可以从回收站还原。
-- **阅读**　正文按版芯居中排布。把鼠标移到窗口边缘唤出工具，切换章节、翻页或连续滚动。
-- **排版**　调整字体、字号、行距、段距、页边留白和亮度。可以只改当前这本，也可以让它跟随全局设置。
-- **再读**　把当前位置加入书签，选中文字保留摘录，收集的段落可导出为 Markdown。PDF 使用独立的页面、缩放和文本选择工具。
+| 我的书架 | 封面工坊 |
+| :---: | :---: |
+| [![同一书架里的十二本虚构图书与各自进度](docs/assets/v024/shelf.png)](docs/assets/v024/shelf.png) | [![为雾港来信挑选装帧系列和颜色](docs/assets/v024/workshop.png)](docs/assets/v024/workshop.png) |
 
-| 浅色书页 | 黑夜书页 |
-| --- | --- |
-| [![第七章 灯塔，浅色阅读](docs/assets/novel.png)](docs/assets/novel.png) | [![第七章 灯塔，黑夜阅读](docs/assets/night.png)](docs/assets/night.png) |
+缺少封面时，光猫会用书名、作者和卷号排出书封。30 个装帧系列可以设为默认，也可以只为一本书[比较六款设计](docs/使用说明.md#调整无封面书籍)。已有图片可以保留，批量选款前会提示哪些书受影响。
 
-左侧的书页竖线和右侧双线与「排版 → 主题 → 书页阴影」联动。喜欢平整背景时可以主动关掉。
+## 从读到写
 
-## 在本机读漫画
+| 小说与 PDF | 漫画 |
+| :---: | :---: |
+| [![雾港来信的第七章灯塔，带目录、搜索、书签和排版工具](docs/assets/v024/reading.png)](docs/assets/v024/reading.png) | [![示例漫画归岸中的黑白灯塔和海浪](docs/assets/v024/comic.png)](docs/assets/v024/comic.png) |
 
-![阅读原创示例归岸，放大灯塔、恢复缩放并打开阅读设置](docs/assets/comic.gif)
+**读书**　文字书支持连续滚动和翻页，字体、行距和版心可按书调整。用书签记住位置，选中文字做摘录，再从「摘录与笔记」把本书全部已保存的摘录导出为 Markdown。PDF 可查找文字、缩放、反色和按页定位。[阅读与排版](docs/使用说明.md#读一本书)
 
-图片目录和漫画压缩包可以保留原位置，或复制入库。单页、双页、连续和长条布局适合不同作品。大图可以放大查看局部，再回到整页。
+**看漫画**　单页、双页、连续和长条布局适合不同画面。放大看细节，按 Ctrl + G 跳页。原站换图、撤下章节时，可以核对旧书签和已有的离线副本。[漫画续读](docs/使用说明.md#找到上次读到的那一话)
 
-「发现 → 发现漫画」支持 [32 个直读和 11 个纯整卷来源](docs/漫画来源核验.md)，另可从官方平台进入原站。可从崩坏3 官方漫画、創意漫畫大亂鬥、简繁中文译站、中文历史漫画、日文馆藏和连载中找作品。要收整卷，先核对授权和文件大小，下载后预览页序再入架。[查看可用来源和下载格式](docs/网络阅读.md#漫画从哪里找)
+**写作**　建一章，写正文，按 Ctrl + S 保存。找回旧稿时先预览，放进编辑器核对后再保存。导出 TXT 或 Markdown 只取已保存的正文。可选的[写作助手](docs/写作助手.md)把建议留在候选区。
 
-![整卷下载专区，列出格式、原站和可选卷册](docs/assets/comic-volumes.png)
+[![写作编辑器，左侧是章节目录，右侧继续写第三章《归途》](docs/assets/v024/editor.png)](docs/作品历史.md)
 
-**联网由你打开。** 需要追更时，再添加有权使用的来源并启用。订阅检查和下载分别管理。出门前先确认要读的章节已经下载完成。
+## 安装与升级
 
-[查看漫画原图](docs/assets/comic-view.png) · [格式和来源配置](docs/漫画格式.md) · [离线文件怎样备份](docs/离线备份.md)
+需要 **Windows x64** 和 Microsoft Edge WebView2 Runtime。发行包已包含本机服务，无需另装 Python、Node.js 或 Rust。
 
-## 从灵感写到成稿
+| 选择 | 首次使用 | 升级 |
+| --- | --- | --- |
+| [安装版 EXE](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-windows-x64-setup.exe) | 运行安装程序，从开始菜单打开「光猫阅读」 | 先备份并退出旧版。核对原安装目录，原位更新会保留 `inkdesk.env` |
+| [便携版 ZIP](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-windows-x64.zip) | 完整解压，保留 `backend` 和 `third-party`，运行 `GlowCatReader.exe` | 解压到新目录。使用自定义数据路径时，首次启动前复制原有 `inkdesk.env` |
 
-建一部作品，先写下人物和大纲，再按章推进。打开正文时可以一边写，一边看设定。切回作品列表，下一次还能从上次编辑的章节接着写。
+**升级前**，在「设置 → 数据与备份」创建备份。引用原位置的漫画请另存原件，或勾选「备份中也包含引用原位置的漫画」。安装包和便携包默认都使用本机书库，避免同时打开同一份数据。
 
-![保存一段正文，打开历史，把旧版本放回编辑器，确认后再导出](docs/assets/writing.gif)
+<details>
+<summary>核对下载文件和版本</summary>
 
-| 作品目录 | 正文章节 |
-| --- | --- |
-| [![作品与最近的章节](docs/assets/works.png)](docs/assets/works.png) | [![目录、编辑区和参考栏](docs/assets/chapters.png)](docs/assets/chapters.png) |
-
-正文保留[可预览的历史版本](docs/assets/history.png)。恢复时先放入编辑器，核对后再保存。想留一份通用格式的作品，可以导出 TXT 或 Markdown。
-
-用不上模型时，所有手工阅读和写作功能都可以独立使用。开启助手后，候选文字和正式正文仍然分开。详见[作品历史与导出](docs/作品历史.md)和[写作助手](docs/写作助手.md)。
-
-## 数据在本机
-
-在「设置 → 数据与备份」[创建备份](docs/assets/backup.png)。备份包含托管文件、已下载的小说章节和离线漫画页。引用原位置的漫画需要另存原件，或在创建时勾选一并备份。恢复前可以核对文件数量和离线页数。
-
-[数据与隐私](docs/数据与隐私.md) · [迁移与恢复](docs/迁移与恢复.md)
-
-## 下载与安装
-
-下列步骤针对已发布版。请勿用体验文件覆盖现有安装。
-
-1. 打开 [v0.2.4 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.4)，选择 [Windows x64 安装程序](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-windows-x64-setup.exe) 或 [Windows x64 便携包](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-windows-x64.zip) 和同版本的 [SHA-256 校验文件](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-SHA256SUMS.txt)。
-2. 在 PowerShell 中执行下方命令，与校验文件中同名文件的 SHA-256 比对。使用便携包时改用 ZIP 文件名。
-3. 运行安装程序后从开始菜单打开「光猫阅读」。使用便携包时，把压缩包完整解压到新目录，保留 `backend` 和 `third-party`。启动 `GlowCatReader.exe`，程序会自动启动本机服务。
+当前 Windows 包未签名。从 [v0.2.4 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.4) 下载程序和 [SHA256SUMS.txt](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-SHA256SUMS.txt)。在下载目录打开 PowerShell，运行与你下载的文件对应的一行，对照校验文件中同名文件的 SHA-256。
 
 ```powershell
 Get-FileHash .\GlowCatReader-v0.2.4-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\GlowCatReader-v0.2.4-windows-x64.zip -Algorithm SHA256
 ```
 
-需要 Windows x64 和 Microsoft Edge WebView2 Runtime。发布包无需另装 Python、Node.js 或 Rust。当前 Windows 包未签名。升级前请在「设置 → 数据与备份」创建备份，另存引用原位置的漫画或勾选包含原件，然后正常退出旧版。
+启动后在「设置 → 关于」查看版本号。逐个安装文件的摘要见[发行清单](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.4/GlowCatReader-v0.2.4-manifest.json)。
 
-安装程序会从开始菜单或任务栏的「光猫阅读」快捷方式识别原目录，原位更新会保留 `inkdesk.env`。找不到原快捷方式时请自行核对安装目录。便携包请解压到新目录，并在首次打开前复制原有 `inkdesk.env`。详见[升级说明](docs/releases/v0.2.4.md)。
+</details>
 
-新库默认不启用网络来源、追更和模型。示例书库可按[构建说明](BUILD.md)在单独目录生成。
+### 书库与隐私
 
-## 从源码构建
+- **数据位置**　默认保存在 `%LOCALAPPDATA%\InkDesk`。光猫阅读原名 InkDesk，沿用原数据目录。实际位置以「设置 → 数据与备份 → 打开数据目录」为准。
+- **联网范围**　新库默认不开启直读来源、定时追更和模型。打开官网、检测来源或查询作品会连接相应站点。仅本地阅读会暂停来源请求，助手单独控制。[数据与隐私](docs/数据与隐私.md)
+- **换机恢复**　先核对备份预览。恢复会切换整套书库，无法合并后续进度和新稿件。请先保留目标库中已有的修改。[离线备份](docs/离线备份.md) · [迁移与恢复](docs/迁移与恢复.md)
 
-使用 PowerShell 7、Python 3.12 x64、Node.js 22 和 Rust MSVC 工具链。
+## 构建与贡献
 
-```powershell
-git clone https://github.com/whywuhaoyu/GlowCatReader.git
-Set-Location GlowCatReader
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
-pwsh -NoProfile -File scripts/build.ps1 -Python .\.venv\Scripts\python.exe
-```
+桌面窗口使用 Tauri 和 Rust，界面使用 Vue 与 TypeScript，本机服务使用 Python、FastAPI 和 SQLite。可从[构建说明](BUILD.md)开始，用仓库自带的示例库运行。另见[架构说明](docs/架构说明.md)、[贡献指南](CONTRIBUTING.md)与[更新记录](CHANGELOG.md)。
 
-最后一行的 `PACKAGE=` 给出便携目录。[构建说明](BUILD.md) 还介绍如何生成演示数据、运行测试和复核发行包。
+欢迎通过 [Issues](https://github.com/whywuhaoyu/GlowCatReader/issues) 提交可复现的问题。请用示例数据，勿上传私人书库、账号、原始日志或备份。安全问题请按[安全说明](SECURITY.md)反馈。
 
-## 参与贡献
-
-可通过 [Issues](https://github.com/whywuhaoyu/GlowCatReader/issues) 提交问题和改进建议。提交代码前请阅读[贡献指南](CONTRIBUTING.md)和[架构说明](docs/架构说明.md)。涉及隐私或安全的问题请按[安全说明](SECURITY.md)处理。
-
-## 开源许可
-
-原创代码和随附的原创示例采用 [MIT](LICENSE)。项目保留来自 StudyDesk 的版权声明。依赖及素材各有授权，详见[第三方许可和来源](docs/third-party/README.md)。请勿把个人备份、授权内容或凭据提交到仓库。
+原创代码及随附的原创示例采用 [MIT](LICENSE) 许可，保留来自 StudyDesk 的版权声明。依赖、字体和演示素材见[第三方声明](docs/third-party/README.md)。
