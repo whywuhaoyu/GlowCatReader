@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ArrowLeft, Bookmark, Ellipsis, List, Search } from 'lucide-vue-next'
+import { ArrowLeft, Bookmark, Ellipsis, List, Pin, Ruler, Search } from 'lucide-vue-next'
 
-defineProps<{title:string; backLabel:string; canReturn:boolean; searchReturn:boolean; returnTitle:string; busy:boolean; marked:boolean}>()
-defineEmits<{back:[]; return:[]; browse:[panel:'toc'|'bookmarks'|'search']; settings:[]; tools:[]}>()
+defineProps<{title:string; backLabel:string; canReturn:boolean; searchReturn:boolean; returnTitle:string; busy:boolean; marked:boolean; guideMode:'off'|'follow'|'fixed'}>()
+defineEmits<{back:[]; return:[]; browse:[panel:'toc'|'bookmarks'|'search']; settings:[]; tools:[]; guide:[fixed:boolean]}>()
 </script>
 
 <template>
@@ -18,6 +18,10 @@ defineEmits<{back:[]; return:[]; browse:[panel:'toc'|'bookmarks'|'search']; sett
       <button aria-label="书中搜索" title="搜索正文（Ctrl + F）" @click="$emit('browse','search')"><Search/><span>搜索</span></button>
       <button aria-label="查看书签" :title="marked?'查看书签 · 当前位置已加书签':'查看或添加书签'"
         @click="$emit('browse','bookmarks')"><Bookmark :fill="marked?'currentColor':'none'"/><span>书签</span></button>
+      <button class="guide-control" aria-label="阅读尺" aria-keyshortcuts="F8" :aria-pressed="guideMode!=='off'"
+        title="阅读尺　F8 开关，Alt + ↑ ↓ 移动" @click="$emit('guide',false)"><Ruler/><span>阅读尺</span></button>
+      <button v-if="guideMode!=='off'" class="guide-control" aria-label="固定阅读尺" aria-keyshortcuts="Shift+F8" :aria-pressed="guideMode==='fixed'"
+        :title="(guideMode==='fixed'?'跟随鼠标':'固定阅读尺高度')+'　Shift + F8'" @click="$emit('guide',true)"><Pin/></button>
       <button aria-label="阅读排版" title="阅读排版" @click="$emit('settings')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
           <path d="M2 5h13M8.5 5v15M13 11h9m-4.5 0v9"/>
         </svg><span>排版</span></button>

@@ -43,6 +43,32 @@ async function test() {
           el.scrollWidth <= el.clientWidth + 1
       })))
     }
+    // 在最近页换书或盲读都不应产生新的阅读记录。只在明确打开时恢复进度。
+    const librarySnapshot = () => page.evaluate(async () => (await (await fetch('/api/books')).json()).items)
+    const originalBooks = await librarySnapshot()
+    await click('预览下一本')
+    assert.notEqual(await lead.locator('h1').innerText(), '雾港来信')
+    await button('预览下一本').press('Home')
+    assert.equal(await lead.locator('h1').innerText(), '雾港来信')
+    await click('盲读一页')
+    const letter = page.locator('.blind-reading')
+    await letter.locator('.letter-text').waitFor()
+    assert.equal(await letter.locator('.signature,.ink-book-cover').count(), 0)
+    await button('揭晓书名').press('Enter')
+    const sampled = await letter.locator('.signature h3').innerText()
+    await page.keyboard.press('ArrowRight')
+    await letter.locator('.letter-text').waitFor()
+    await click('揭晓书名')
+    assert.notEqual(await letter.locator('.signature h3').innerText(), sampled)
+    await page.keyboard.press('ArrowLeft')
+    await letter.locator('.letter-text').waitFor()
+    await click('揭晓书名')
+    assert.equal(await letter.locator('.signature h3').innerText(), sampled)
+    await page.keyboard.press('Escape')
+    await letter.waitFor({state:'detached'})
+    assert(await button('盲读一页').evaluate(el => el === document.activeElement))
+    assert.deepEqual(await librarySnapshot(), originalBooks)
+
     await click('继续阅读')
     await page.locator('.book-chapter').waitFor()
     const edgeOptions = {engine:'Edge headless',theme:'浅色',shadow:false}
@@ -51,6 +77,21 @@ async function test() {
     assert.equal(lightEdge.width, 740 + 2 * 44)
     await rejectBrokenEdges(page, edgeOptions)
     assert.equal((await page.locator('.book-chapter h1').textContent()).replace(/\s/g,''), '第7章灯塔')
+    // 固定尺应留在窗口同一位置，不能随文字滚动后重新吸附到另一行。
+    await page.keyboard.press('Shift+F8')
+    const ruler = page.locator('.line-guide')
+    await ruler.waitFor()
+    const rulerTop = await ruler.evaluate(el => el.getBoundingClientRect().top)
+    await page.locator('.book-paper').evaluate(async el => {
+      const start = el.scrollTop
+      el.scrollTop += el.scrollTop > 12 ? -12 : 12
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      if (Math.abs(start - el.scrollTop) < 10) throw Error('本次未实际滚动正文')
+      if (document.querySelector('.line-guide').hidden) throw Error('滚动中阅读尺消失')
+    })
+    assert(Math.abs(await ruler.evaluate(el => el.getBoundingClientRect().top) - rulerTop) <= 1)
+    await page.keyboard.press('F8')
+    await ruler.waitFor({state:'detached'})
     await page.locator('.book-paper').first().click()
     await click('下一章')
     await page.getByText(/第8章 返航/).first().waitFor()

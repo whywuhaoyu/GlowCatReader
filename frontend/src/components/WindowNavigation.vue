@@ -1,5 +1,5 @@
 <script lang="ts">
-import {BookOpen, Compass, Network, Download, History, PanelsTopLeft, PenLine, Plus, Search, Settings, Smartphone} from 'lucide-vue-next'
+import {BookOpen, BookOpenText, Compass, Network, Download, History, PanelsTopLeft, PenLine, Plus, Search, Settings, Smartphone} from 'lucide-vue-next'
 
 // 导航本身也是 Ctrl + 数字 的顺序。阅读和创作时整栏收起。
 export const windowTabs = [
@@ -16,7 +16,7 @@ export type WindowTab=typeof windowTabs[number]['id']|'settings'|'sources'|'down
 import logo from '../desk-mark.svg?inline'
 
 defineProps<{active:WindowTab;disabled:boolean;canImport:boolean}>()
-const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[];phone:[]}>()
+const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[];phone:[];blind:[]}>()
 </script>
 
 <template>
@@ -53,6 +53,9 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[];phone:[]}>
       <button class="quick-search" aria-label="搜索藏书" aria-keyshortcuts="Control+k"
         title="搜索书名、作者、来源或漫画　Ctrl + K" :disabled="disabled" @click="emit('search')">
         <Search/><span>书名、作者或来源</span><kbd>Ctrl K</kbd>
+      </button>
+      <button class="desk-blind" title="先读几段本地藏书，再揭晓书名" :disabled="disabled||!canImport" @click="emit('blind')">
+        <BookOpenText/>盲读一页
       </button>
       <button class="desk-phone" title="通过同一 Wi-Fi 从手机传书" :disabled="disabled||!canImport" @click="emit('phone')">
         <Smartphone/>手机传书
@@ -105,7 +108,7 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[];phone:[]}>
 .mast-actions{
   grid-area:1/2/2/3;display:flex;align-items:center;justify-content:space-between;
   height:var(--folio-bar);padding:0 max(var(--folio-gutter),calc((100% - var(--folio-measure))/2));
-  padding-top:clamp(8px,1.6vh,16px);gap:24px;
+  padding-top:clamp(8px,1.6vh,16px);gap:clamp(6px,1vw,16px);min-width:0;
 }
 .mast-actions button{height:35px;font-size:14px;gap:10px}
 .mast-actions .quick-search{
@@ -114,8 +117,21 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[];phone:[]}>
 }
 .mast-actions .quick-search svg{color:var(--ui-ink)}
 .mast-actions kbd{font-size:13px;margin:0 0 0 6px}
-.mast-actions .desk-phone{margin-left:auto;gap:6px;color:var(--ui-accent)}
-.mast-actions .desk-import{background:var(--nav-bg);gap:6px}
+.mast-actions :is(.desk-blind,.desk-phone){gap:7px;padding:0 9px}
+.mast-actions .desk-blind{margin-left:auto}
+.mast-actions .desk-import{background:var(--ui-accent);color:var(--ui-on-accent);gap:6px}
+.mast-actions .desk-import:enabled:hover{background:var(--ui-accent);color:var(--ui-on-accent);filter:brightness(1.1)}
+.mast-actions .desk-import:focus-visible{outline:2px solid var(--ui-focus);outline-offset:3px}
+@media(max-width:850px){
+  .mast-actions .quick-search{width:auto;min-width:36px;flex:1 1 200px;max-width:246px}
+  .mast-actions .quick-search span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mast-actions kbd{display:none}
+}
+@media(max-width:600px){
+  .mast-actions button:is(.desk-phone,.desk-blind,.desk-import){gap:0;padding:0 6px}
+  .mast-actions button:not(.quick-search) svg,.mast-actions .quick-search span{display:none}
+  .mast-actions .quick-search{flex:0 0 36px;padding:0;justify-content:center}
+}
 :root[data-navigation=icons] .folio-masthead .desk-rail{padding:0 7px 10px;gap:12px}
 :root[data-navigation=icons] .desk-rail :is(button>span,kbd,.folio-nameplate b){display:none}
 :root[data-navigation=icons] .desk-rail .folio-nameplate{height:56px}

@@ -15,6 +15,7 @@ import {UnsavedWriting,type WritingProject,type WritingReference,type ProjectSum
 import {flushPreferences,hydratePreferencesFromDatabase,pausePreferenceSync,preferenceWarning,syncPreference,
   PrivacyIssue,resetPrivacy} from './preferences_sync'
 import RecentPage from './components/RecentPage.vue'
+import BlindReading from './components/BlindReading.vue'
 import WindowNavigation,{windowTabs,type WindowTab as Tab} from './components/WindowNavigation.vue'
 import HomeImport from './components/HomeImport.vue'
 import ShelfDrop from './components/ShelfDrop.vue'
@@ -73,6 +74,7 @@ const searchOpen=ref(false)
 const lastSearch=ref<{query:string;target:'shelf'|'comics';id:string}>()
 const homeImport=ref<InstanceType<typeof HomeImport>>()
 const homePreview=ref('')
+const blindOpen=ref(false)
 let savedHomeTop=0,returnControl=''
 const projectId=ref(''),chapterId=ref(''),sourceBookId=ref(''),references=ref<WritingReference[]>([]),editing=ref(false)
 // 最近与搜索只替换整批只读结果。书架、漫画和编辑器各自维护可编辑的数据。
@@ -283,6 +285,7 @@ async function checkFeeds(){
   finally{if(current===feedRun)feedTimer=window.setTimeout(()=>void checkFeeds(),30*60*1000)}
 }
 watch(privacyVersion,()=>{
+  blindOpen.value=false
   clearSessions()
   clearSearch()
   homePreview.value=''
@@ -317,6 +320,7 @@ async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='
   inPrivate.value=false
   retryPreferences()
   if(home.value)savedHomeTop=home.value.scrollTop
+  blindOpen.value=false
   if(id&&(where==='shelf'||where==='comics'))homePreview.value=''
   for(const list of lists)list.cancel()
   const family=entry.discovery?.family||(entry.comic?'comic':where==='find'?lastFamily.value:'novel')
@@ -526,7 +530,7 @@ onUnmounted(()=>{
   </dialog>
   <div class="frame ink-window" data-edition="folio-5217">
     <WindowNavigation v-show="!immersive" :active="currentTab" :disabled="!ready||busy||!!archive?.busy||!!homeImport?.working"
-      :can-import="canImport" @phone="phoneOpen=true" @navigate="navigate" @search="showSearch" @import="homeImport?.start('file')"/>
+      :can-import="canImport" @blind="blindOpen=true" @phone="phoneOpen=true" @navigate="navigate" @search="showSearch" @import="homeImport?.start('file')"/>
     <div class="content">
       <PlatformTabs :return-label="section==='shelf'?'书架':'返回发现'" :visible="ready&&!searchOpen&&!immersive&&(tab==='shelf'||tab==='comics'||tab==='sources')" :comic="tab==='comics'"/>
       <LibraryRecovery v-if="recovery" :recovery="recovery" :busy="busy" @retry="run(initialize)" @close="requestExit"/>
@@ -592,9 +596,11 @@ onUnmounted(()=>{
     </div>
   </div>
   <ShelfDrop v-if="ready&&(currentTab==='recent'||currentTab==='shelf')" :where="tab"
-    :enabled="!busy&&!phoneOpen&&!searchOpen&&!activePlatform&&!immersive&&!homePreview&&(tab==='recent'?canImport:!!view?.acceptFiles)"
+    :enabled="!busy&&!phoneOpen&&!searchOpen&&!activePlatform&&!immersive&&(tab==='recent'?canImport:!!view?.acceptFiles)"
     @books="fromExplorer"/>
   <PhoneTransfer v-if="ready&&phoneOpen" ref="receiver" :generation="generation" @close="finishPhone"/>
+  <BlindReading v-if="ready&&tab==='recent'&&blindOpen" :books="homeBooks" @close="blindOpen=false"
+    @read="open('shelf',$event)" @import="homeImport?.start('file')"/>
   <HomeImport v-if="ready&&tab==='recent'" @comics="open('comics','','',{imported:$event})" :key="generation" ref="homeImport" :generation="generation"
     @error="notice=$event" @changed="localList.reload()" @comic-change="comicList.reload()" @read="open('shelf',$event)"
     @locate="open('shelf','','',{locate:$event})" @imported="open('shelf','','',{imported:$event})"/>

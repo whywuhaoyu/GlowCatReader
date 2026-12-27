@@ -7,7 +7,6 @@ import {bookProgressText,localEditionLabels,readShelfFlags,recentTime,sourceLabe
 import {comicSource,comicCompletion,pageLabel,type Comic} from '../comic_pages'
 import type {ProjectSummary} from '../writing'
 import RecentCover from './RecentCover.vue'
-import windowPrint from '../coast-cat.jpg'
 import emptyPrint from '../harbor-cat.svg?inline'
 
 const props=defineProps<{books:Book[];comics:Comic[];projects:ProjectSummary[];canImport:boolean;incomplete:boolean}>()
@@ -72,6 +71,20 @@ const recent=computed(()=>[...books.value,...comics.value].sort((a,b)=>
 const actionButton=ref<HTMLButtonElement>(),spread=ref<HTMLElement>()
 const focusSet=computed(()=>recent.value.slice(0,7))
 const lead=computed(()=>focusSet.value.find(e=>e.key===selected.value)||focusSet.value[0])
+const leadIndex=computed(()=>focusSet.value.indexOf(lead.value))
+function turnLead(step:number){
+  const list=focusSet.value
+  if(list.length<2)return
+  const index=(leadIndex.value+step+list.length)%list.length
+  selected.value=index?list[index].key:''
+}
+function leadKey(e:KeyboardEvent){
+  if(e.altKey||e.ctrlKey||e.shiftKey||e.metaKey||e.isComposing||e.defaultPrevented||focusSet.value.length<2)return
+  if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft'&&e.key!=='Home')return
+  e.preventDefault()
+  if(e.key==='Home')selected.value=''
+  else turnLead(e.key==='ArrowRight'?1:-1)
+}
 const queue=computed(()=>focusSet.value.filter(e=>e!==lead.value))
 const flags=readShelfFlags()
 const queueTitle=computed(()=>{
@@ -177,30 +190,41 @@ watch(book,async(b,_,onCleanup)=>{
     </div>
   </div>
   <div v-else class="ink-home-body">
-    <header v-if="lead" class="resume-line">
-      <h2>{{lead.started?'上次读到':'新入库'}}</h2>
-      <time v-if="lead.stamp" :datetime="lead.stamp">{{shortDate(lead.stamp)}}</time>
-    </header>
-    <article v-if="lead" ref="spread" class="ink-lead" :class="{'one-book':!strips.length&&!projects.length}">
-      <button class="lead-cover" :aria-label="lead.item.title" @click="open(lead)">
-        <RecentCover :item="lead.item" local-only/>
-      </button>
-      <div :key="lead.key" class="lead-copy">
+    <article v-if="lead" ref="spread" class="ink-lead" aria-label="最近的书" @keydown="leadKey"
+      :class="{'one-book':!strips.length&&!projects.length}">
+      <div class="lead-binding">
+        <button class="lead-cover" :aria-label="lead.item.title" @click="open(lead)">
+          <RecentCover :item="lead.item" local-only/>
+        </button>
+        <div v-if="focusSet.length>1" class="lead-turns">
+          <button class="plain" aria-label="预览上一本" title="上一本　←" @click="turnLead(-1)"><ChevronLeft/></button>
+          <button class="plain" aria-label="回到最近一本" title="回到最近一本　Home" @click="selected=''">
+            {{String(leadIndex+1).padStart(2,'0')}} <span>/</span> {{String(focusSet.length).padStart(2,'0')}}
+          </button>
+          <button class="plain" aria-label="预览下一本" title="下一本　→" @click="turnLead(1)"><ChevronRight/></button>
+        </div>
+      </div>
+      <div class="lead-copy">
+        <header class="resume-line">
+          <h2>{{lead.started?'上次读到':'新入库'}}</h2>
+          <time v-if="lead.stamp" :datetime="lead.stamp">{{shortDate(lead.stamp)}}</time>
+        </header>
         <h1 aria-live="polite" :title="lead.item.title" :class="{'long-name':Array.from(lead.item.title).length>13}">{{lead.item.title}}</h1>
         <div class="ink-byline clip" :title="lead.credit">{{lead.credit}}</div>
-        <div class="lead-place clip" :title="place">{{place}}</div>
+        <div class="lead-place">
+          <span class="clip" :title="place">{{place}}</span>
+          <span v-if="lead.started">{{lead.progress}}</span>
+        </div>
+        <span v-if="lead.started" class="ink-meter" aria-hidden="true"><i :style="{width:meter(lead)}"></i></span>
         <p v-if="excerpt" class="ink-sample">{{excerpt}}</p>
         <small v-else-if="leadNote" class="lead-note">{{leadNote}}</small>
         <small v-else-if="failed" role="status">本章暂时无法预览</small>
-        <div v-if="lead.started" class="lead-reading">
-          <span class="ink-meter" aria-hidden="true"><i :style="{width:meter(lead)}"></i></span><span>{{lead.progress}}</span>
-        </div>
         <footer>
           <button ref="actionButton" class="primary" @click="open(lead)">{{action}}<ArrowRight/></button>
           <button class="plain" :data-inspect="lead.key" @click="emit('inspect',lead.kind,lead.item.id)">查看详情</button>
         </footer>
       </div>
-      <img class="window-print" :src="windowPrint" alt="" width="896" height="1200" draggable="false">
+      <span class="window-print" aria-hidden="true"></span>
     </article>
 
     <section v-for="row in strips" :key="row.key" class="home-shelf" :class="{'reading-queue':row.key==='recent'}">

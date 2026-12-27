@@ -400,13 +400,18 @@ async function verify(page,origin,folder,resize=size=>page.setViewportSize(size)
 
   await page.locator('[data-book="'+dividerId+'"] .books-cover').first().click()
   await paper.locator('.book-title-only').waitFor()
+  await page.keyboard.press('Shift+F8')
   for(const title of ['第一章 小舟','第二章 松林与长桥']){
     await paper.locator('.book-chapter h1').filter({hasText:title}).waitFor()
     assert.equal((await source.textContent()).trim(),'')
+    assert.equal(await page.locator('.line-guide').count(),0,'纯标题章不显示空尺')
     await button('继续读下一章').click()
   }
   await source.getByText('风过树梢。',{exact:true}).waitFor()
   assert.equal(await paper.locator('.book-title-only').count(),0)
+  await page.locator('.line-guide').waitFor()
+  await page.keyboard.press('F8')
+  await page.locator('.line-guide').waitFor({state:'detached'})
   await toolbar('排版')
   await button('分页翻页').click()
   await button('收起排版').click()

@@ -140,6 +140,13 @@
 .book-reader .book-margin-tools { display:flex; flex:none; gap:clamp(3px,.45vw,10px); }
 .book-reader .book-margin-tools button { min-width:34px; min-height:34px; gap:6px; font-weight:500; }
 .book-reader .book-margin-tools .book-margin-return { color:var(--reader-action); }
+.book-reader .book-margin-tools .guide-control[aria-pressed=true] {
+  color:var(--reader-action);background:color-mix(in srgb,var(--reader-action) 11%,var(--reader-display));
+}
+.book-reader .guide-control .lucide-ruler {transform:rotate(45deg)}
+@media (max-width:1130px){
+  .book-reader .book-window-tools .guide-control span{display:none}
+}
 .book-reader.panel-open .book-margin-tools { display:none; }
 .book-resting-footer {
   position:absolute;

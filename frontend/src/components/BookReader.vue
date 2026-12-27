@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
-import {ArrowLeft,ArrowLeftRight,Bookmark,BookmarkCheck,BookmarkPlus,Check,CornerUpLeft,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Clock3,Download,Highlighter,List,Maximize,MessageCircle,Minimize,MousePointer2,Search,Settings2,Unplug,X} from 'lucide-vue-next'
+import {ArrowLeft,ArrowLeftRight,Bookmark,BookmarkCheck,BookmarkPlus,Check,CornerUpLeft,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Clock3,Download,Highlighter,List,Maximize,MessageCircle,Minimize,MousePointer2,Pin,Ruler,Search,Settings2,Unplug,X} from 'lucide-vue-next'
 import {locatePassage,novelPath,passage} from '../online'
 import {api,ApiError,native} from '../api'
 import {curtainOpen} from '../privacy'
@@ -18,6 +18,7 @@ import PdfReader from './PdfReader.vue'
 import ReaderOptions from './ReaderOptions.vue'
 import ReaderSelectionActions from './ReaderSelectionActions.vue'
 import ReaderMarginTools from './ReaderMarginTools.vue'
+import ReadingRuler from './ReadingRuler.vue'
 import AppSelect from './AppSelect.vue'
 import '../reader-polish.css'
 import '../reader-tools.css'
@@ -85,6 +86,12 @@ watch(body,(element,_,onCleanup)=>{
   onCleanup(()=>observer.disconnect())
 },{flush:'post'})
 const operationsOpen=ref(false),analysisOffset=ref(0)
+const ruler=ref<InstanceType<typeof ReadingRuler>>()
+const guideMode=ref<'off'|'follow'|'fixed'>('off')
+function toggleGuide(pin=false){
+  guideMode.value=pin?(guideMode.value==='fixed'?'follow':'fixed'):(guideMode.value==='off'?'follow':'off')
+  if(document.activeElement?.closest('.guide-control'))scroll.value?.focus({preventScroll:true})
+}
 const readerExtras=reactive({line:false,clock:false,chapter:false,marks:true})
 const clockTime=ref('')
 const customLayouts=ref<{name:string;settings:ReaderSettings}[]>([])
@@ -255,7 +262,11 @@ function showReadingTools(){
   void nextTick(()=>topTools.value?.querySelector<HTMLButtonElement>('.book-tool')?.focus({preventScroll:true}))
 }
 function revealKeyboardTools(event:KeyboardEvent){
+  if(event.defaultPrevented||removeNoteDialog.value?.open||finishDialog.value?.open||(event.target as Element)?.closest('dialog[open],[aria-modal=true]'))return
   if(event.key==='Escape'&&selection.value&&!modal.value&&!panelOpen.value){clearSelection();event.preventDefault();return}
+  if(event.key==='Escape'&&guideMode.value!=='off'&&!panelOpen.value&&!modal.value&&!operationsOpen.value&&!toolsPinned.value){
+    guideMode.value='off';event.preventDefault();return
+  }
   if(immersive.value&&event.key==='Tab'&&!panelOpen.value)toolsPinned.value=true
   if(event.key==='Escape'&&immersive.value&&!panelOpen.value){
     if(toolsPinned.value)event.preventDefault()
@@ -1677,6 +1688,22 @@ function readingWheel(event:WheelEvent){
 function readerKey(event:KeyboardEvent){
   if(event.defaultPrevented||event.isComposing)return
   if(removeNoteDialog.value?.open||finishDialog.value?.open)return
+  if((event.key==='F8'||event.altKey&&['ArrowUp','ArrowDown'].includes(event.key))
+    &&immersive.value&&!modal.value&&!operationsOpen.value&&!curtainOpen.value&&!panelOpen.value&&!event.ctrlKey&&!event.metaKey
+    &&!document.querySelector('dialog[open],[aria-modal=true],:popover-open')
+    &&!(event.target as Element)?.closest('input,textarea,select,[contenteditable=true],[role=textbox]')){
+    if(event.key==='F8'&&!event.altKey){
+      event.preventDefault()
+      if(!event.repeat)toggleGuide(event.shiftKey)
+      return
+    }
+    if(ruler.value&&event.altKey&&!event.shiftKey&&['ArrowUp','ArrowDown'].includes(event.key)){
+      // 选字时暂停移动，也要阻止 WebView 将同一按键解释为滚动正文。
+      event.preventDefault()
+      if(!selection.value&&!chapterLoading.value)ruler.value.nudge(event.key==='ArrowUp'?-1:1)
+      return
+    }
+  }
   if(event.key==='Escape'&&left.value==='notes'&&noteQuery.value&&(event.target as HTMLElement)?.matches('.book-side-input')){
     event.preventDefault();noteQuery.value='';return
   }
@@ -2193,6 +2220,10 @@ defineExpose({flush,jump})
     </nav>
     <div class="book-reader-tools book-window-tools">
       <template v-if="book&&!loading">
+        <button v-if="!isPdf" class="book-tool guide-control" :class="{selected:guideMode!=='off'}" :aria-pressed="guideMode!=='off'"
+          aria-label="阅读尺" aria-keyshortcuts="F8" title="阅读尺　F8 开关，Alt + ↑ ↓ 移动" @click="toggleGuide()"><Ruler/><span>阅读尺</span></button>
+        <button v-if="!isPdf&&guideMode!=='off'" class="book-tool guide-control" :class="{selected:guideMode==='fixed'}" :aria-pressed="guideMode==='fixed'"
+          aria-label="固定阅读尺" aria-keyshortcuts="Shift+F8" :title="(guideMode==='fixed'?'跟随鼠标':'固定阅读尺高度')+'　Shift + F8'" @click="toggleGuide(true)"><Pin/></button>
         <button v-if="!isPdf" class="book-tool book-operations-trigger" :class="{selected:operationsOpen}" :aria-expanded="operationsOpen" aria-label="阅读操作" title="阅读操作" @click="operationsOpen=!operationsOpen"><MousePointer2/></button>
         <button v-if="!isPdf" class="book-tool" :class="{selected:right==='settings'}" :aria-expanded="right==='settings'" aria-label="排版" title="阅读选项 · 排版" @click="setRight('settings')"><Settings2/><span>排版</span></button>
         <button v-if="!online" class="book-tool" :class="{selected:right==='assistant'}" :aria-expanded="right==='assistant'" aria-label="阅读助手" title="阅读助手" @click="setRight('assistant')"><MessageCircle/><span>阅读助手</span></button>
@@ -2202,6 +2233,7 @@ defineExpose({flush,jump})
     </div>
   </header>
   <ReaderMarginTools v-if="immersive&&!toolsOpen&&book" :back-label="backLabel||'返回书架'" :title="book.title" :marked="!!currentBookmark"
+    :guide-mode="guideMode" @guide="toggleGuide"
     :can-return="!!previousPlaces.length" :search-return="!!searchOrigin" :return-title="searchOrigin?searchBackTitle:backTitle" :busy="moving||chapterLoading"
     @back="goBack" @return="searchOrigin?returnFromSearch():revisit()" @browse="setLeft" @settings="setRight('settings')" @tools="showReadingTools"/>
   <dialog ref="finishDialog" class="book-finish-dialog" aria-label="确认读完" @cancel.prevent="dismissFinish" @keydown.stop>
@@ -2390,6 +2422,10 @@ defineExpose({flush,jump})
           </div>
         </div>
       </div>
+      <ReadingRuler v-if="guideMode!=='off'&&scroll&&body&&content&&!imageChapter&&!titleOnly" ref="ruler"
+        :host="scroll" :text="body" :viewport="textViewport" :fixed="guideMode==='fixed'"
+        :shift="panelLayout.shift" :mode="settings.mode"
+        :paused="!!selection||!!modal||chapterLoading||drawerOpen||curtainOpen" :line-height="settings.fontSize*settings.lineHeight" :chapter="chapter"/>
       <template v-if="settings.mode==='scroll'&&(book.format==='txt'||online)">
         <div ref="clippedLine" class="book-clipped-line" :hidden="!!selection||chapterLoading" aria-hidden="true"></div>
         <div ref="clippedStart" class="book-clipped-line at-start" :hidden="!!selection||chapterLoading" aria-hidden="true"></div>
