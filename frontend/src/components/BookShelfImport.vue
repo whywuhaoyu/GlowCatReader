@@ -11,7 +11,7 @@ import Cover from './Cover.vue'
 import {bindingFor,type CoverBook} from '../cover_design'
 import BookGroupPicker from './BookGroupPicker.vue'
 const props=defineProps<{generation:string;groups:BookGroup[];categories:{value:string;label:string}[]}>()
-const emit=defineEmits<{changed:[];locate:[id:string];read:[id:string];imported:[ids:string[]];error:[message:string]}>()
+const emit=defineEmits<{comics:[ids:string[]];comicChange:[];changed:[];locate:[id:string];read:[id:string];imported:[ids:string[]];error:[message:string]}>()
 interface Row {
   path:string;title:string;author:string;format:string;sha256:string;duplicate_path?:string;chapter_count:number
   status:'ready'|'missing_source'|'duplicate'|'error'|'encoding'|'batch_duplicate'|'imported'
@@ -44,7 +44,8 @@ function kind(row:Row):Exclude<Subset,'all'>{
   return row.status
 }
 const tabs=computed(()=>{
-  const counts={all:rows.value.length,ready:0,issues:0,duplicates:0,imported:0}
+  const counts={all:rows.value.length+archiveResults.value.length,ready:0,issues:0,duplicates:0,imported:0}
+  for(const item of archiveResults.value)counts[item.status]++
   for(const row of rows.value)counts[kind(row)]++
   const labels:Record<Subset,string>={all:'全部',ready:'可导入',issues:'处理异常',duplicates:'重复项',imported:'已导入'}
   return (Object.keys(labels) as Subset[]).filter(k=>counts[k]||k===subset.value)
@@ -93,7 +94,47 @@ const imported=computed(()=>rows.value.flatMap(row=>row.status==='imported'&&row
 const fail=(e:unknown)=>e instanceof Error?e.message:'操作未完成，请重试。'
 let alive=true
 onUnmounted(()=>{alive=false})
-function close(){if(!working.value){sheet.value?.close();dialog.value=false;rows.value=[];paths.value=[];checked.value.clear()}}
+function close(){if(!working.value){sheet.value?.close();dialog.value=false;rows.value=[];paths.value=[];checked.value.clear();archives.value=[];archiveResults.value=[]}}
+const archives=ref<string[]>([])
+const archiveResults=ref<{name:string;message:string;ids?:string[];status:'imported'|'duplicates'|'issues'}[]>([])
+const importedComics=computed(()=>archiveResults.value.flatMap(r=>r.ids||[]))
+const total=computed(()=>rows.value.length+archiveResults.value.length)
+const shownArchives=computed(()=>archiveResults.value.filter(r=>(subset.value==='all'||r.status===subset.value)
+  &&normalize(r.name).includes(normalize(query.value))))
+const resultLabel=computed(()=>{
+  if(!archiveResults.value.length)return checked.value.size?'已选 '+checked.value.size+' 本':imported.value.length?'已导入 '+imported.value.length+' 本':rows.value.length?'共 '+rows.value.length+' 项':''
+  const comics=importedComics.value.length
+  const duplicates=tabs.value.find(tab=>tab.key==='duplicates')?.count
+  const issues=tabs.value.find(tab=>tab.key==='issues')?.count
+  return [checked.value.size?'已选 '+checked.value.size+' 本':'',imported.value.length?'新书 '+imported.value.length+' 本':'',
+    comics?'漫画 '+comics+' 部':'',duplicates?'重复 '+duplicates+' 项':'',issues?'待处理 '+issues+' 项':''].filter(Boolean).join(' · ')
+})
+// 文件拖入与漫画架共用预览、校验和去重，始终托管副本，避免依赖下载目录中的临时文件。
+async function receiveComics(files:string[]){
+  pending.value=true
+  try{
+    for(const path of files){
+      const name=path.split(/[\\/]/).at(-1)||'漫画'
+      progress.value='正在核对漫画 · '+name
+      try{
+        type Candidate={title:string;author:string;chapters:{key:string;title:string;duplicate:boolean;trash_id?:string}[]}
+        const preview=await api<{items:Candidate[];warnings:string[];token:string}>('/comics/import/preview',{paths:[path]})
+        if(!alive)return
+        if(!preview.items.length||preview.warnings.length)throw Error('请从漫画架导入并核对文件')
+        const items=preview.items.map(r=>({title:r.title,author:r.author,chapters:r.chapters.filter(c=>!c.duplicate).map(({key,title})=>({key,title}))})).filter(r=>r.chapters.length)
+        if(!items.length){
+          const trash=preview.items.some(r=>r.chapters.some(c=>c.trash_id))
+          archiveResults.value.push({name,status:'duplicates',message:trash?'已在漫画回收站，请先恢复':'已在漫画架，未重复导入'})
+          continue
+        }
+        const result=await api<{ids:string[]}>('/comics/import/confirm',{token:preview.token,items,mode:'copy',remember:false})
+        const added=!!result.ids.length
+        archiveResults.value.push({name,ids:result.ids,status:added?'imported':'duplicates',message:added?'已加入漫画架':'已在漫画架'})
+      }catch(e){archiveResults.value.push({name,status:'issues',message:fail(e)})}
+    }
+    if(importedComics.value.length)emit('comicChange')
+  }finally{pending.value=false;progress.value=''}
+}
 async function start(kind:'file'|'folder'|DragEvent,cat:string,group:string,maxDepth=1){
   if(working.value||dialog.value)return
   const generation=props.generation
@@ -103,7 +144,9 @@ async function start(kind:'file'|'folder'|DragEvent,cat:string,group:string,maxD
     const input=dropped?await droppedBookPaths(kind):kind==='file'?{paths:await native<string[]>('pick_book_files'),hasFolder:false}:{paths:[await native<string|null>('pick_book_folder')].filter((s):s is string=>!!s),hasFolder:true}
     if(!alive||generation!==props.generation||!input.paths.length)return
     if(cat&&!props.categories.some(c=>c.value===cat)||group&&!props.groups.some(g=>g.id===group))throw Error('导入目标已变化，请重新拖入。')
-    paths.value=input.paths;query.value='';show('all');category.value=cat;targetGroups.value=group?[group]:[];depth.value=maxDepth
+    archiveResults.value=[]
+    archives.value='archivePaths' in input?input.archivePaths:[]
+    paths.value=input.paths.filter(p=>!archives.value.includes(p));query.value='';show('all');category.value=cat;targetGroups.value=group?[group]:[];depth.value=maxDepth
     error.value='';notice.value='';rows.value=[];checked.value.clear();dialog.value=true
     scope.value=dropped&&input.hasFolder
     await nextTick()
@@ -113,6 +156,11 @@ async function start(kind:'file'|'folder'|DragEvent,cat:string,group:string,maxD
 }
 async function scan(auto:boolean,retry=false){
   if(pending.value)return
+  if(!retry&&archives.value.length){
+    await receiveComics(archives.value)
+    archives.value=[]
+    if(!alive||!paths.value.length)return
+  }
   const entries=retry?rows.value.filter(r=>r.status==='error').map(r=>r.path):paths.value
   pending.value=true;query.value='';show('all');scope.value=false;cancelled.value=false;error.value='';notice.value='';progress.value='正在整理文件列表…'
   try{
@@ -227,10 +275,10 @@ async function save(){
 defineExpose({start,dialog,working,close,depths})
 </script>
 <template>
-  <dialog v-if="dialog" ref="sheet" class="shelf-import" :class="{bulk:rows.length>6}" aria-label="导入书籍预览" aria-modal="true"
+  <dialog v-if="dialog" ref="sheet" class="shelf-import" :class="{bulk:total>6}" aria-label="导入书籍预览" aria-modal="true"
     @cancel.prevent="close" @keydown.tab="cycleDialogFocus">
     <header>
-      <h2 ref="heading" tabindex="-1">{{scope?'选择扫描范围':'导入书籍'}}</h2>
+      <h2 ref="heading" tabindex="-1">{{scope?'选择扫描范围':archiveResults.length?(rows.length?'图书与漫画':'导入漫画'):'导入书籍'}}</h2>
       <span>{{scope?'将一起扫描文件夹和拖入的文件':'只导入副本，保留原文件。扫描预览仅本次有效，不随书库备份。'}}</span>
       <button class="quiet" aria-label="关闭导入" :disabled="working" @click="close"><X/></button>
     </header>
@@ -248,11 +296,11 @@ defineExpose({start,dialog,working,close,depths})
         </div>
       </div>
       <template v-if="!scope">
-        <div v-if="rows.length>1" class="import-tabs">
+        <div v-if="total>1" class="import-tabs">
           <button v-for="tab in tabs" :key="tab.key" class="quiet" :aria-pressed="subset===tab.key" @click="show(tab.key)">
             {{tab.label}} <span>{{tab.count}}</span>
           </button>
-          <label v-if="rows.length>6" class="import-find"><Search/><input v-model="query" type="search" aria-label="搜索待导入书籍" placeholder="书名、作者或文件名" @input="list?.scrollTo(0,0)"></label>
+          <label v-if="total>6" class="import-find"><Search/><input v-model="query" type="search" aria-label="搜索待导入书籍" placeholder="书名、作者或文件名" @input="list?.scrollTo(0,0)"></label>
         </div>
         <div v-if="rows.length>1&&eligible.length" class="import-selection">
           <label><input type="checkbox" :checked="eligible.length===visibleCount" :indeterminate="!!visibleCount&&visibleCount<eligible.length"
@@ -260,10 +308,11 @@ defineExpose({start,dialog,working,close,depths})
           <span>{{visibleCount}} / {{eligible.length}}</span>
         </div>
         <div ref="list" class="books-import-list">
-          <div v-if="!shown.length" class="import-state">
-            {{!rows.length?'没有识别到支持的书籍':query?'没有匹配的书籍':'已处理当前项目'}}
+          <div v-for="(item,i) in shownArchives" :key="'archive-'+i" class="archive-row"><strong>{{item.name}}</strong><small>{{item.message}}</small></div>
+          <div v-if="!shown.length&&!shownArchives.length" class="import-state">
+            {{!total?'没有识别到支持的书籍':query?'没有匹配的书籍':'已处理当前项目'}}
             <button v-if="query" @click="query=''">清空搜索</button>
-            <button v-else-if="rows.length" @click="show('all')">查看全部</button>
+            <button v-else-if="total" @click="show('all')">查看全部</button>
           </div>
           <div v-for="r in shown" :key="r.path" class="books-import-item" :class="{'is-expanded':expanded===r.path}">
             <label class="item-line">
@@ -308,11 +357,12 @@ defineExpose({start,dialog,working,close,depths})
         </div>
       </template>
       <footer>
-        <span v-if="!scope" role="status">{{checked.size?'已选 '+checked.size+' 本':imported.length?'已导入 '+imported.length+' 本':rows.length?'共 '+rows.length+' 项':''}}</span>
+        <span v-if="!scope" role="status">{{resultLabel}}</span>
         <button v-if="rows.some(r=>r.status==='error')" :disabled="working" @click="scan(false,true)">重试失败项</button>
+        <button v-if="importedComics.length" :disabled="working" @click="emit('comics',importedComics);close()">查看漫画</button>
         <button v-if="imported.length" :disabled="working" @click="emit('imported',imported);close()">查看新书</button>
         <span class="books-grow"></span>
-        <button :disabled="working" @click="close">{{imported.length?'完成':'取消'}}</button>
+        <button :disabled="working" @click="close">{{imported.length||archiveResults.length?'完成':'取消'}}</button>
         <button v-if="scope" class="primary" :disabled="working" @click="scan(true)">扫描并导入</button>
         <button v-else-if="checked.size>visibleCount" class="primary" :disabled="working" @click="query='';show('ready')">核对已选 {{checked.size}} 本</button>
         <button v-else-if="checked.size" class="primary import-confirm" :disabled="working" @click="save">导入 {{checked.size}} 本</button>
@@ -346,7 +396,7 @@ defineExpose({start,dialog,working,close,depths})
 .shelf-import header h2{font:600 1.4em/1.4 var(--ink-serif);margin:0;flex:none}
 .shelf-import header>span,.shelf-import footer>span,.shelf-import>p,.import-state{color:var(--ui-muted);font-size:13px}
 .shelf-import>p{margin:0 22px 8px;max-height:50px;overflow:auto;overflow-wrap:anywhere}
-.shelf-import footer{border-top:1px solid var(--ui-line)}
+.shelf-import footer{flex-wrap:wrap;border-top:1px solid var(--ui-line)}
 .shelf-import footer button{height:34px;font-size:14px;min-width:66px}
 .shelf-import button.quiet{border:0;background:transparent;box-shadow:none;display:inline-flex;align-items:center;gap:6px;min-height:30px;font-size:13px;padding:4px 8px}
 .shelf-import button.quiet:hover{background:var(--ui-hover)}
@@ -408,6 +458,8 @@ defineExpose({start,dialog,working,close,depths})
   .item-line{gap:8px}
   .books-import-item .file-format{display:none}
 }
+.archive-row{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;overflow-wrap:anywhere;gap:8px;padding:14px 24px;border-bottom:1px solid var(--ui-line)}
+.archive-row small{color:var(--ui-muted);font-size:13px}
 .shelf-import .import-error{color:light-dark(#aa352b,#f69783)}
 .books-import-item button[aria-expanded=true] svg{transform:rotate(180deg)}
 .import-details{flex-basis:100%;min-width:0;padding:0 8px 12px 27px;line-height:1.6;overflow-wrap:anywhere;display:grid;gap:6px;user-select:text}

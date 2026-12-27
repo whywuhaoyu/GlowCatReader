@@ -4,7 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns2, FileSearch
 import PdfPageNavigator from './PdfPageNavigator.vue'
 import '../reader-pdf.css'
 import {syncPreference} from '../preferences_sync'
-import type {PDFDocumentLoadingTask,RenderTask,TextLayer} from 'pdfjs-dist'
+import type {PDFDocumentLoadingTask,PDFPageProxy,RenderTask,TextLayer} from 'pdfjs-dist'
 import type { BookSelection } from '../book_types'
 import {loadPdf,LocalPdfResources,matchQuote,pdfText,quoteLocation,quoteOffsets,quoteRange,selectedLocation,
   type PdfDocument,type PdfAnchor,type PdfLocation,type ReaderPosition,type ReaderSelection} from '../pdf_reader'
@@ -242,6 +242,21 @@ function restoreSelection(){
   native.removeAllRanges();native.addRange(range);placeSelection()
 }
 function clearHighlight(){clearTimeout(highlightTimer);highlights.value=[];activeQuote=undefined}
+type Sheet={canvas:HTMLCanvasElement;source:PDFPageProxy}
+let visibleSheet:Sheet|undefined
+function releaseSheet(sheet?:Sheet){
+  if(!sheet)return
+  // 立即归还旧画布的像素缓冲。同一页缩放时仍复用其绘制资源。
+  sheet.canvas.width=sheet.canvas.height=0
+  if(sheet.source!==visibleSheet?.source)sheet.source.cleanup()
+}
+function showSheet(next?:Sheet){
+  const previous=visibleSheet
+  visibleSheet=next
+  if(next)canvasHost.value?.replaceChildren(next.canvas)
+  else canvasHost.value?.replaceChildren()
+  releaseSheet(previous)
+}
 function paint(){
   drawing=paintPage()
   return drawing
@@ -255,6 +270,7 @@ async function paintPage(){
   const previous=renderTask;previous?.cancel();layer?.cancel();renderTask=null;layer=null
   if(previous)await previous.promise.catch(()=>{})
   if(sequence!==renderSequence||disposed)return
+  let pendingSheet:Sheet|undefined
   painting.value=true;error.value='';hasText.value=false;emit('availability',false);highlights.value=[]
   try{
     const [pdfjs,source]=await Promise.all([loadPdf(),current.getPage(page.value)])
@@ -278,6 +294,7 @@ async function paintPage(){
     const scale=pageWidth.value/natural.width,viewport=source.getViewport({scale})
     // 保留上一次完整画面，等新页绘制成功后一起替换，避免缩放中白屏闪烁。
     const target=document.createElement('canvas')
+    pendingSheet={canvas:target,source}
     target.setAttribute('aria-label','原文第 '+page.value+' 页')
     const draw=async()=>{
       const ratio=Math.min(2,window.devicePixelRatio||1,Math.sqrt(16_777_216/(viewport.width*viewport.height)))
@@ -306,7 +323,8 @@ async function paintPage(){
     }
     paintedWidth.value=Math.round(viewport.width)
     height.value=Math.ceil(viewport.height)
-    canvasHost.value?.replaceChildren(target)
+    showSheet(pendingSheet)
+    pendingSheet=undefined
     await nextTick()
     if(sequence!==renderSequence||disposed)return
     restorePosition()
@@ -322,7 +340,10 @@ async function paintPage(){
       clearSelection()
       error.value='这一页未能显示：'+errorText(e)
     }
-  }finally{if(sequence===renderSequence){painting.value=false;publishPosition()}}
+  }finally{
+    releaseSheet(pendingSheet)
+    if(sequence===renderSequence){renderTask=null;painting.value=false;publishPosition()}
+  }
 }
 async function load(){
   const sequence=++documentSequence;++renderSequence;++searchSequence
@@ -333,7 +354,7 @@ async function load(){
   lastShown.value=null;pendingQuote=props.initialAnnotation?{quote:props.initialAnnotation.quote,mark:props.initialAnnotation}:undefined;clearHighlight();cancelChoice();match.value=null;searching.value=false;positionReady=false
   renderTask?.cancel();layer?.cancel()
   // 同一文件重绘时保留旧帧，换文档时不得短暂显示上一本书的内容。
-  canvasHost.value?.replaceChildren();textLayer.value?.replaceChildren()
+  showSheet();textLayer.value?.replaceChildren()
   doc.value=null;outline.value=[];loading.value=true;positionReady=false;error.value='';hint.value='';clearSelection()
   if(loadTask)await loadTask.destroy().catch(()=>{})
   if(sequence!==documentSequence||disposed)return
@@ -646,7 +667,7 @@ watch(query,resetSearch)
 watch(zoom,value=>{zoomInput.value=Math.round(value*100)})
 watch([directory,showThumbnails],()=>{void nextTick(resize)})
 onMounted(()=>{window.addEventListener('keydown',searchKey);observer=new ResizeObserver(resize);if(host.value)observer.observe(host.value);if(scrollArea.value)observer.observe(scrollArea.value);document.addEventListener('selectionchange',selectionChanged);void load()})
-onUnmounted(()=>{window.removeEventListener('keydown',searchKey);disposed=true;++documentSequence;++renderSequence;++searchSequence;observer?.disconnect();clearTimeout(resizeTimer);clearTimeout(highlightTimer);cancelAnimationFrame(scrollFrame);document.removeEventListener('selectionchange',selectionChanged);renderTask?.cancel();layer?.cancel();void loadTask?.destroy().catch(()=>{})})
+onUnmounted(()=>{window.removeEventListener('keydown',searchKey);disposed=true;++documentSequence;++renderSequence;++searchSequence;observer?.disconnect();clearTimeout(resizeTimer);clearTimeout(highlightTimer);cancelAnimationFrame(scrollFrame);document.removeEventListener('selectionchange',selectionChanged);renderTask?.cancel();layer?.cancel();showSheet();void loadTask?.destroy().catch(()=>{})})
 defineExpose({goTo,outline,publishPosition,position:viewPosition})
 </script>
 

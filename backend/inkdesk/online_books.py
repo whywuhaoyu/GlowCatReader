@@ -182,7 +182,9 @@ class OnlineBooks:
                 result['rating'] = 'adult'
             if policy.visible_result(result, meta, prefs, purpose, bid, headers):
                 results.append(result)
-        if headers is not None and (items or src.get('_filtered_page')) and not results:
+        # 全部被隐私规则隐藏时也按该页实际的续页标记判断，不泄露条目内容。
+        if headers is not None and not results and (src.get('_filtered_page') or
+                any(item.get('has_next', src['kind'] == 'legado') for item in items)):
             headers['X-GlowCat-Continue'] = '1'
         return results
 

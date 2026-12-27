@@ -18,6 +18,7 @@ fn main() {
             "save_markdown_export",
             "finish_exit",
             "mark_ready",
+            "set_window_palette",
             "pick_comics",
         ]),
     ))

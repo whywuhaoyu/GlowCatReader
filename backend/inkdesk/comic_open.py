@@ -204,11 +204,14 @@ def xkcd_entries(src):
     base = src['url']
     doc = document(net.request(src, base))
     result = []
+    last = max((int(m[1]) for link in doc.xpath('//a/@href')
+                if (m := re.fullmatch(r'\?lg=cn&page=([1-9]\d{0,3})', link))), default=1)
+    if '_page' in src:
+        # 检索只筛当前页。这里记录原目录是否还有下一页，避免首屏零命中就截断。
+        src['_has_next'] = page < last
+    if page > last:
+        return []
     if page > 1:
-        last = max((int(m[1]) for link in doc.xpath('//a/@href')
-                    if (m := re.fullmatch(r'\?lg=cn&page=([1-9]\d{0,3})', link))), default=1)
-        if page > last:
-            return []
         doc = document(net.request(src, base + f'?lg=cn&page={page}'))
     rows = _xkcd_rows(src, doc)
     if page == 1:

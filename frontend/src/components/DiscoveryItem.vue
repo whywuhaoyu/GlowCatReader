@@ -8,7 +8,7 @@ import {entryMap,health} from '../source_center'
 import {type Mode,type Hit,type Card} from '../discovery'
 import {chapterCount,itemId,shelved,sourceFacts,workCover,type Work} from '../discovery_results'
 
-const props=defineProps<{card:Card;mode:Mode;family:Family;library:Map<string,Work>;busy?:boolean;random?:boolean;compare?:boolean;switching?:boolean;single?:boolean;picked?:boolean;canRotate?:boolean}>()
+const props=defineProps<{card:Card;mode:Mode;family:Family;library:Map<string,Work>;busy?:boolean;random?:boolean;canIgnore?:boolean;compare?:boolean;switching?:boolean;single?:boolean;picked?:boolean;canRotate?:boolean}>()
 const emit=defineEmits<{detail:[row:Hit];later:[row:Hit];read:[id:string];compare:[];author:[name:string];genre:[name:string];ignore:[row:Hit];another:[]}>()
 const row=computed(()=>props.card.main)
 const comic=props.family==='comic'
@@ -77,7 +77,7 @@ function focusOut(e:FocusEvent){if(!(e.currentTarget as HTMLElement).contains(e.
       <button @click="open">查看作品</button>
       <button v-if="row.author&&row.author!==row.source_name" @click="menu=false;emit('author',row.author)">同一作者</button>
       <button v-if="row.genres?.length" @click="menu=false;emit('genre',row.genres[0])">同类 · {{row.genres[0]}}</button>
-      <button v-if="random" @click="menu=false;emit('ignore',row)"><EyeOff/>不再推荐</button>
+      <button v-if="random||canIgnore" @click="menu=false;emit('ignore',row)"><EyeOff/>不再推荐</button>
       <button @click="menu=false">收起</button>
     </div>
   </article>

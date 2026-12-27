@@ -1,5 +1,5 @@
 <script lang="ts">
-import {BookOpen, Compass, Network, Download, History, PanelsTopLeft, PenLine, Plus, Search, Settings} from 'lucide-vue-next'
+import {BookOpen, Compass, Network, Download, History, PanelsTopLeft, PenLine, Plus, Search, Settings, Smartphone} from 'lucide-vue-next'
 
 // 导航本身也是 Ctrl + 数字 的顺序。阅读和创作时整栏收起。
 export const windowTabs = [
@@ -16,7 +16,7 @@ export type WindowTab=typeof windowTabs[number]['id']|'settings'|'sources'|'down
 import logo from '../desk-mark.svg?inline'
 
 defineProps<{active:WindowTab;disabled:boolean;canImport:boolean}>()
-const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[]}>()
+const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[];phone:[]}>()
 </script>
 
 <template>
@@ -53,6 +53,9 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[]}>()
       <button class="quick-search" aria-label="搜索藏书" aria-keyshortcuts="Control+k"
         title="搜索书名、作者、来源或漫画　Ctrl + K" :disabled="disabled" @click="emit('search')">
         <Search/><span>书名、作者或来源</span><kbd>Ctrl K</kbd>
+      </button>
+      <button class="desk-phone" title="通过同一 Wi-Fi 从手机传书" :disabled="disabled||!canImport" @click="emit('phone')">
+        <Smartphone/>手机传书
       </button>
       <button class="desk-import" :disabled="disabled||!canImport" title="选择本地图书导入" @click="emit('import')">
         <Plus/>导入
@@ -111,6 +114,7 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[];import:[]}>()
 }
 .mast-actions .quick-search svg{color:var(--ui-ink)}
 .mast-actions kbd{font-size:13px;margin:0 0 0 6px}
+.mast-actions .desk-phone{margin-left:auto;gap:6px;color:var(--ui-accent)}
 .mast-actions .desk-import{background:var(--nav-bg);gap:6px}
 :root[data-navigation=icons] .folio-masthead .desk-rail{padding:0 7px 10px;gap:12px}
 :root[data-navigation=icons] .desk-rail :is(button>span,kbd,.folio-nameplate b){display:none}

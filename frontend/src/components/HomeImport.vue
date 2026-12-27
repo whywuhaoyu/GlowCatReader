@@ -6,7 +6,7 @@ import type {BookGroup} from '../book_types'
 import BookShelfImport from './BookShelfImport.vue'
 
 const props=defineProps<{generation:string}>()
-const emit=defineEmits<{changed:[];read:[id:string];locate:[id:string];imported:[ids:string[]];error:[message:string]}>()
+const emit=defineEmits<{comics:[ids:string[]];comicChange:[];changed:[];read:[id:string];locate:[id:string];imported:[ids:string[]];error:[message:string]}>()
 const importer=ref<InstanceType<typeof BookShelfImport>>()
 const categories=ref<Category[]>([]),groups=ref<BookGroup[]>([])
 const choices=computed(()=>[{value:'',label:'未分类'},...categoryOptions(categories.value).map(c=>({value:c.id,label:c.path}))])
@@ -35,7 +35,7 @@ defineExpose({start,working})
 </script>
 
 <template>
-  <BookShelfImport ref="importer" :generation="props.generation" :categories="choices" :groups="groups"
+  <BookShelfImport ref="importer" @comics="emit('comics',$event)" @comic-change="emit('comicChange')" :generation="props.generation" :categories="choices" :groups="groups"
     @changed="emit('changed')" @read="emit('read',$event)" @locate="emit('locate',$event)"
     @imported="emit('imported',$event)" @error="emit('error',$event)"/>
 </template>

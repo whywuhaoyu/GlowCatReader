@@ -40,6 +40,7 @@ MAX_ENTRY = 20 * 1024 * 1024
 COVER_FORMATS = {'.png': ('PNG', 'image/png'), '.jpg': ('JPEG', 'image/jpeg'),
                  '.jpeg': ('JPEG', 'image/jpeg'), '.webp': ('WEBP', 'image/webp')}
 MAX_COVER = 12 * 1024 * 1024
+TEXT_PART = 200_000
 HEADING = re.compile(r'^[ \t\u3000]*(第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇集][^\r\n]{0,80}|(?:序章|序言|楔子|尾声|后记|番外)[^\r\n]{0,60})[ \t\u3000]*\r?$', re.MULTILINE)
 
 
@@ -89,12 +90,15 @@ class TextEncodingError(ValueError):
     """待选择编码的文本仍可携带摘要进入导入预览。"""
 
 
+def encoding_choices(encoding):
+    if encoding and encoding not in ('utf-8', 'utf-8-sig', 'gb18030'):
+        raise ValueError('文本编码只支持 UTF-8 或 GB18030')
+    return (encoding,) if encoding else ('utf-8-sig', 'gb18030')
+
+
 def text_contents(file, encoding=''):
     raw = file.read_bytes()
-    choices = [encoding] if encoding else ['utf-8-sig', 'gb18030']
-    for choice in choices:
-        if choice not in ('utf-8', 'utf-8-sig', 'gb18030'):
-            raise ValueError('文本编码只支持 UTF-8 或 GB18030')
+    for choice in encoding_choices(encoding):
         try:
             return raw.decode(choice), choice
         except UnicodeDecodeError:
@@ -103,13 +107,13 @@ def text_contents(file, encoding=''):
 
 
 def text_ranges(body):
-    """目录、全文检索和单章读取共用同一组原文边界。"""
+    """保留整本文字接口的旧边界，供兼容读取和分块结果核对。"""
     def segments():
         matches = HEADING.finditer(body)
         previous = next(matches, None)
         if previous is None:
-            for i, start in enumerate(range(0, max(1, len(body)), 200_000)):
-                yield '正文' if not i else f'正文 {i + 1}', start, min(start + 200_000, len(body))
+            for i, start in enumerate(range(0, max(1, len(body)), TEXT_PART)):
+                yield '正文' if not i else f'正文 {i + 1}', start, min(start + TEXT_PART, len(body))
             return
         if body[:previous.start()].strip():
             yield '正文', 0, previous.start()
@@ -119,8 +123,8 @@ def text_ranges(body):
         yield previous.group(1).strip(), previous.end(), len(body)
 
     for title, a, b in segments():
-        for i, start in enumerate(range(a, max(a + 1, b), 200_000)):
-            yield title if not i else f'{title}（续 {i + 1}）', start, min(start + 200_000, b)
+        for i, start in enumerate(range(a, max(a + 1, b), TEXT_PART)):
+            yield title if not i else f'{title}（续 {i + 1}）', start, min(start + TEXT_PART, b)
 
 
 def text_chapters(body):
@@ -136,29 +140,103 @@ def text_length(text):
     return len(text.encode('utf-16-le')) // 2 if text.strip() else 0
 
 
+def _text_windows(stream):
+    """尽量按完整行切块。单行超长正文按块读取，续块开头不能当成新章。"""
+    continued = False
+    while block := stream.read(256 * 1024):
+        if not block.endswith('\n'):
+            extra = stream.readline(TEXT_PART)
+            block += extra
+            if len(extra) == TEXT_PART and not extra.endswith('\n'):
+                # 章名本身一般很短，旧解析也允许超长的缩进、尾空白和章号。
+                start = block.rfind('\n') + 1
+                if start or not continued:
+                    tail = block[start:]
+                    if len(tail.lstrip(' \t\u3000')) < 2 or HEADING.fullmatch(tail) or HEADING.fullmatch(tail + '章'):
+                        block += stream.readline()
+        yield block, 1 if continued else 0
+        continued = not block.endswith('\n')
+
+
+def _scan_text(file, encoding, index):
+    codec = 'utf-8' if encoding == 'utf-8-sig' else encoding
+    parts = []
+    preview = rest = ''
+    title = None
+    position = count = piece = 0
+    preface = False
+
+    def append(chunk, final):
+        nonlocal rest, position, count, piece, preface
+        if title is None and not preface and chunk.strip():
+            preface = True
+        text = rest + chunk
+        n = (len(text) + (TEXT_PART - 1 if final else 0)) // TEXT_PART
+        if final and not piece:
+            n = max(1, n)  # 保留空章，确保旧书签的章序不变。
+        if index:
+            for i in range(n):
+                part = text[i * TEXT_PART:(i + 1) * TEXT_PART]
+                end = position + len(part.encode(codec))
+                label = title or '正文'
+                if piece + i:
+                    label += f'（续 {piece + i + 1}）'
+                parts.append((label, position, end, text_length(part)))
+                position = end
+        count += n
+        piece += n
+        rest = text[n * TEXT_PART:]
+
+    with file.open('rb') as raw:
+        if encoding == 'utf-8-sig':
+            if raw.read(3) == codecs.BOM_UTF8:
+                position = 3
+            else:
+                raw.seek(0)
+        # 保留 CRLF、空行和原文字符边界，不能用通用换行转换。
+        with io.TextIOWrapper(raw, encoding=codec, newline='\n') as stream:
+            for block, start in _text_windows(stream):
+                if len(preview) < 600:
+                    preview += block[:600 - len(preview)]
+                cursor = 0
+                for match in HEADING.finditer(block, start):
+                    append(block[cursor:match.start()], True)
+                    if title is None and not preface:
+                        parts.clear()
+                        count = 0
+                    title = match.group(1).strip()
+                    piece = 0
+                    cursor = match.end()
+                    if index:
+                        position += len(match.group().encode(codec))
+                append(block[cursor:], False)
+        append('', True)
+    if title is None:
+        for i in range(1, len(parts)):
+            parts[i] = (f'正文 {i + 1}', *parts[i][1:])
+    # 非规范编码可能无法按相同字节长度反向编码，沿用原解析结果。
+    if index and position != file.stat().st_size:
+        return encoding, preview, count, None
+    return encoding, preview, count, tuple(parts)
+
+
+def scan_text(file, encoding='', *, index=False):
+    """全文件验证编码，返回编码、预览、章数和按需生成的字节区间。"""
+    for choice in encoding_choices(encoding):
+        try:
+            return _scan_text(file, choice, index)
+        except UnicodeDecodeError:
+            pass
+    raise TextEncodingError('无法识别文字编码，请选择 UTF-8 或 GB18030 后重试')
+
+
 @lru_cache(maxsize=6)
 def text_index(path, checksum, encoding, version):
-    # 仅在本进程保留少量不可变目录，重新启动或更换原件、书库、编码后自动重建。
-    body, codec = text_contents(path, encoding)
-    pos = prev = 0
-    if codec == 'utf-8-sig':
-        with path.open('rb') as stream:
-            if stream.read(3) == codecs.BOM_UTF8:
-                pos = 3
-        codec = 'utf-8'
-    parts = []
-    for title, a, b in text_ranges(body):
-        pos += len(body[prev:a].encode(codec))
-        raw = body[a:b]
-        end = pos + len(raw.encode(codec))
-        parts.append((title, pos, end, text_length(raw)))
-        pos, prev = end, b
+    # 缓存只保存目录；初读、导入和全文检索均不需要把大书整体常驻内存。
+    selected, _, _, parts = scan_text(path, encoding, index=True)
     if version != file_version(path):
         raise ValueError('书籍原件已变化，请重新打开')
-    if pos != version[-1]:
-        # 非规范编码可能无法按相同字节长度反向编码，沿用原解析结果。
-        return codec, None
-    return codec, tuple(parts)
+    return 'utf-8' if selected == 'utf-8-sig' else selected, parts
 
 
 def txt_part(row, path, index=None):
@@ -182,6 +260,45 @@ def txt_part(row, path, index=None):
     if len(raw) != end - start or version != file_version(path):
         raise ValueError('书籍原件已变化，请重新打开')
     return title, raw.decode(codec)
+
+
+def text_search_sections(row, path, query_length):
+    version = file_version(path)
+    codec, parts = text_index(path, row['sha256'], row['encoding'], version)
+    if parts is None:
+        body, _ = text_contents(path, row['encoding'])
+        ranges = list(text_ranges(body))
+
+        def sections():
+            for _, start, end in ranges:
+                yield start, end, body[start:end]
+        total = len(ranges)
+    else:
+        def sections():
+            with path.open('rb') as stream:
+                for _, start, end, _ in parts:
+                    stream.seek(start)
+                    data = stream.read(end - start)
+                    if len(data) != end - start:
+                        raise ValueError('书籍原件已变化，请重新打开')
+                    yield start, end, data.decode(codec)
+                if version != file_version(path):
+                    raise ValueError('书籍原件已变化，请重新打开')
+        total = len(parts)
+
+    def joined():
+        # 人为分段可跨界匹配，真实章标题两边不拼接。后缀只作匹配，不重复报告。
+        previous = None
+        for index, (start, end, text) in enumerate(sections()):
+            if previous is not None:
+                prior_end, prior = previous
+                suffix = text[:query_length - 1] if prior_end == start else ''
+                yield index - 1, prior + suffix, len(prior)
+            previous = end, text
+        if previous is not None:
+            yield total - 1, previous[1], len(previous[1])
+
+    return total, joined()
 
 
 def text_markup(text):
@@ -678,7 +795,7 @@ class Books:
             order = ("json_extract(b.data,'$.removed_at') DESC,b.created_at DESC" if removed else
                      "MAX(COALESCE(json_extract(b.data,'$.last_opened_at'),''),"
                      "COALESCE(json_extract(b.data,'$.state.updated_at'),'')) DESC,b.created_at DESC")
-            rows = list(db.execute(_BOOK_QUERY + f" WHERE json_extract(b.data,'$.removed_at') {predicate} ORDER BY {order}"))
+            rows = db.execute(_BOOK_QUERY + f" WHERE json_extract(b.data,'$.removed_at') {predicate} ORDER BY {order}")
             return {'items': [self.item(row) for row in rows]}
 
     def visibility(self, request, removed):
@@ -926,17 +1043,7 @@ class Books:
         skipped = []
         path = self.file(book_id)
         if row['format'] == 'txt':
-            body, _ = text_contents(path, row['encoding'])
-            sections = list(text_ranges(body))
-            total = len(sections)
-
-            def txt_sections():
-                for index, (_, begin, end) in enumerate(sections):
-                    # 人为分段可跨界匹配，真实章标题两边不拼接。后缀仅作匹配，不重复报告。
-                    linked = index + 1 < total and sections[index + 1][1] == end
-                    tail = len(needle) - 1 if linked else 0
-                    yield index, body[begin:end + tail], end - begin
-            chapters = txt_sections()
+            total, chapters = text_search_sections(row, path, len(needle))
         else:
             parts = epub_parts(path, legacy=json.loads(row['data']).get('epub_spine') != 2)
             total = len(parts['chapters'])
@@ -1046,9 +1153,7 @@ class Books:
         kind = file.suffix.lower()[1:]
         title, author, encoding, preview, count = file.stem, '', '', '', 0
         if kind == 'txt':
-            body, encoding = text_contents(file, encoding_hint)
-            preview = body[:600]
-            count = len(text_chapters(body))
+            encoding, preview, count, _ = scan_text(file, encoding_hint)
         elif kind == 'epub':
             details = epub_parts(file, checking=True)
             title, author = details['title'] or title, details['author']
@@ -1264,8 +1369,8 @@ class Books:
             raise ValueError('请选择有效的 TXT 文件')
         if digest_file(file) != request.sha256:
             raise ValueError('文件在预览后发生变化，请重新扫描')
-        body, encoding = text_contents(file, request.encoding)
-        return {'encoding': encoding, 'preview': body[:600]}
+        encoding, preview, _, _ = scan_text(file, request.encoding)
+        return {'encoding': encoding, 'preview': preview}
 
     def update(self, book_id, request):
         with self.store.transaction(request.generation) as db:

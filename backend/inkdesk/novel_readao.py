@@ -10,6 +10,32 @@ _LICENSE = 'https://creativecommons.org/licenses/by-nc/4.0/deed.zh-hans'
 _BOOK = re.compile(r'/books/[a-z0-9]+(?:-[a-z0-9]+)*')
 _CHAPTER = re.compile(r'(/books/[a-z0-9]+(?:-[a-z0-9]+)*)/articles/[0-9]{1,4}/sections/[0-9]{1,4}')
 CATEGORIES = ('汉末无名录', '小说与其他', '反焦虑三部曲')
+# 以阅道公开目录页的标题和作者简介为据。书架不展示单书题材，检索时也不逐本请求详情。
+# 仅给地址和书名都一致的版本使用这些标签，其余保留原栏目，避免把整栏随笔当作小说。
+_GENRES = {
+    ('shen-ming-zai-xiang-kou', '神明在巷口'): '悬疑',
+    ('hu-di-zhi-cheng', '湖底之城'): '科幻、悬疑',
+    ('huang-shi-zhi-xia', '黄石之下'): '科幻、硬科幻',
+    ('jun-qun-yi-zhi', '菌群意志'): '科幻、生物科幻',
+    ('ti-ni-huo-yi-tian', '替你活一天'): '科幻、情感',
+    ('xia-yi-xiao-shi', '下一小时'): '科幻、现实主义',
+    ('chang-shu-zhi-men', '常数之门'): '科幻、硬科幻',
+    ('hui-sheng-yu-zhou', '回声宇宙'): '科幻',
+    ('si-wang-shen-qing', '死亡申请'): '科幻、未来',
+    ('jin-zi-ta-zhi-xia', '金字塔之下'): '科幻、硬科幻',
+    ('hei-an-mu-chang', '黑暗牧场'): '科幻、硬科幻',
+    ('zuo-ri-di-qiu', '昨日地球'): '科幻、硬科幻、悬疑',
+    ('kan-bu-jian-de-yin-guo', '看不见的因果'): '科幻、都市、悬疑、怪谈',
+    ('di-qiu-shi-yong-shuo-ming', '地球使用说明'): '科幻',
+    ('yi-bai-ge-kan-jian', '一百个看见'): '寓言',
+    ('an-ceng', '暗层'): '科幻、硬科幻',
+    ('di-shi-san-dong-de-shui-sheng', '第十三洞的水声'): '悬疑',
+    ('ting-jian-feng-de-ren', '听见风的人'): '哲学、随笔',
+    ('star-bow', '星弓'): '科幻、硬科幻、太空',
+    ('silicon-valley-ai-pilgrimage', '去硅谷取一部真经'): '冒险、人工智能',
+    ('california-monsters', '十三岁那年，天快塌了'): '校园、奇幻',
+    ('human-garden', '人类花园'): '科幻、未来',
+}
 SOURCES = [dict(id='readao', kind='readao', name='阅道 · 原创书架', url=_BASE,
                 note='原站小说、历史系列与随笔 · 按篇、节阅读 · 仅非商业使用 · CC BY-NC 4.0', allow_download=True)]
 
@@ -39,10 +65,12 @@ def _catalog(src):
             if not name or not author:
                 continue
             size = a.xpath('string(p[2])').strip()
-            yield dict(title=name[:256], author=author[:160], url=_BASE + path[1:],
+            fallback = '历史' if group == '汉末无名录' else group
+            genres = _GENRES.get((path.removeprefix('/books/'), name), fallback).split('、')
+            yield dict(title=name[:256], author=author[:160], url=_BASE + path[1:], genres=genres,
                        language='英文' if path == '/books/the-monster-that-holds-its-breath' else '简体中文',
                        description=' · '.join(filter(None, [group, size, src['note']])),
-                       _group=group, _match=key(name + author + group + src['name']))
+                       _group=group, _match=key(' '.join((name, author, group, src['name'], *genres))))
 
 
 def search(src, query='', page=1):

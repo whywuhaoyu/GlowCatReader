@@ -5,6 +5,7 @@ interface DropWebView extends EventTarget {
 interface BookDrop {
   paths: string[]
   hasFolder: boolean
+  archivePaths: string[]
 }
 
 /** 在拖入事件仍可读取文件时取得系统对象，交由桌面端核对本机路径。
@@ -18,7 +19,8 @@ export async function droppedBookPaths(event: DragEvent): Promise<BookDrop> {
   const files = Array.from(transfer?.files ?? [])
   if (!transfer || !files.length) throw new Error('请从文件夹拖入本地书籍。')
   if (files.length > 100) throw new Error('每次最多拖入 100 个文件或文件夹，请分批添加。')
-  const hasFolder = Array.from(transfer.items).some(item => item.webkitGetAsEntry()?.isDirectory)
+  const folders = Array.from(transfer.items).filter(item => item.kind === 'file').map(item => item.webkitGetAsEntry()?.isDirectory)
+  const hasFolder = folders.some(Boolean)
   const fallback = '无法读取拖入的路径，请使用「导入书籍」选择文件或文件夹。'
 
   // 主页面的消息通道由 Tauri 占用，为本次拖入创建独立的同源 WebView2 消息通道。
@@ -46,7 +48,8 @@ export async function droppedBookPaths(event: DragEvent): Promise<BookDrop> {
           const paths = (event as MessageEvent).data?.paths
           if (!Array.isArray(paths) || paths.length !== files.length) return fail()
           cleanup()
-          resolve({paths, hasFolder})
+          const archivePaths = paths.filter((path:string, i:number) => !folders[i] && /\.(cbz|zip)$/i.test(path))
+          resolve({paths, hasFolder, archivePaths})
         }, {once: true})
         webview.postMessageWithAdditionalObjects(frame.name, files)
       } catch {

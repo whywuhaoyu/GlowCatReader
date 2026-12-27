@@ -456,6 +456,11 @@ def takes_keyword(pattern):
     return bool(re.search(r'\{\{\s*key\s*\}\}', urldefrag(pattern)[0]))
 
 
+def takes_page(pattern):
+    # URL 片段不会发送到原站，片段里的占位符不能用来续页。
+    return bool(re.search(r'\{\{\s*page\s*\}\}', urldefrag(pattern)[0]))
+
+
 def catalog_matches(rows, query):
     from .novel_index import key
 
@@ -474,6 +479,8 @@ def search(src, query='', page=1):
         if not pattern:
             raise ValueError('此来源没有所选分类，请重新选择')
         spec = rules.get('ruleExplore', spec)
+    if page > 1 and not takes_page(pattern):
+        return []
     base = search_address(pattern, src['url'], query.strip(), page)
     root = document(net.request(src, base))
     result = {}
@@ -492,7 +499,7 @@ def search(src, query='', page=1):
         return items
     filtered = catalog_matches(items, query)
     # 静态目录按当前页匹配，本页没命中仍可由读者主动翻页。
-    if items and not filtered and re.search(r'\{\{\s*page\s*\}\}', pattern):
+    if items and not filtered and takes_page(pattern):
         src['_filtered_page'] = True
     return filtered
 

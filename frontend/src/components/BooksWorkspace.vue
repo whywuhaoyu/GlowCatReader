@@ -2,7 +2,7 @@
 import Cover from "./Cover.vue"
 import CoverWorkshop from "./CoverWorkshop.vue"
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {ListTree,FilePlus,Heart,Globe2,Download,Pause,Bookmark,Pin,BookOpen,Check,SlidersHorizontal,Settings2,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,Trash2,Palette,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
+import {Smartphone,ListTree,FilePlus,Heart,Globe2,Download,Pause,Bookmark,Pin,BookOpen,Check,SlidersHorizontal,Settings2,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,Trash2,Palette,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
 import {useLibraryList} from '../library_list'
 import LibraryListStatus from './LibraryListStatus.vue'
 import {api,ApiError} from '../api'
@@ -57,7 +57,7 @@ const props=defineProps<{
   initialAssistantIntent?:'question'|'outline'|'draft'
   assistantBeforeClose?:()=>Promise<void>
 }>()
-const emit=defineEmits<{changed:[];'close-preview':[];'view-change':[reading:boolean];'section-change':[section:Section];sources:[entry:CenterEntry];discover:[entry:DiscoverEntry];downloads:[comic:boolean];updates:[comic:boolean];back:[]}>()
+const emit=defineEmits<{phone:[];comics:[ids:string[]];changed:[];'close-preview':[];'view-change':[reading:boolean];'section-change':[section:Section];sources:[entry:CenterEntry];discover:[entry:DiscoverEntry];downloads:[comic:boolean];updates:[comic:boolean];back:[]}>()
 const section=ref<Section>(props.initialSection||'shelf')
 watch(section,next=>emit('section-change',next))
 watch(()=>props.initialSection,next=>{
@@ -1184,7 +1184,8 @@ onUnmounted(()=>{
   window.removeEventListener('keydown',keypress);window.removeEventListener('pointerdown',outside);window.removeEventListener('blur',resetDrag);window.removeEventListener('dragend',resetDrag)
   clearTimeout(lastFlash);clearTimeout(noticeTimer);clearTimeout(undoTimer);clearTimeout(expandTimer);emit('view-change',false)
 })
-defineExpose({open:openSearchResult,refresh:load,flush,requestExit,requestSourceLeave})
+const acceptFiles=computed(()=>localReady.value&&!locked.value&&!showTrash.value&&!modal.value&&!bookId.value&&!loading.value&&!inPrivate.value)
+defineExpose({acceptFiles,startImport,open:openSearchResult,refresh:load,flush,requestExit,requestSourceLeave})
 </script>
 
 <template>
@@ -1231,6 +1232,7 @@ defineExpose({open:openSearchResult,refresh:load,flush,requestExit,requestSource
         </button>
       </div>
       <div v-if="!showTrash" class="books-import-wrap">
+        <button v-if="!inPrivate" class="books-action shelf-phone" aria-label="手机传书" title="手机传书" :disabled="locked||!localReady" @click="menu=false;emit('phone')"><Smartphone/><span>手机传书</span></button>
         <button ref="importTrigger" class="primary books-action" :aria-expanded="menu" :disabled="locked||!localReady" @click="menu=!menu"><Plus/>导入书籍</button>
         <div v-if="menu" class="books-menu">
           <button @click="startImport('file')"><FilePlus/>选择文件</button>
@@ -1511,7 +1513,7 @@ defineExpose({open:openSearchResult,refresh:load,flush,requestExit,requestSource
         <button class="shelf-remove" @click="requestRemove(menuBooks)"><Trash2/>移入回收站</button>
       </template>
     </div>
-    <BookShelfImport ref="importer" :generation="generation" :categories="categoryOptions" :groups="groups" @changed="refresh" @locate="locate" @read="open" @error="msg=>error=msg" @imported="showImported"/>
+    <BookShelfImport ref="importer" @comics="emit('comics',$event)" :generation="generation" :categories="categoryOptions" :groups="groups" @changed="refresh" @locate="locate" @read="open" @error="msg=>error=msg" @imported="showImported"/>
     <CoverWorkshop v-if="coverTargets.length" :books="coverTargets" :generation="generation"
       :draft="editing?{title:editTitle.trim()||editing.title,author:editAuthor.trim()}:undefined"
       @close="coverTargets=[]" @busy="coverBusy=$event" @saved="coverApplied"/>

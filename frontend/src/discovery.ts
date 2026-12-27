@@ -3,6 +3,7 @@ import {computed,reactive,ref,shallowRef} from 'vue'
 import {api} from './api'
 import {compactText} from './search_text'
 import {sourceLabels} from './book_shelf'
+import {defaults,readTaste,type Taste} from './interests'
 import {saveLibraryPreference} from './preferences_sync'
 import {friendlyError,type NovelResult} from './online'
 import {defaultScope,entryMap,recordUse,resolveScope,visibleEntries,type DiscoverEntry,type Entry,type Scope} from './source_center'
@@ -12,19 +13,19 @@ export const modes={large:'大封面',grid:'标准宫格',list:'标准列表',co
 export type Mode=keyof typeof modes
 export const sizes=[12,24,36,48,60]
 export interface Hit extends NovelResult{
-  next_page?:boolean;local?:boolean;chapters?:number;words?:number;length?:string;fresh?:number;lastRead?:string;created?:string
+  has_next?:boolean;next_page?:boolean;local?:boolean;chapters?:number;words?:number;length?:string;fresh?:number;lastRead?:string;created?:string
   key:string;ref:string;comic_id?:string;trashed?:boolean;favorite?:boolean;mode?:string;size?:number;count?:number
   cover?:string;region?:string;version?:string;edition?:string;translator?:string;volume?:string;series?:string
   status?:string;completed?:boolean;ext?:string;alias?:string;aliases?:string[];work_id?:string
 }
 export interface Card {key:string;main:Hit;variants:Hit[]}
-type View={mode:Mode;size:number;columns:number;aggregate:boolean;hideStore:boolean;hideTopics:boolean;hidePick:boolean}
+type View=Taste&{mode:Mode;size:number;columns:number;aggregate:boolean;hideStore:boolean;hideTopics:boolean;hidePick:boolean}
 type Display=Record<Family,View>&{favorites:Record<string,string>;ignored:string[]}
 export const emptyFilters=()=>({author:'',genre:'',language:'',status:'',source:'',local:'',length:'',region:'',kind:'',excludeRead:false})
 type History={family:Family;word:string;restricted:boolean}
 export const history=ref<History[]>([])
-const preferences=():View=>({mode:'grid',size:24,columns:0,aggregate:true,hideStore:false,hideTopics:false,hidePick:false})
-const display=():Display=>({novel:preferences(),comic:preferences(),favorites:{},ignored:[]})
+const preferences=(family:Family):View=>({...defaults(family),mode:'grid',size:24,columns:0,aggregate:true,hideStore:false,hideTopics:false,hidePick:false})
+const display=():Display=>({novel:preferences('novel'),comic:preferences('comic'),favorites:{},ignored:[]})
 export const views=ref<Display>(display())
 const prefKey='inkdesk.discovery'
 const historyKey='inkdesk.search.history'
@@ -107,6 +108,7 @@ export function resetDiscovery(){
     const raw=JSON.parse(localStorage.getItem(prefKey)||'{}')
     for(const family of ['novel','comic'] as const){
       const value=raw?.[family]||{}
+    Object.assign(data[family],readTaste(value,family))
       if(Object.hasOwn(modes,value.mode))data[family].mode=value.mode
       if(sizes.includes(value.size))data[family].size=value.size
       if([0,4,5,6,7,8,9,10].includes(value.columns))data[family].columns=value.columns
@@ -128,7 +130,7 @@ type Folder={name:string;url:string;ref:string}
 export function newSession(family:Family){
   const labels=computed(()=>sourceLabels([],visibleEntries.value.filter(s=>s.family===family&&!s.platform)))
   const data=reactive({
-    family,word:'',submitted:'',scope:defaultScope(),purpose:'discovery' as Purpose,filter:emptyFilters(),
+    family,word:'',submitted:'',topic:'',scope:defaultScope(),purpose:'discovery' as Purpose,filter:emptyFilters(),
     order:'arrival',page:1,scroll:0,anchor:'',expanded:'',sub:'browse' as 'browse'|'browseShop'|'random'|'official',
     matches:shallowRef<Hit[]>([]),deferred:shallowRef<Hit[]>([]),status:{} as Record<string,Cursor>,
     scopeKeys:[] as string[],pending:[] as string[],remaining:[] as string[],category:'',folderPage:1,folder:[] as Folder[],
@@ -229,7 +231,7 @@ export function newSession(family:Family){
     pendingHistory=restricted=hidden=false
     seen.clear()
     positions.clear()
-    Object.assign(data,{matches:[],deferred:[],status:{},scopeKeys:[],remaining:[],filter:emptyFilters(),
+    Object.assign(data,{matches:[],deferred:[],status:{},scopeKeys:[],remaining:[],topic:'',submitted:'',filter:emptyFilters(),
       noTrace:false,confidential:false,searched:false,interrupted:false,page:1,scroll:0,anchor:'',expanded:'',warning:'',frozen:false,randomKeys:[]})
   }
   function reveal(){
@@ -237,8 +239,9 @@ export function newSession(family:Family){
     data.deferred=[]
     data.frozen=false
   }
-  function accept(item:Entry,result:Hit[],page:number,previous:Cursor,filtered:boolean){
+  function accept(item:Entry,result:Hit[],page:number,previous:Cursor,continuation:string|null){
     const incoming:Hit[]=[]
+    let filtered=false
     for(const entry of result){
       if(typeof entry.url!=='string'||!entry.title)continue
       const key=item.key+'\n'+entry.url
@@ -253,10 +256,15 @@ export function newSession(family:Family){
       seen.add(key)
       incoming.push(row)
     }
-    const paged=data.category&&!item.builtin?/\{\{\s*page\s*\}\}/.test((item.rules?.glowExplore as {name:string;url:string}[]|undefined)?.find(c=>c.name===data.category)?.url||''):item.paged
-    if(data.frozen&&(data.order!=='arrival'||data.sub==='random'))data.deferred=[...data.deferred,...incoming]
-    else data.matches=[...data.matches,...incoming]
-    data.status[item.key]={...previous,page,error:'',stage:'',next:!!paged&&page<1000&&(incoming.length>0||filtered),count:previous.count+incoming.length}
+    const paged=data.category&&!item.builtin?/\{\{\s*page\s*\}\}/.test((item.rules?.glowExplore as {name:string;url:string}[]|undefined)?.find(c=>c.name===data.category)?.url.split('#')[0]||''):item.paged
+    // paged 表示来源具备分页能力。本次目录可能只有一页，也可能本页恰好被全部过滤。
+    const further=continuation!==null?continuation==='1':result.some(row=>row.has_next??!item.builtin)
+    const next=!!paged&&page<1000&&further&&(!result.length||incoming.length>0||filtered)
+    if(incoming.length){
+      if(data.frozen&&(data.order!=='arrival'||data.sub==='random'||data.sub==='browse'&&(data.submitted||views.value[family].personal)))data.deferred=[...data.deferred,...incoming]
+      else data.matches=[...data.matches,...incoming]
+    }
+    data.status[item.key]={...previous,page,error:'',stage:'',next,count:previous.count+incoming.length}
   }
   async function request(list:string[]){
     if(data.running||!list.length)return
@@ -279,10 +287,10 @@ export function newSession(family:Family){
         data.status[key]={...previous,attempt:page}
         try{
           if(!item)continue
-          let filtered=false
+          let continuation:string|null=null
           const onHeaders=(headers:Headers)=>{
             if(id!==version||!activeKeys.value.has(key))return
-            filtered=headers.get('X-GlowCat-Continue')==='1'
+            continuation=headers.get('X-GlowCat-Continue')
             historyPolicy(headers.get('X-GlowCat-History'))
           }
           const body={source:item.id,query:data.submitted,page,purpose:data.purpose,category:data.category}
@@ -294,7 +302,7 @@ export function newSession(family:Family){
               })
           if(id!==version)return
           if(!activeKeys.value.has(key))continue
-          accept(item,rows,page,previous,filtered)
+          accept(item,rows,page,previous,continuation)
         }catch(e){
           if(id!==version)return
           if(!activeKeys.value.has(key))continue
@@ -320,10 +328,20 @@ export function newSession(family:Family){
       }
     }
   }
+  // 指定来源筛选时只续取这一家，其他来源排队位置不变，清除筛选后仍可继续。
+  function mayContinue(key:string){
+    if(data.filter.source&&data.filter.source!==key)return false
+    const item=entryMap.value.get(key)
+    const purpose=data.sub==='random'?'random':data.sub==='browseShop'?'discovery':data.purpose
+    return !!item?.enabled&&permitted(item.rating,purpose)
+  }
+  const queued=computed(()=>data.remaining.filter(mayContinue))
+  const remote=computed(()=>data.scopeKeys.filter(k=>data.status[k]?.next&&mayContinue(k)))
   async function more(){
     if(data.running)return
     reconcile()
-    const batch=data.remaining.splice(0,24)
+    const batch=queued.value.slice(0,24)
+    data.remaining=data.remaining.filter(k=>!batch.includes(k))
     await request(batch)
   }
   async function start(sources:Entry[],purpose:Purpose,automatic=false,policy=''){
@@ -343,19 +361,19 @@ export function newSession(family:Family){
     await more()
   }
   async function nextRemote(){
-    if(data.running||data.remaining.length)return
-    const list=data.scopeKeys.filter(k=>data.status[k]?.next&&!data.status[k]?.error)
+    if(data.running||queued.value.length)return
+    const list=remote.value
     for(const key of list){
       const status=data.status[key]
       status.attempt=status.page+1
     }
-    data.remaining=list
+    data.remaining=[...data.remaining,...list]
     await more()
   }
   function retry(keys?:string[]){
     return request((keys||data.scopeKeys).filter(k=>data.status[k]?.error))
   }
-  return {data,consume,bindShelf,start,stop,reset,switchTab,more,nextRemote,retry,reveal,reconcile,currentKeys,enterFolder,up}
+  return {data,consume,bindShelf,start,stop,reset,switchTab,queued,remote,more,nextRemote,retry,reveal,reconcile,currentKeys,enterFolder,up}
 }
 export const sessions={novel:newSession('novel'),comic:newSession('comic')}
 export function clearSessions(){

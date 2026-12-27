@@ -72,7 +72,41 @@ fn report(window: &WebviewWindow, id: u32, status: &str, host: &str) {
     let _ = window.emit("platform-status", json!({"id":id, "status":status, "host":host}));
 }
 
-fn layout(tab: &Tab) -> WinResult<()> {
+// 调整尺寸也会反复布局，只有可见状态变化才需要请求 WebView2 调整内存。
+fn memory_target(was_visible: bool, visible: bool) -> Option<COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL> {
+    match (was_visible, visible) {
+        (true, false) => Some(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW),
+        (false, true) => Some(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL),
+        _ => None,
+    }
+}
+
+fn set_memory_target(controller: &ICoreWebView2Controller, target: COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL) {
+    // 让运行库自行回收内存，不暂停脚本、网络或未保存的编辑会话。
+    unsafe {
+        if let Ok(page) = controller.CoreWebView2().and_then(|v| v.cast::<ICoreWebView2_19>()) {
+            let _ = page.SetMemoryUsageTargetLevel(target);
+        }
+    }
+}
+
+// 仅在主窗口最小化与还原的边界调整。切去另一款应用、拖动分隔线或失焦仍可正常阅读。
+pub fn window_visibility(window: &WebviewWindow, was_visible: bool, visible: bool) {
+    let Some(target) = memory_target(was_visible, visible) else { return };
+    let _ = window.with_webview(move |view| {
+        set_memory_target(&view.controller(), target);
+        TABS.with(|tabs| {
+            let Ok(tabs) = tabs.try_borrow() else { return };
+            for tab in tabs.values().filter(|tab| tab.bounds.is_some()) {
+                if let Some(controller) = &tab.controller {
+                    set_memory_target(controller, target);
+                }
+            }
+        });
+    });
+}
+
+fn layout(tab: &Tab, was_visible: bool) -> WinResult<()> {
     if let Some(c) = &tab.controller {
         unsafe {
             if let Some(rect) = tab.bounds {
@@ -87,6 +121,10 @@ fn layout(tab: &Tab) -> WinResult<()> {
             } else {
                 let _ = ShowWindow(tab.host.0, SW_HIDE);
                 c.SetIsVisible(false)?;
+            }
+            // 低内存目标不会暂停脚本或重载页面。旧运行库不支持时保持原行为。
+            if let Some(target) = memory_target(was_visible, tab.bounds.is_some()) {
+                set_memory_target(c, target);
             }
         }
     }
@@ -280,7 +318,8 @@ fn create(view: tauri::webview::PlatformWebview, window: WebviewWindow, id: u32,
                 tab.controller = Some(c.clone());
                 Some(tab.clone())
             });
-            let updated = if let Some(tab) = current { layout(&tab) } else { c.Close() };
+            // 控制器创建时默认为普通内存目标，异步创建期间可能已经切到其他标签。
+            let updated = if let Some(tab) = current { layout(&tab, true) } else { c.Close() };
             if updated.is_err() {
                 remove(id);
                 report(&window, id, "unavailable", "");
@@ -321,11 +360,12 @@ pub async fn platform_tab(window: WebviewWindow, id: u32, action: String, platfo
                 let current = TABS.with(|t| {
                     let mut tabs = t.borrow_mut();
                     let tab = tabs.get_mut(&key)?;
+                    let was_visible = tab.bounds.is_some();
                     tab.bounds = if active { rect } else { None };
-                    Some(tab.clone())
+                    Some((tab.clone(), was_visible))
                 });
-                let Some(tab) = current else { return true };
-                if layout(&tab).is_ok() { return true; }
+                let Some((tab, was_visible)) = current else { return true };
+                if layout(&tab, was_visible).is_ok() { return true; }
                 unsafe { let _ = ShowWindow(tab.host.0, SW_HIDE); }
                 false
             });
@@ -365,6 +405,14 @@ pub async fn platform_tab(window: WebviewWindow, id: u32, action: String, platfo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn background_tabs_trim_memory_and_restore_when_shown() {
+        assert_eq!(memory_target(true, false), Some(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW));
+        assert_eq!(memory_target(false, true), Some(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL));
+        assert_eq!(memory_target(false, false), None);
+        assert_eq!(memory_target(true, true), None);
+    }
+
     #[test]
     fn layout_failure_is_scoped_to_the_broken_tab() {
         for ids in [[1, 2, 3], [2, 3, 1], [3, 1, 2]] {

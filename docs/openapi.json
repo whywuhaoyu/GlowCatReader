@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "光猫阅读本机接口",
-    "version": "0.2.4"
+    "version": "0.2.5"
   },
   "paths": {
     "/api/health": {
@@ -17,6 +17,90 @@
                 "schema": {
                   "$ref": "#/components/schemas/Health"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/phone/interfaces": {
+      "get": {
+        "summary": "Addresses",
+        "operationId": "addresses_api_phone_interfaces_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/phone/start": {
+      "post": {
+        "summary": "Start",
+        "operationId": "start_api_phone_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_start_api_phone_start_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/phone/status": {
+      "post": {
+        "summary": "Status",
+        "operationId": "status_api_phone_status_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/phone/stop": {
+      "post": {
+        "summary": "Finish",
+        "operationId": "finish_api_phone_stop_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           }
@@ -9531,6 +9615,27 @@
           "confirmed"
         ],
         "title": "Body_privacy_reset_api_preferences_privacy_reset_post"
+      },
+      "Body_start_api_phone_start_post": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 15,
+            "title": "Address"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generation",
+          "address"
+        ],
+        "title": "Body_start_api_phone_start_post"
       },
       "BookIds": {
         "properties": {

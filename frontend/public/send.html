@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="same-origin">
+<title>从手机传书 · 光猫阅读</title>
+<style>
+:root{color-scheme:light dark;--bg:#faf9f5;--ink:#222d29;--muted:#53615c;--green:#205949;--line:#d8ded9;--on:#fff;--error:#9f3829}
+@media(prefers-color-scheme:dark){:root{--bg:#191e1c;--ink:#e8ede8;--muted:#a3b6ae;--green:#9ad5bb;--on:#10271f;--line:#37423c;--error:#ffb3a6}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;margin:auto;max-width:510px;padding:max(22px,env(safe-area-inset-top)) 24px max(20px,env(safe-area-inset-bottom));min-height:100vh;min-height:100svh;display:flex;flex-direction:column}
+header,label,.row,.meta{display:flex;align-items:center;justify-content:space-between;gap:12px}
+strong,h1{font-family:"Songti SC",STSong,SimSun,serif}
+strong{display:flex;align-items:center;gap:8px;font-size:18px}
+svg,#status,.state{color:var(--green)}
+#status{font-size:14px}
+#status::before{content:"";display:inline-block;width:8px;height:8px;background:currentColor;border-radius:100%;margin-right:7px}
+main{margin:auto 0;padding:clamp(32px,8.5vh,82px) 0}
+h1{font-size:29px;font-weight:600;margin:0}
+p{margin:6px 0 28px;color:var(--muted)}
+button,input{font:inherit;color:inherit;touch-action:manipulation}
+button{cursor:pointer;border:none;background:none;min-height:44px;color:var(--green)}
+.primary{width:100%;background:var(--green);color:var(--on);font-size:16px;font-weight:600;border-radius:5px;min-height:50px}
+button:active{opacity:.8}
+button:disabled{opacity:.48;cursor:default}
+#code{display:block;border:1px solid var(--line);background:transparent;border-radius:5px;font-size:22px;letter-spacing:.22em;text-align:center;width:100%;padding:12px 0;margin-bottom:16px}
+small,label,footer,.meta{color:var(--muted);font-size:14px}
+small{display:block;margin-top:14px}
+label{min-height:46px}
+input[type=checkbox]{width:37px;height:22px;appearance:none;border-radius:22px;border:1px solid var(--line);background:transparent;padding:2px;margin:0}
+input[type=checkbox]::before{content:"";display:block;width:16px;height:16px;border-radius:100%;background:var(--muted)}
+input:checked{background-color:var(--green)}
+input:checked::before{translate:15px;background:var(--on)}
+#queue:not(:empty){margin-top:20px;border-top:1px solid var(--line)}
+article{padding:14px 0;border-bottom:1px solid var(--line)}
+.row>span:first-child{overflow-wrap:anywhere}
+.state{flex-shrink:0;font-size:14px}
+.meta{margin-top:4px;min-height:21px;gap:6px;flex-wrap:wrap}
+.meta>button{margin:-8px 0;padding:0 4px}
+progress{display:block;margin-top:8px;width:100%;height:5px;border:0;border-radius:4px;background:var(--line);accent-color:var(--green)}
+progress::-webkit-progress-bar{background:var(--line);border-radius:4px}
+progress::-webkit-progress-value{background:var(--green);border-radius:4px}
+#message,.bad{color:var(--error)}
+#message:not(:empty){margin-top:14px}
+footer{text-align:center;font-size:13px}
+[hidden]{display:none!important}
+@media(max-height:610px){main{padding:18px 0}p{margin-bottom:16px}}
+</style>
+<script src="/sender.js" defer></script>
+</head>
+<body>
+<header>
+  <strong><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15M6 4V1l4 4M18 4V1l-4 4"/></svg>光猫阅读</strong>
+  <span id="status" role="status">正在连接</span>
+</header>
+<main>
+  <h1>从手机传书</h1>
+  <p>传完自动入架，漫画单独归类。</p>
+  <form id="pair" hidden>
+    <label for="code">输入电脑上的 8 位配对码</label>
+    <input id="code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required>
+    <button class="primary">连接电脑</button>
+    <small>若电脑已显示「已连接」，请在电脑上停止接收，再重新开启并扫码。</small>
+  </form>
+  <section id="picker" hidden>
+    <input id="files" type="file" hidden multiple>
+    <button id="choose" class="primary" type="button">＋ 选择文件</button>
+    <small>TXT、EPUB、PDF 每份限 120 MB<br>漫画 CBZ、ZIP、PDF 每份限 512 MB<br>每次接收最多 100 份，共 2 GB</small>
+    <label>PDF 当漫画读（选文件前开启）<input type="checkbox" id="comic" role="switch"></label>
+  </section>
+  <div id="message" role="alert"></div>
+  <section id="queue" aria-label="发送记录"></section>
+</main>
+<footer>传输期间请保持页面打开</footer>
+</body>
+</html>

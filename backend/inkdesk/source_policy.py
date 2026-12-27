@@ -67,7 +67,7 @@ def metadata(src, family, prefs=None):
     genres = configured.get('genres', spec.get('glowGenres', []))
     language = configured.get('language', spec.get('glowLanguage', src.get('language', '未标注')))
     pattern = spec.get('searchUrl', '')
-    paged = configured.get('paged', bool(re.search(r'\{\{\s*page\s*\}\}', pattern)))
+    paged = configured.get('paged', source_rules.takes_page(pattern))
     kind = src.get('kind')
     mode = 'fixed' if kind == 'direct' else 'search'
     if (kind in ('opds', 'webdav') or kind == 'legado' and not source_rules.takes_keyword(pattern)

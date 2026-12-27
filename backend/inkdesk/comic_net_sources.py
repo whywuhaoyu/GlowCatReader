@@ -250,7 +250,7 @@ def _receive(source, url, limit, method, output, progress):
                     url = url.replace('{token}', token)
                 ip = resolve_host(host, port, same and source.get('lan', False),
                                   builtin_https=archive_host or _builtin_https(source, target))
-                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.4 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
+                headers = {'Host': urlsplit(url).netloc, 'User-Agent': 'GlowCatReader/0.2.5 (https://github.com/whywuhaoyu/GlowCatReader)', 'Accept-Encoding': 'identity'}
                 if method == 'PROPFIND':
                     headers['Depth'] = '1'
                 auth = None
@@ -449,7 +449,7 @@ def discover(source, query='', folder=''):
     elif kind == 'pepper':
         rows = comic_editions.pepper_editions(source)
     elif kind == 'bh3':
-        rows = comic_catalogs.bh3_entries(source)
+        return comic_catalogs.chinese_books(source, comic_catalogs.bh3_entries(source), query)
     elif kind == 'legado':
         from . import source_rules
         if source.get('id') not in BUILTIN_MAP:

@@ -7,7 +7,7 @@ import {readShelfFlags} from '../book_shelf'
 import {activePlatform,openExternal} from '../platforms'
 import {accessName,centerError,centerLoading,changeSources,defaultScope,entryMap,familyName,loadCenter,resolveScope,visibleEntries,
   type CenterEntry,type DiscoverEntry,type Entry,type Scope} from '../source_center'
-import {canShow,permitted,privacy,privateSearch,privateWork,showRestricted,workRating,type Family,type Purpose} from '../privacy'
+import {canShow,inPrivate,shield,permitted,privacy,privateSearch,privateWork,showRestricted,workRating,type Family,type Purpose} from '../privacy'
 import {aggregate,clearHistory,emptyFilters,history,modes,protectHistory,sensitiveTitles,pageCount,pageSlice,saveDisplay,saveView,sessions,views,
   type Hit,type Mode} from '../discovery'
 import {itemId,matchResult,newAt,rotateBatch,shelved,takeShelf,type Work} from '../discovery_results'
@@ -18,6 +18,9 @@ import ComicDiscover from './ComicDiscover.vue'
 import {comicPosition} from '../comic_pages'
 import StoreHighlights from './StoreHighlights.vue'
 import DiscoveryItem from './DiscoveryItem.vue'
+import InterestBar from './InterestBar.vue'
+import {bookMatch,matchInterests,titleInfo,type Taste} from '../interests'
+import {searchText} from '../search_text'
 import '../discovery.css'
 
 const props=defineProps<{family:Family;generation:string;catalog:Work[];from?:Work;initial?:DiscoverEntry;inactive?:boolean;markLater?:(book:NetworkDetail)=>boolean}>()
@@ -35,6 +38,12 @@ const verb=computed<Purpose>(()=>d.purpose==='private'&&showRestricted.value?'pr
 const scope=computed(()=>resolveScope(family,d.scope,verb.value,props.from?.source_id))
 const eligible=computed(()=>scope.value.sources)
 const options=computed(()=>visibleEntries.value.filter(s=>s.family===family&&s.id!==props.from?.source_id&&s.builtin&&!s.platform&&!s.enabled&&s.rating!=='adult'))
+const starters=computed(()=>{
+  const preferred=comic?['bh3','weicomic','fgo']:['cn-originals','readao','scp-zh']
+  const choices=options.value.filter(s=>s.access==='read')
+  const score=(site:Entry)=>preferred.includes(site.id)?preferred.indexOf(site.id):preferred.length
+  return (tuned.value?choices.sort((a,b)=>score(a)-score(b)):choices).slice(0,3)
+})
 const library=computed(()=>new Map(props.catalog.map(item=>[item.id,item])))
 const privateSwitch=ref(false)
 const forcedPrivate=computed(()=>privateSwitch.value||d.purpose==='private'||d.confidential&&d.word.trim()===d.submitted)
@@ -48,7 +57,14 @@ const categories=computed(()=>eligible.value.flatMap(site=>(site.categories||[])
 const complete=computed(()=>d.scopeKeys.filter(k=>d.status[k]?.page&&!d.status[k]?.error))
 const failures=computed(()=>d.scopeKeys.filter(k=>d.status[k]?.error&&entryMap.value.get(k)?.enabled&&
   permitted(entryMap.value.get(k)!.rating,d.purpose,scope.value.active.mode==='groups')))
-const hasNext=computed(()=>!!d.remaining.length||d.scopeKeys.some(k=>d.status[k]?.next))
+const {queued,remote}=session
+const hasNext=computed(()=>!!queued.value.length||!!remote.value.length)
+const nextFailures=computed(()=>failures.value.filter(k=>d.status[k].attempt>1&&(!d.filter.source||k===d.filter.source)))
+const nextSource=computed(()=>{
+  if(queued.value.length)return '尚有 '+queued.value.length+' 个来源'
+  const keys=remote.value
+  return keys.length===1?entryMap.value.get(keys[0])?.name:'来自 '+keys.length+' 个来源'
+})
 const pool=computed(()=>d.sub==='browseShop'||d.sub==='random'?d.pool:'online')
 const local=computed(()=>pool.value!=='online')
 const laterList=computed(()=>d.sub==='browseShop'&&pool.value==='later')
@@ -98,18 +114,57 @@ function removeFilter(key:Criterion){
 }
 const folders=computed(()=>local.value||d.sub==='random'?[]:candidates.value.filter(r=>r.mode==='folder'))
 const visibleFolders=computed(()=>pageSlice(folders.value,d.folderPage,12))
+const interestVisible=computed(()=>d.sub==='browse'&&!local.value&&!privacy.value.localOnly&&!props.from&&
+  !d.folder.length&&!d.category&&!d.volumes&&allowSaving.value&&!shield.value&&!inPrivate.value)
+const tuned=computed(()=>interestVisible.value&&!d.submitted&&view.value.personal&&d.topic!=='*')
+const topicOnly=computed(()=>tuned.value&&!!d.topic)
+const familyIgnored=(key:string)=>key.startsWith('["'+family+':')||key.startsWith('["'+family+'",')
+const ignoredCount=computed(()=>[...ignored.value].filter(familyIgnored).length)
+const already=computed(()=>{
+  const titles=new Set<string>()
+  for(const row of d.matches)titles.add(searchText(row.title))
+  for(const key of ignored.value){
+    if(!familyIgnored(key))continue
+    try{
+      const [,title]=JSON.parse(key)
+      if(typeof title==='string')titles.add(searchText(title))
+    }catch{/* 旧偏好中的非法记录不影响选书。 */}
+  }
+  return titles
+})
+// 在当前可见、已获准的结果内排序。显式书名搜索和“全部”不受兴趣屏蔽影响。
+const scores=computed(()=>{
+  const rank=new Map<string,number>()
+  if(!interestVisible.value)return rank
+  const q=searchText(d.submitted)
+  if(q){
+    for(const row of candidates.value)rank.set(row.key,bookMatch(q,row))
+  }else if(tuned.value){
+    const match=matchInterests(d.topic?[d.topic]:view.value.topics),skip=matchInterests(view.value.avoid)
+    for(const row of candidates.value){
+      const info=titleInfo(row,entryMap.value.get(row.ref))
+      rank.set(row.key,skip(info)?-1:match(info)?1:0)
+    }
+  }
+  return rank
+})
+function score(row:Hit){return scores.value.get(row.key)??0}
+const matched=computed(()=>tuned.value?results.value.reduce((sum,c)=>sum+Number(score(c.main)>0),0):0)
+const byRelevance=computed(()=>interestVisible.value&&(tuned.value||!!d.submitted))
 const results=computed(()=>{
   const prefs=views.value
   const list=candidates.value.filter(row=>row.mode!=='folder'&&matchResult(row,d.filter,library.value,entryMap.value.get(row.ref))
-    &&(!picking.value||!ignored.value.has(ignoreId(row)))
+    &&(!(picking.value||tuned.value)||!ignored.value.size||!ignored.value.has(ignoreId(row)))
+    &&(!tuned.value||score(row)>=(topicOnly.value?1:0))
     &&(d.sub!=='random'||row.mode!=='file'))
   const groups=aggregate(list,view.value.aggregate,prefs.favorites)
   const priority=(r:Hit)=>entryMap.value.get(r.ref)?.priority??100000
+  if(d.order==='arrival'&&byRelevance.value)groups.sort((a,b)=>score(b.main)-score(a.main))
   if(d.order==='priority')groups.sort((a,b)=>priority(a.main)-priority(b.main))
   if(d.order==='sources')groups.sort((a,b)=>b.variants.length-a.variants.length)
   if(d.order==='title'||d.order==='author'){
-    const key=d.order
-    groups.sort((a,b)=>(a.main[key]||'').localeCompare(b.main[key]||'','zh-CN',{numeric:true}))
+    const key=d.order,compare=new Intl.Collator('zh-CN',{numeric:true}).compare
+    groups.sort((a,b)=>compare(a.main[key]||'',b.main[key]||''))
   }
   if(d.order==='updated')groups.sort((a,b)=>newAt(b.main.updated)-newAt(a.main.updated))
   return groups
@@ -132,6 +187,8 @@ const batchPick=computed(()=>d.sub==='random'&&d.randomKeys.length>1&&!!cards.va
 const shownMode=computed(()=>singlePick.value?'list':batchPick.value?'large':view.value.mode)
 const current=computed(()=>Math.min(d.page,pageCount(cards.value.length,view.value.size)))
 const page=computed(()=>pageSlice(cards.value,current.value,view.value.size))
+const canLoad=computed(()=>!local.value&&!singlePick.value&&!batchPick.value&&hasNext.value&&!d.running)
+const loadingMore=ref(false),loadNote=ref(''),firstNew=ref(''),footerNote=ref(false)
 const compared=computed(()=>cards.value.find(c=>c.key===d.expanded))
 const failuresOnly=computed(()=>!candidates.value.length&&!complete.value.length&&failures.value.length&&!d.running)
 const paused=computed(()=>!local.value&&!d.running&&!d.remaining.length&&d.searched&&!candidates.value.length&&!failuresOnly.value)
@@ -158,11 +215,52 @@ async function restore(focus=false,anchor=false){
   if(!pane||props.inactive||disposed)return
   const pos=page.value.findIndex(c=>c.variants.some(v=>v.key===d.anchor))
   const node=pane.querySelectorAll<HTMLElement>('[data-work-index]')[pos]
-  if(node&&anchor)pane.scrollTop+=node.getBoundingClientRect().top-pane.getBoundingClientRect().top-10
-  else pane.scrollTop=d.scroll
+  if(node&&anchor){
+    const rect=node.getBoundingClientRect(),offset=pane.scrollTop-pane.getBoundingClientRect().top
+    pane.scrollTop=firstNew.value&&offset+rect.bottom<=pane.clientHeight?0:offset+rect.top-10
+  }else pane.scrollTop=d.scroll
   if(focus&&node&&document.activeElement===document.body)node.querySelector<HTMLButtonElement>('.find-title,.find-cover')?.focus({preventScroll:true})
 }
+let loadId=0
+function clearLoad(){
+  loadId++
+  loadingMore.value=false;loadNote.value=firstNew.value=''
+}
+watch([()=>d.status,()=>d.sub,pool,()=>props.inactive],clearLoad,{flush:'sync'})
+async function loadResults(retry?:string[]){
+  if(d.running||loadingMore.value||local.value)return
+  const id=++loadId
+  const keyboard=document.activeElement?.matches(':focus-visible')
+  footerNote.value=!!document.activeElement?.closest('.find-more,.result-pager')
+  const before=new Map(cards.value.map(c=>[c.key,c.variants.length]))
+  loadingMore.value=true;loadNote.value=firstNew.value=''
+  if(retry)await session.retry(retry)
+  else if(queued.value.length)await session.more()
+  else await session.nextRemote()
+  // 检索范围、筛选、页码或页面已经切换时，不让旧请求抢回浏览位置。
+  if(id!==loadId||disposed||props.inactive)return
+  loadingMore.value=false
+  if(d.interrupted){loadNote.value='已停止，已取得的作品仍可查看。';return}
+  // 主动续取按当前排序一次性合并，定位新作品。仅增加同书版本时定位到对应的原卡片。
+  if(d.deferred.length)session.reveal()
+  const list=cards.value
+  const added=list.filter(c=>!before.has(c.key))
+  const first=added[0]||list.find(c=>c.variants.length>(before.get(c.key)||0))
+  if(!first){
+    loadNote.value=nextFailures.value.length||retry?.some(key=>d.status[key]?.error)?'来源加载失败，已保留原有结果。':
+      hasNext.value?'本次没有可显示的新作品，可继续查找。':
+      numberFilters.value?'已查完当前范围，没有更多符合筛选的作品。':'没有更多新作品了。'
+    return
+  }
+  const index=list.indexOf(first)
+  d.frozen=true;d.page=Math.floor(index/view.value.size)+1;d.anchor=first.main.key
+  footerNote.value=footerNote.value&&current.value===slots.value
+  firstNew.value=first.key
+  loadNote.value=added.length?'新增 '+added.length+' 项，已定位到第一项。':'已合入同书的新版本。'
+  await restore(keyboard,true)
+}
 function top(){
+  clearLoad()
   d.scroll=0;d.anchor=''
   if(scroller.value)scroller.value.scrollTop=0
 }
@@ -170,6 +268,7 @@ function go(n:number){
   d.frozen=true;d.page=n;top()
 }
 function reflow(change:Parameters<typeof saveView>[1]){
+  clearLoad()
   const key=d.anchor||page.value[0]?.main.key
   safely(()=>saveView(family,change))
   const at=cards.value.findIndex(c=>c.variants.some(v=>v.key===key))
@@ -229,7 +328,14 @@ async function search(category='',folder=false,only?:Entry,automatic=false){
   closeTools();error.value=notice.value='';top()
   const parent=d.folder.at(-1)
   const list=eligible.value.filter(s=>(!parent||s.key===parent.ref)&&(!category||s.categories?.includes(category)))
-  if(!list.length){session.reset();error.value=privacy.value.localOnly?'仅本地阅读已开启，网络搜索已暂停。':'当前范围没有可查询的来源，请先选择或启用来源。';return}
+  if(!list.length){
+    session.reset()
+    d.submitted=d.word.trim().slice(0,160)
+    // 首次搜索也能在本地匹配选书入口。下方单独说明尚未启用的查询来源。
+    if(interestVisible.value&&!eligible.value.length&&d.submitted)return
+    error.value=privacy.value.localOnly?'仅本地阅读已开启，网络搜索已暂停。':'当前范围没有可查询的来源，请先选择或启用来源。'
+    return
+  }
   await session.start(list,verb.value,automatic,privateSwitch.value?'omit':sensitive.value(d.word))
 }
 async function visitVolume(url:string){
@@ -252,19 +358,57 @@ function surprise(n:number){
   d.randomKeys=rotateBatch(results.value.map(r=>r.key),d.randomKeys,n)
   go(1)
 }
+function selectTopic(label:string){
+  if(!interestVisible.value)return
+  const reload=!!d.submitted||!d.searched
+  d.word=''
+  if(reload){
+    if(eligible.value.length)void search()
+    else session.reset()
+  }
+  d.topic=label
+  closeTools();clearAll()
+  if(d.deferred.length)session.reveal()
+  d.page=1;d.frozen=false;top()
+}
+function saveTaste(patch:Taste){
+  if(!interestVisible.value)return
+  safely(()=>saveView(family,patch))
+  if(!error.value){
+    d.topic='';d.page=1
+    if(!d.submitted){
+      d.order='arrival'
+      if(d.deferred.length)session.reveal()
+      d.frozen=false
+    }
+    top()
+  }
+}
+async function chooseSuggestion(site:Entry,title:string){
+  if(busy.value||!interestVisible.value||sensitive.value(title))return
+  const current=entryMap.value.get(site.key)
+  if(!current?.builtin||current.family!==family||current.platform||current.rating==='adult')return
+  d.word=title;d.order='arrival'
+  if(!current.enabled)await enable(current,true)
+  else await findSuggestion(current)
+}
 function ignoreId(r:Hit){
   const id=itemId(r)
   if(r.local&&id)return JSON.stringify([family,'shelf',id])
   return JSON.stringify([r.ref,r.title,r.author||'',r.volume||'',r.version||''])
 }
-function ignore(r:Hit){
-  if(!allowSaving.value||workRating(r,family)==='adult')transientIgnored.value.add(ignoreId(r))
-  else safely(()=>saveDisplay({ignored:[...views.value.ignored,ignoreId(r)].slice(-3000)}))
+function ignore(variants:Hit[]){
+  const saved=new Set(views.value.ignored)
+  for(const row of variants){
+    if(!allowSaving.value||workRating(row,family)==='adult')transientIgnored.value.add(ignoreId(row))
+    else saved.add(ignoreId(row))
+  }
+  if(saved.size>views.value.ignored.length)safely(()=>saveDisplay({ignored:[...saved].slice(-3000)}))
   if(d.randomKeys.length&&!cards.value.length)surprise(1)
 }
 function restoreIgnored(){
   transientIgnored.value.clear()
-  if(views.value.ignored.length)safely(()=>saveDisplay({ignored:[]}))
+  if(views.value.ignored.length)safely(()=>saveDisplay({ignored:views.value.ignored.filter(key=>!familyIgnored(key))}))
 }
 function prefer(ref:string){
   const key=compared.value?.key
@@ -317,13 +461,24 @@ async function later(row:Hit){
   }catch(e){error.value=friendlyError(e)}
   finally{busy.value=false}
 }
-async function enable(site:Entry){
+async function findSuggestion(site:Entry){
+  if(!interestVisible.value||!eligible.value.some(s=>s.key===site.key)||sensitive.value(d.word))return
+  closeTools();error.value='';top()
+  notice.value='正在「'+site.name+'」查找。再次搜索会使用原来的来源范围。'
+  await session.start([site],verb.value)
+}
+async function enable(site:Entry,suggestion=false){
   if(busy.value)return
+  const {word,scope:range,topic,sub,status}=d
+  const noTrace=privateSearch.value
   busy.value=true;error.value=''
   try{
     await changeSources(props.generation,[site],{enabled:true})
     const selected=entryMap.value.get(site.key)
-    if(!disposed&&selected?.enabled)await search('',false,selected)
+    if(disposed||props.inactive||!selected?.enabled||privacy.value.localOnly||privateSearch.value!==noTrace||
+      d.word!==word||d.scope!==range||d.topic!==topic||d.sub!==sub||d.status!==status)return
+    if(suggestion)await findSuggestion(selected)
+    else await search('',false,selected)
   }catch(e){error.value=friendlyError(e)}
   finally{busy.value=false}
 }
@@ -426,6 +581,10 @@ onBeforeUnmount(()=>{
         <button v-else class="primary find-submit" :disabled="!initialized||privacy.localOnly" @click="search()">搜索</button>
         <button class="find-private" :aria-pressed="forcedPrivate||privateSearch" :disabled="forcedPrivate" :title="forcedPrivate?'为保护隐私，本次不记录关键词与来源使用情况':'本次搜索不记录关键词和来源使用情况'" aria-label="无痕搜索" @click="privateSearch=!privateSearch"><i aria-hidden="true"/><span>无痕</span></button>
       </div>
+      <InterestBar v-if="interestVisible&&initialized" :family="family" :view="view" :topic="d.topic" :term="d.submitted"
+        :busy="busy" :ignored="ignoredCount" :matches="matched" :restrict="scope.active.mode!=='all'"
+        :members="scope.members.map(site=>site.key)" :show-covers="!cards.length&&!d.running&&!numberFilters" :already="already" :sensitive="sensitive"
+        @save="saveTaste" @select="selectTopic" @direct="chooseSuggestion" @restore="restoreIgnored" @error="error=$event"/>
       <div v-if="historyOpen&&shownHistory.length&&!privateSearch" class="find-pools">
         <button v-for="(h,i) in shownHistory" :key="i" @click="d.word=h.word;closeTools();field?.focus()">{{h.word}}</button>
         <button class="link" @click="safely(clearHistory);closeTools()">清空历史</button>
@@ -442,20 +601,21 @@ onBeforeUnmount(()=>{
       <div v-if="local||initialized&&(eligible.length||d.searched)" class="find-tools">
         <div class="find-status" aria-live="polite">
           <strong v-if="local||d.category||d.submitted">{{local?(laterList?'稍后读':'书架选书'):d.category||(d.submitted?'“'+d.submitted+'”':'')}}</strong>
-          <span>已取得 {{cards.length}} 项</span>
+          <span>{{topicOnly?'站内匹配':'已取得'}} {{cards.length}} 项</span>
           <span v-if="!local&&d.searched">{{complete.length}} 个来源已返回</span>
           <span v-if="!local&&d.running">{{d.pending.length}} 个查询中</span>
+          <span v-if="loadNote&&!footerNote">{{loadNote}}</span>
           <button v-if="!local&&failures.length" class="find-warn" :aria-expanded="failOpen" @click="toggleFailures">{{failures.length}} 个异常<ChevronDown/></button>
         </div>
         <div class="find-tools-end">
           <button v-if="!local&&(categories.length||comic)" :aria-expanded="topicsOpen" @click="toggleTopics">专题<ChevronDown/></button>
           <button aria-label="筛选作品" :aria-expanded="filtersOpen" @click="toggleFilters"><SlidersHorizontal/>筛选{{numberFilters?' '+numberFilters:''}}</button>
-          <select v-model="d.order" aria-label="作品排序"><option v-for="(title,key) in orderOptions" :key="key" :value="key">{{title}}</option></select>
+          <select v-model="d.order" aria-label="作品排序"><option v-for="(title,key) in orderOptions" :key="key" :value="key">{{key==='arrival'&&byRelevance?(d.submitted?'相关度优先':'兴趣优先'):title}}</option></select>
           <button v-if="!singlePick&&!batchPick" :aria-expanded="displayOpen" aria-label="显示方式" @click="toggleDisplay"><LayoutGrid/>{{modes[view.mode]}}<ChevronDown/></button>
           <span v-if="slots>1" class="find-turn">
             <button aria-label="快速上一页" :disabled="current===1" @click="go(current-1)"><ChevronLeft/></button>
-            <span>{{current}} / {{slots}}</span>
-            <button aria-label="快速下一页" :disabled="current>=slots" @click="go(current+1)"><ChevronRight/></button>
+            <span :title="!local&&hasNext?'仅统计已取得的页面':undefined">{{!local&&hasNext?'第 '+current+' 页':current+' / '+slots}}</span>
+            <button aria-label="快速下一页" :title="current>=slots&&canLoad?'继续查询所选来源':'下一页'" :disabled="current>=slots&&!canLoad" @click="current<slots?go(current+1):loadResults()"><ChevronRight/></button>
           </span>
         </div>
       </div>
@@ -504,7 +664,7 @@ onBeforeUnmount(()=>{
         <div class="filter-actions">
           <label class="find-check"><input type="checkbox" v-model="d.filter.excludeRead">排除读过的作品</label>
           <button @click="clearAll">清除筛选</button>
-          <button v-if="picking&&ignored.size" @click="restoreIgnored">恢复忽略的 {{ignored.size}} 项</button>
+          <button v-if="picking&&ignoredCount" @click="restoreIgnored">恢复忽略的 {{ignoredCount}} 项</button>
         </div>
       </div>
       <div v-if="d.purpose==='private'||d.deferred.length||numberFilters&&!filtersOpen" class="find-banner">
@@ -517,10 +677,10 @@ onBeforeUnmount(()=>{
       </div>
       <div v-if="!local&&failures.length&&(failOpen||failuresOnly)" class="find-drawer find-fail">
         <header><h3>{{failuresOnly?'所查来源暂时都没有返回结果':'暂时不可用的来源'}}</h3>
-          <button :disabled="d.running" @click="session.retry(failures)"><RefreshCw/>仅重试失败来源</button></header>
+          <button :disabled="d.running" @click="loadResults(failures)"><RefreshCw/>仅重试失败来源</button></header>
         <div v-for="key in failures" :key="key">
           <strong>{{entryMap.get(key)?.name}}</strong><span>{{d.status[key].stage}} · {{d.status[key].error}}</span>
-          <button class="link" :disabled="d.running" @click="session.retry([key])">重试</button>
+          <button class="link" :disabled="d.running" @click="loadResults([key])">重试</button>
           <button class="link" @click="emit('sources',{id:key})">查看或停用</button>
         </div>
       </div>
@@ -540,19 +700,29 @@ onBeforeUnmount(()=>{
           @open="viewWork" @apply="Object.assign(d.filter,$event)" @hide="hideSection"/>
         <div class="find-results" :data-mode="shownMode" :class="{'fixed-columns':!!view.columns&&!batchPick,'find-single':singlePick,'find-picks':batchPick}" :style="{'--find-columns':view.columns}">
           <DiscoveryItem v-for="(card,i) in page" :key="card.key" :card="card" :family="family" :mode="shownMode" :single="singlePick" :picked="batchPick" :can-rotate="results.length>1"
-            :library="library" :switching="!!switchedComic&&switchedComic.id!==itemId(card.main)" :busy="busy" :data-work-index="i" :random="d.sub==='random'"
+            :library="library" :switching="!!switchedComic&&switchedComic.id!==itemId(card.main)" :busy="busy" :data-work-index="i" :class="{'find-first-new':firstNew===card.key}" :random="d.sub==='random'" :can-ignore="tuned"
             @detail="viewWork" @later="later" @read="id=>{remember(card.main);emit('read',id)}" @compare="compare(card.key)"
-            @author="d.filter.author=$event;d.randomKeys=[];top()" @genre="d.filter.genre=$event;d.randomKeys=[];top()" @ignore="ignore" @another="surprise(1)"/>
+            @author="d.filter.author=$event;d.randomKeys=[];top()" @genre="d.filter.genre=$event;d.randomKeys=[];top()" @ignore="ignore(card.variants)" @another="surprise(1)"/>
         </div>
       </template>
       <div v-else-if="!local&&(d.running||centerLoading||!initialized)" class="harbor-empty" role="status">
         <BookOpen/><h2>{{d.running?'正在取回作品':'正在读取来源'}}</h2><p v-if="d.pending.length">{{d.pending.length}} 个来源正在查询或等待。先返回的作品会先显示。</p>
       </div>
+      <div v-else-if="interestVisible&&!eligible.length&&(d.submitted||topicOnly)&&!numberFilters" class="find-banner">
+        <span>当前范围还没有可在光猫内搜索的来源。</span>
+        <button class="link" @click="emit('sources',{filter:family})">选择{{name}}来源</button>
+        <button class="link" @click="picker?.open()">调整搜索范围</button>
+      </div>
+      <div v-else-if="tuned&&(topicOnly||candidates.length)&&!numberFilters&&!failuresOnly" class="find-banner">
+        <span>{{topicOnly?'当前已加载的目录里还没有匹配「'+d.topic+'」的作品。':'偏好已过滤当前目录中的作品。'}}</span>
+        <button class="link" @click="selectTopic('*')">查看全部作品</button>
+        <button class="link" @click="picker?.open()">调整搜索范围</button>
+      </div>
       <div v-else-if="!local&&!eligible.length&&!numberFilters&&!failuresOnly" class="harbor-empty find-start">
         <Compass/><h2>{{privacy.localOnly?'仅本地阅读':options.length?'从一家书店开始':'当前范围没有可查询的来源'}}</h2>
         <p>{{privacy.localOnly?'可以逛逛自己的书架和待读，已下载的章节仍可阅读。':'搜索只会访问你选中的可用来源。可以在来源中心逐个启用、导入规则，或将常用来源放进一个组合。'}}</p>
         <div v-if="!privacy.localOnly&&d.scope.mode==='default'&&scope.active.mode==='all'" class="find-starters">
-          <button v-for="s in options.filter(i=>i.access==='read').slice(0,3)" :key="s.key" :disabled="busy" @click="enable(s)">
+          <button v-for="s in starters" :key="s.key" :disabled="busy" @click="enable(s)">
             <strong>{{s.name}}</strong><small>{{s.language}} · {{accessName[s.access]}}</small><span>启用并浏览<ArrowUpRight/></span>
           </button>
         </div>
@@ -587,11 +757,21 @@ onBeforeUnmount(()=>{
           <button v-if="local" @click="pageKind('browse')">浏览网络来源</button>
         </div>
       </div>
-      <div class="find-more" v-if="!local&&hasNext&&!d.running">
-        <button v-if="d.remaining.length" @click="session.more()">{{d.interrupted?'继续查询':'查询下一批'}} · 尚有 {{d.remaining.length}} 个来源</button>
-        <button v-else @click="session.nextRemote()">继续加载原站下一页</button>
+      <div class="find-more" v-if="!local&&!singlePick&&!batchPick&&(loadingMore||current===slots&&!d.running&&(hasNext||nextFailures.length||loadNote&&footerNote))">
+        <template v-if="loadingMore">
+          <span role="status">正在加载 · {{d.pending.length}} 个来源待返回</span>
+          <button @click="session.stop()">停止加载</button>
+        </template>
+        <template v-else>
+          <span v-if="loadNote&&footerNote" role="status">{{loadNote}}</span>
+          <button v-if="nextFailures.length" @click="loadResults(nextFailures)">重试 {{nextFailures.length}} 个失败来源</button>
+          <template v-if="hasNext">
+            <span>{{nextSource}}</span>
+            <button @click="loadResults()">{{queued.length?(d.interrupted?'继续查询':'查询下一批'):'加载更多作品'}}<ChevronRight/></button>
+          </template>
+        </template>
       </div>
-      <ResultPager v-if="!singlePick&&(slots>1||!local&&hasNext||cards.length>12)" :page="current" :size="view.size" :total="cards.length" :more="!local&&(d.running||hasNext)" @page="go" @size="size=>reflow({size})"/>
+      <ResultPager v-if="!singlePick&&(slots>1||!local&&hasNext||cards.length>12)" :page="current" :size="view.size" :total="cards.length" :more="!local&&(d.running||hasNext)" :can-load="canLoad" @load="loadResults()" @page="go" @size="size=>reflow({size})"/>
     </div>
     <dialog class="ui find-compare" ref="comparison" aria-label="比较来源" @click.self="comparison?.close()" @close="d.expanded=''">
       <section class="sheet" v-if="compared">

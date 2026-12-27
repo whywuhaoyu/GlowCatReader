@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,defineAsyncComponent,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,nextTick,onMounted,onUnmounted,ref,shallowRef,watch,watchEffect} from 'vue'
 import {BookOpen,ShieldCheck,X} from 'lucide-vue-next'
 import {ApiError,api,native} from './api'
 import {hydrateAppearance} from './appearance'
@@ -14,20 +14,24 @@ import {recentTime} from './book_shelf'
 import {UnsavedWriting,type WritingProject,type WritingReference,type ProjectSummary} from './writing'
 import {flushPreferences,hydratePreferencesFromDatabase,pausePreferenceSync,preferenceWarning,syncPreference,
   PrivacyIssue,resetPrivacy} from './preferences_sync'
-import WritingLibrary from './components/WritingLibrary.vue'
 import RecentPage from './components/RecentPage.vue'
 import WindowNavigation,{windowTabs,type WindowTab as Tab} from './components/WindowNavigation.vue'
-import LibrarySearch from './components/LibrarySearch.vue'
 import HomeImport from './components/HomeImport.vue'
+import ShelfDrop from './components/ShelfDrop.vue'
+import {useWindowPalette} from './window_palette'
 import AppTooltip from './components/AppTooltip.vue'
 import {activePlatform,clearPlatforms,hydratePlatforms} from './platforms'
 import PlatformTabs from './components/PlatformTabs.vue'
-import DataPanel from './components/DataPanel.vue'
-import SettingsPanel,{type SettingsTab} from './components/SettingsPanel.vue'
+import type {SettingsTab} from './components/SettingsPanel.vue'
 import LibraryRecovery,{type Recovery} from './components/LibraryRecovery.vue'
 import LibraryListStatus from './components/LibraryListStatus.vue'
 import {useLibraryList} from './library_list'
 
+const PhoneTransfer=defineAsyncComponent(()=>import('./components/PhoneTransfer.vue'))
+const WritingLibrary=defineAsyncComponent(()=>import('./components/WritingLibrary.vue'))
+const LibrarySearch=defineAsyncComponent(()=>import('./components/LibrarySearch.vue'))
+const SettingsPanel=defineAsyncComponent(()=>import('./components/SettingsPanel.vue'))
+const DataPanel=defineAsyncComponent(()=>import('./components/DataPanel.vue'))
 const Sources=defineAsyncComponent(()=>import('./components/SourceCenter.vue'))
 const Books=defineAsyncComponent(()=>import('./components/BooksWorkspace.vue'))
 const Comics=defineAsyncComponent(()=>import('./components/ComicsWorkspace.vue'))
@@ -37,7 +41,7 @@ const ModelSettings=defineAsyncComponent(()=>import('./components/IndependentAss
 
 type Section='shelf'|'discover'|'platforms'|'updates'|'downloads'|'sources'
 type Opening={detail?:string;locate?:string;imported?:string[];section?:Section;query?:string;importComic?:boolean;trash?:boolean;center?:CenterEntry;discovery?:DiscoverEntry;comic?:boolean}
-type Page={flush:()=>Promise<void>;consumeBack?:()=>boolean;open?:(id:string)=>Promise<void>;requestSourceLeave?:(next:()=>void)=>void;requestExit?:(exit:()=>void)=>void}
+type Page={startImport?:(event:DragEvent)=>void;acceptFiles?:boolean;refresh?:()=>Promise<unknown>;flush:()=>Promise<void>;consumeBack?:()=>boolean;open?:(id:string)=>Promise<void>;requestSourceLeave?:(next:()=>void)=>void;requestExit?:(exit:()=>void)=>void}
 const tab=ref<Tab>('recent'),generation=ref(''),root=ref(''),busy=ref(false),notice=ref(''),ready=ref(false)
 const reading=ref(false),bookId=ref(''),comicId=ref('')
 const section=ref<Section>('shelf'),opening=ref<Opening>({}),entryKey=ref(0)
@@ -71,13 +75,28 @@ const homeImport=ref<InstanceType<typeof HomeImport>>()
 const homePreview=ref('')
 let savedHomeTop=0,returnControl=''
 const projectId=ref(''),chapterId=ref(''),sourceBookId=ref(''),references=ref<WritingReference[]>([]),editing=ref(false)
-const localBooks=ref<Book[]>([]),onlineBooks=ref<Book[]>([]),comics=ref<Comic[]>([]),projects=ref<ProjectSummary[]>([])
+// 最近与搜索只替换整批只读结果。书架、漫画和编辑器各自维护可编辑的数据。
+const localBooks=shallowRef<Book[]>([]),onlineBooks=shallowRef<Book[]>([]),comics=shallowRef<Comic[]>([]),projects=shallowRef<ProjectSummary[]>([])
 const workQuery=ref('')
 const view=ref<Page>(),assistant=ref<Page&{refreshStatus:()=>Promise<void>}>(),home=ref<HTMLElement>()
 const config=ref<{unsaved:boolean;busy:boolean;requestLeave:(next:()=>void)=>void}>()
 const modelDialog=ref<HTMLDialogElement>()
 const immersive=computed(()=>reading.value||editing.value)
 const systemTheme=window.matchMedia('(prefers-color-scheme: dark)')
+useWindowPalette(reading)
+const phoneOpen=ref(false)
+const receiver=ref<{requestExit:(exit:()=>void)=>void}>()
+function finishPhone(books:string[],comics:string[],target?:'shelf'|'comics'){
+  phoneOpen.value=false
+  if(target==='shelf'&&books.length)open('shelf','','',{imported:books})
+  else if(target==='comics'&&comics.length)open('comics','','',{imported:comics})
+  else if(tab.value==='recent'&&(books.length||comics.length))loadCollection()
+  else if(tab.value==='shelf'&&books.length||tab.value==='comics'&&comics.length)void view.value?.refresh?.()
+}
+function fromExplorer(event:DragEvent){
+  if(tab.value==='recent')homeImport.value?.start(event)
+  else if(tab.value==='shelf')view.value?.startImport?.(event)
+}
 const readTheme=()=>{const v=localStorage.getItem('inkdesk.theme');return v==='system'||v==='dark'||v==='paper'?v:'light'}
 function applyTheme(){document.documentElement.dataset.theme=theme.value==='system'?(systemTheme.matches?'dark':'light'):theme.value}
 const theme=ref<string>(readTheme())
@@ -112,7 +131,7 @@ async function run(action:()=>Promise<void>){
 }
 const recovery=ref<Recovery>()
 const localList=useLibraryList('本地书',signal=>api<{items:Book[]}>('/books',undefined,signal),
-  list=>{localBooks.value=[...list.items]})
+  list=>{localBooks.value=list.items})
 const onlineList=useLibraryList('网络书',signal=>api<{items:Book[]}>('/online-books',undefined,signal),
   list=>{onlineBooks.value=list.items.filter(b=>!b.removed)})
 const comicList=useLibraryList('漫画',signal=>api<{items:Comic[]}>('/comics',undefined,signal),
@@ -122,17 +141,28 @@ const workList=useLibraryList('作品',signal=>workbenchApi<ProjectSummary[]>('/
   works=>{projects.value=works.sort((a,b)=>b.updated_at.localeCompare(a.updated_at))})
 const searchLists=[localList,onlineList,comicList]
 const lists=[...searchLists,workList]
-const books=computed(()=>[...localBooks.value,...onlineBooks.value].sort((a,b)=>recentTime(b).localeCompare(recentTime(a))
-  ||Number(b.progress>0)-Number(a.progress>0)||b.created_at.localeCompare(a.created_at)))
-const homeBooks=computed(()=>books.value.filter(b=>canShow(b,'novel','recent')))
-const homeComics=computed(()=>comics.value.filter(c=>canShow(c,'comic','recent')))
-const searchableBooks=computed(()=>books.value.filter(b=>canShow(b,'novel','search')))
-const searchableComics=computed(()=>comics.value.filter(c=>canShow(c,'comic','search')))
+const homeBooks=shallowRef<Book[]>([]),homeComics=shallowRef<Comic[]>([])
+const searchableBooks=shallowRef<Book[]>([]),searchableComics=shallowRef<Comic[]>([])
+// 切页后同步清空派生结果，避免未再访问的 computed 长期保留上次整份书库。
+watchEffect(()=>{
+  const recent=tab.value==='recent'
+  const books=[...localBooks.value,...onlineBooks.value].sort((a,b)=>recentTime(b).localeCompare(recentTime(a))
+    ||Number(b.progress>0)-Number(a.progress>0)||b.created_at.localeCompare(a.created_at))
+  homeBooks.value=recent||tab.value==='settings'?books.filter(b=>canShow(b,'novel','recent')):[]
+  homeComics.value=recent?comics.value.filter(c=>canShow(c,'comic','recent')):[]
+  searchableBooks.value=searchOpen.value?books.filter(b=>canShow(b,'novel','search')):[]
+  searchableComics.value=searchOpen.value?comics.value.filter(c=>canShow(c,'comic','search')):[]
+})
 const canImport=computed(()=>localList.state.value==='ready'&&!homeImport.value?.working)
 const settled=computed(()=>lists.every(list=>list.state.value!=='loading'))
 const incomplete=computed(()=>lists.some(list=>list.state.value==='failed'))
+function releaseCollection(keepLocal=false){
+  if(!keepLocal){localList.cancel();localBooks.value=[]}
+  onlineList.cancel();onlineBooks.value=[]
+  comicList.cancel();comics.value=[]
+}
 function loadCollection(){
-  localBooks.value=[];onlineBooks.value=[];comics.value=[]
+  releaseCollection()
   for(const list of searchLists)void list.reload()
 }
 function load(){
@@ -145,6 +175,9 @@ function showSearch(){
   if(tab.value!=='recent')loadCollection()
   searchOpen.value=true
 }
+watch(searchOpen,open=>{
+  if(!open&&tab.value!=='recent')releaseCollection(tab.value==='settings')
+})
 function clearSearch(){
   searchOpen.value=false
   lastSearch.value=undefined
@@ -304,9 +337,15 @@ async function go(where:Tab,id='',chapter='',refs:WritingReference[]=[],source='
     chapterId.value=chapter
     editing.value=!!(id||source)
   }
+  const keepLocal=where==='settings'&&tab.value==='recent'&&localList.state.value==='ready'
   tab.value=where
   if(where==='recent')load()
-  if(where==='writing'&&!editing.value)void workList.reload()
+  else{
+    projects.value=[]
+    releaseCollection(keepLocal)
+    if(where==='settings'&&!keepLocal)void localList.reload()
+    if(where==='writing'&&!editing.value)void workList.reload()
+  }
   await nextTick()
   if(home.value&&!savedHomeTop)home.value.scrollTop=0
 }
@@ -415,6 +454,7 @@ function closeEditor(id?:string){
 }
 function requestExit(){
   if(busy.value)return
+  if(phoneOpen.value){receiver.value?.requestExit(requestExit);return}
   if(searchOpen.value)clearSearch()
   leaveSettings(()=>void leaveSource(()=>{
     const exit=()=>void run(close)
@@ -486,7 +526,7 @@ onUnmounted(()=>{
   </dialog>
   <div class="frame ink-window" data-edition="folio-5217">
     <WindowNavigation v-show="!immersive" :active="currentTab" :disabled="!ready||busy||!!archive?.busy||!!homeImport?.working"
-      :can-import="canImport" @navigate="navigate" @search="showSearch" @import="homeImport?.start('file')"/>
+      :can-import="canImport" @phone="phoneOpen=true" @navigate="navigate" @search="showSearch" @import="homeImport?.start('file')"/>
     <div class="content">
       <PlatformTabs :return-label="section==='shelf'?'书架':'返回发现'" :visible="ready&&!searchOpen&&!immersive&&(tab==='shelf'||tab==='comics'||tab==='sources')" :comic="tab==='comics'"/>
       <LibraryRecovery v-if="recovery" :recovery="recovery" :busy="busy" @retry="run(initialize)" @close="requestExit"/>
@@ -518,7 +558,7 @@ onUnmounted(()=>{
       </main>
       <Sources v-else-if="tab==='sources'" v-show="!activePlatform" ref="view" :generation="generation" :entry="opening.center" @back="back" @discover="discover" @settings="switchSettings('content');open('settings')"/>
       <div class="tools-page" v-show="!activePlatform" v-else-if="tab==='shelf'">
-        <Books :key="entryKey" ref="view" :initial-trash="opening.trash" :initial-discovery="opening.discovery"
+        <Books :key="entryKey" ref="view" @phone="phoneOpen=true" @comics="open('comics','','',{imported:$event})" :initial-trash="opening.trash" :initial-discovery="opening.discovery"
           @sources="centerPage" @discover="discover" @back="back" @downloads="(comic:boolean)=>open('downloads','','',{comic})" @updates="(comic:boolean)=>open(comic?'comics':'shelf','','',{comic,section:'updates'})"
           :generation="generation" :initial-book-id="bookId" :initial-section="opening.section"
           @close-preview="returnFromPreview" :initial-query="opening.query" :initial-detail-id="opening.detail" :initial-imported-ids="opening.imported" :initial-locate-id="opening.locate"
@@ -529,7 +569,7 @@ onUnmounted(()=>{
         </Books>
       </div>
       <div class="tools-page" v-show="!activePlatform" v-else-if="tab==='comics'">
-        <Comics :generation="generation" :key="entryKey" :initial-trash="opening.trash" :initial-discovery="opening.discovery"
+        <Comics :generation="generation" :key="entryKey" :initial-imported-ids="opening.imported" @phone="phoneOpen=true" :initial-trash="opening.trash" :initial-discovery="opening.discovery"
           :initial-section="opening.section" @section-change="section=$event"
           @sources="centerPage" @discover="discover" @back="back" @downloads="(comic:boolean)=>open('downloads','','',{comic})" @updates="(comic:boolean)=>open(comic?'comics':'shelf','','',{comic,section:'updates'})"  :initial-detail-id="opening.detail" @close-preview="returnFromPreview" :initial-import="opening.importComic" :initial-sources="opening.section==='sources'" ref="view" :initial-comic-id="comicId" @view-change="reading=$event"/>
       </div>
@@ -551,8 +591,12 @@ onUnmounted(()=>{
       </SettingsPanel>
     </div>
   </div>
-  <HomeImport v-if="ready&&tab==='recent'" :key="generation" ref="homeImport" :generation="generation"
-    @error="notice=$event" @changed="localList.reload()" @read="open('shelf',$event)"
+  <ShelfDrop v-if="ready&&(currentTab==='recent'||currentTab==='shelf')" :where="tab"
+    :enabled="!busy&&!phoneOpen&&!searchOpen&&!activePlatform&&!immersive&&!homePreview&&(tab==='recent'?canImport:!!view?.acceptFiles)"
+    @books="fromExplorer"/>
+  <PhoneTransfer v-if="ready&&phoneOpen" ref="receiver" :generation="generation" @close="finishPhone"/>
+  <HomeImport v-if="ready&&tab==='recent'" @comics="open('comics','','',{imported:$event})" :key="generation" ref="homeImport" :generation="generation"
+    @error="notice=$event" @changed="localList.reload()" @comic-change="comicList.reload()" @read="open('shelf',$event)"
     @locate="open('shelf','','',{locate:$event})" @imported="open('shelf','','',{imported:$event})"/>
   <LibrarySearch v-if="searchOpen" :lists="searchLists" :books="searchableBooks" :comics="searchableComics" :initial="lastSearch"
     @close="clearSearch" @open="selectResult" @discover="(query,family)=>{clearSearch();discover({family,query,submit:false})}"/>

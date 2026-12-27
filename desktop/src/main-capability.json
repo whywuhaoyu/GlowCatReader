@@ -28,6 +28,7 @@
     "allow-save-markdown-export",
     "allow-finish-exit",
     "allow-mark-ready",
+    "allow-set-window-palette",
     "allow-pick-comics"
   ]
 }

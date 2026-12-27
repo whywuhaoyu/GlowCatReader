@@ -658,8 +658,11 @@ class Network:
                             item['rating'] = 'adult'
                 result['items'] = [r for r in result['items']
                                    if policy.visible_result(r, meta, prefs, purpose, r.get('comic_id'), headers)]
-            if headers is not None and not result['items'] and not result['error'] and (had_items or src.get('_filtered_page')):
-                headers['X-GlowCat-Continue'] = '1'
+            if headers is not None and not result['error']:
+                if '_has_next' in src:
+                    headers['X-GlowCat-Continue'] = '1' if src['_has_next'] else '0'
+                elif not result['items'] and (had_items or src.get('_filtered_page')):
+                    headers['X-GlowCat-Continue'] = '1'
         return result
 
     def import_item(self, key, item, *, existing=None):

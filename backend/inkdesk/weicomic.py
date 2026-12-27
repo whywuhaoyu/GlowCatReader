@@ -4,7 +4,8 @@ from urllib.parse import urljoin
 
 from lxml import etree
 
-from . import comic_net_sources as net
+from . import comic_catalogs, comic_net_sources as net
+from .novel_index import key
 from .source_rules import document, field, image_url
 
 BASE = 'https://www.weicomic.com/'
@@ -20,6 +21,15 @@ def _link(base, href):
         return urljoin(base, href)
     except ValueError:
         return ''
+
+
+def _genres(card, page):
+    # 短篇的分类图标只有“分類”字样，不根据图片文件名推测。连载和四格有可读的标签。
+    form = '连载' if page == 'b.html' else '四格' if page in FOUR_PANEL else '短篇'
+    badge = field(card, '.genre-badge || .tag-badge')
+    labels = [tag if tag.isascii() else key(tag) for tag in re.split(r'[．.、·・/\s]+', badge)
+              if 0 < len(tag) <= 16]
+    return list(dict.fromkeys([*labels[:6], form]))
 
 
 def _catalog(src, pages):
@@ -63,17 +73,12 @@ def _catalog(src, pages):
             title = field(card, '.card-title')
             author = re.sub(r'^作者\s*[:：]\s*', '', field(card, '.author'))
             if title and author:
-                yield net.entry(title, url, 'series', author=author[:160], rating=rating,
+                yield net.entry(title, url, 'series', author=author[:160], rating=rating, genres=_genres(card, page),
                                 description=field(card, '.card-desc')[:3000])
 
 
 def search(src, query=''):
-    query = query.strip().casefold()
-    results = {}
-    for book in _catalog(src, ('b.html', *SHORT, *FOUR_PANEL)):
-        if query in (book['title'] + ' ' + book['author'] + ' ' + src.get('name', '')).casefold():
-            results.setdefault(book['url'], book)
-    return list(results.values())
+    return comic_catalogs.chinese_books(src, _catalog(src, ('b.html', *SHORT, *FOUR_PANEL)), query)
 
 
 def episodes(src, item):

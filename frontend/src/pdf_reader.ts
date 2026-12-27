@@ -1,6 +1,5 @@
 /** 阅读器只加载本机随包资源，不从文档地址推导脚本或外部依赖。 */
 import type * as PdfModule from 'pdfjs-dist'
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 export type PdfDocument=Awaited<ReturnType<typeof PdfModule.getDocument>['promise']>
 export interface ReaderPosition {page:number;zoom:number;scroll:number;pdf_x?:number;pdf_y?:number;updated_at?:string}
@@ -28,8 +27,9 @@ export class LocalPdfResources {
 }
 let loading:Promise<typeof PdfModule>|null=null
 export function loadPdf(){
-  return loading??=import('pdfjs-dist').then(module=>{
-    module.GlobalWorkerOptions.workerSrc=pdfWorkerUrl
+  // 构建时 worker 地址与引擎在同一分块。两者都延迟到第一次打开 PDF。
+  return loading??=Promise.all([import('pdfjs-dist'),import('pdfjs-dist/build/pdf.worker.min.mjs?url')]).then(([module,worker])=>{
+    module.GlobalWorkerOptions.workerSrc=worker.default
     return module
   }).catch(error=>{loading=null;throw error})
 }

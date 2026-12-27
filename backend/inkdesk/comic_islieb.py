@@ -86,9 +86,15 @@ def search(src, query):
     author = term in ('', 'islieb', search_key(src['name']))
     rows = [row for row in _collections(src) if author or term in search_key(row['title'] + row['language'])]
     if not author and rows:
+        if '_page' in src:
+            src['_has_next'] = False
         return rows if page == 1 else []
     args = {} if author else {'search': query.strip()}
-    posts, _ = _posts(src, per_page=20, offset=(page - 1) * 20, order='desc', **args)
+    size = 20
+    posts, count = _posts(src, per_page=size, offset=(page - 1) * size, order='desc', **args)
+    if '_page' in src:
+        # 以原站返回的文章数判断，不能用排除非漫画后的结果数或额外加入的选集数。
+        src['_has_next'] = count == size
     return (rows if page == 1 else []) + [_single(src, post) for post in posts]
 
 

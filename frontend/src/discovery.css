@@ -28,7 +28,7 @@
 .find-private[aria-pressed=true] i{background:var(--ui-accent)}
 .find-private[aria-pressed=true] i::before{transform:translateX(12px)}
 .find-turn{display:inline-flex;align-items:center;gap:3px;margin-left:5px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.ui .find-tools .find-turn button{padding:2px;min-width:22px}
+.ui .find-tools .find-turn button{padding:5px;min-width:30px;min-height:30px}
 .ui .find-pools.find-random{gap:3px;margin-top:-5px}
 .ui .find-tools{min-height:52px;padding:7px 0 9px;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
 .find-status,.find-pools,.find-display,.find-banner,.find-tools-end{flex-wrap:wrap}
@@ -151,7 +151,9 @@
 .find-work[data-layout=compact] .find-info{display:grid;align-items:center;gap:12px;grid-template-columns:minmax(128px,1fr) minmax(120px,27%) minmax(105px,19%) minmax(88px,13%)}
 .ui .find-work[data-layout=compact] button.find-title{font-size:var(--desk-size);font-weight:550;-webkit-line-clamp:1}
 .find-work[data-layout=compact] .find-minor{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.find-more{justify-content:center;margin:12px 0}
+.find-more{justify-content:center;flex-wrap:wrap;margin:14px 0;color:var(--ui-muted);font-size:calc(13px * var(--font-scale));overflow-wrap:anywhere}
+.find-more svg{width:15px;height:15px}
+.find-work.find-first-new{outline:2px solid var(--ui-accent);outline-offset:4px;border-radius:3px}
 .ui .find-start{min-height:50vh}
 .find-starters{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin:12px 0}
 .ui .find-starters button{display:grid;text-align:left;justify-content:start;justify-items:start;gap:6px;min-width:158px;max-width:220px;padding:14px;white-space:normal;overflow-wrap:anywhere}

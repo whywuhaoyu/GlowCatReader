@@ -25,7 +25,6 @@ from typing import Literal
 
 from .books import digest_file
 from .comic_archive import ARCHIVES, IMAGES, checked_name, MAX_ENTRIES, MAX_PAGE, MAX_XML, archive_page, list_archive
-from .imports import PDF_LOCK, pdfium
 from .store import atomic_json, dumps, now, uid
 
 CHAPTER = re.compile(r'^(?:第?\s*[0-9〇一二三四五六七八九十百千两]+(?:[.]\d+)?\s*[章节话卷回集册部]?|(?:c|ch|chapter|vol|episode)[ ._-]*\d+|序章|番外|后记|前言)', re.I)
@@ -134,6 +133,7 @@ def scan_file(path):
     digest = digest_file(path)
     zipped = ext in ('.zip','.cbz') and _pdf_volume(path)
     if ext == '.pdf' or zipped:
+        from .imports import PDF_LOCK, pdfium
         try:
             with _pdf_file(path,zipped) as source, PDF_LOCK, pdfium.PdfDocument(source) as pdf:
                 count = len(pdf)
@@ -222,6 +222,7 @@ def read_local(store, locator, index):
         _safe(path, directory=kind == 'images')
         if (kind == 'pdf' and path.suffix.lower() == '.pdf' or
                 kind == 'zip-pdf' and path.suffix.lower() in ('.zip','.cbz')):
+            from .imports import PDF_LOCK, pdfium
             try:
                 with _pdf_file(path,kind=='zip-pdf') as source, PDF_LOCK, pdfium.PdfDocument(source) as doc:
                     page = doc[index]
@@ -528,8 +529,9 @@ def copy_locator(directory, locator, copies):
 
 
 class LocalImport:
-    def __init__(self, store):
+    def __init__(self, store, *, temporary_source=False):
         self.store = store
+        self.temporary_source = temporary_source
         self.previews = {}
         self.lock = threading.Lock()
 
@@ -654,7 +656,8 @@ class LocalImport:
                 else:
                     db.execute('INSERT INTO comics(id,title,author,source,source_key,category,group_name,created_at,updated_at)'
                                ' VALUES(?,?,?,?,?,?,?,?,?)', (cid, item.title.strip(), item.author.strip(),
-                               'copy' if copy_item else 'local', fresh[0][1], item.category, item.group, stamp, stamp))
+                               'copy' if copy_item else 'local', '' if self.temporary_source else fresh[0][1],
+                               item.category, item.group, stamp, stamp))
                 position = db.execute('SELECT COALESCE(MAX(position),-1)+1 FROM comic_chapters WHERE comic_id=?',
                                       (cid,)).fetchone()[0]
                 storage[cid] = 'copy' if copy_item else 'local'

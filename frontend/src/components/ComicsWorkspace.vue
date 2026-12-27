@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import {Archive,ArrowLeft,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,List,HardDrive,Heart,Layers,PanelLeftClose,PanelLeftOpen,PenLine,Plus,RefreshCw,Search,Sparkles,Trash2,X} from 'lucide-vue-next'
+import {Smartphone,Archive,ArrowLeft,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,List,HardDrive,Heart,Layers,PanelLeftClose,PanelLeftOpen,PenLine,Plus,RefreshCw,Search,Sparkles,Trash2,X} from 'lucide-vue-next'
 import {useLibraryList} from '../library_list'
 import LibraryListStatus from './LibraryListStatus.vue'
 import {api,native} from '../api'
@@ -31,9 +31,9 @@ import ComicBatchDialog from './ComicBatchDialog.vue'
 import '../books.css'
 import '../comics.css'
 
-const props=defineProps<{generation:string;initialComicId?:string;initialDetailId?:string;initialUpdates?:boolean;initialSources?:boolean;initialImport?:boolean;initialTrash?:boolean;initialSection?:keyof typeof tabs|'platforms';initialDiscovery?:DiscoverEntry}>()
+const props=defineProps<{generation:string;initialImportedIds?:string[];initialComicId?:string;initialDetailId?:string;initialUpdates?:boolean;initialSources?:boolean;initialImport?:boolean;initialTrash?:boolean;initialSection?:keyof typeof tabs|'platforms';initialDiscovery?:DiscoverEntry}>()
 const generation=props.generation
-const emit=defineEmits<{viewChange:[value:boolean];closePreview:[];sources:[entry:CenterEntry];discover:[entry:DiscoverEntry];downloads:[comic:boolean];updates:[comic:boolean];back:[];sectionChange:[section:keyof typeof tabs]}>()
+const emit=defineEmits<{phone:[];viewChange:[value:boolean];closePreview:[];sources:[entry:CenterEntry];discover:[entry:DiscoverEntry];downloads:[comic:boolean];updates:[comic:boolean];back:[];sectionChange:[section:keyof typeof tabs]}>()
 const tabs={shelf:'我的漫画',discover:'发现漫画',updates:'我的追更',downloads:'下载管理',sources:'来源中心'}
 const statusLabels={all:'全部',want:'想看',reading:'在看',done:'已看完'}
 const sorts=[{value:'last_read',label:'最近阅读'},{value:'updated_at',label:'最近更新'},{value:'created_at',label:'导入时间'},{value:'title',label:'漫画名称'},{value:'progress',label:'阅读进度'}]
@@ -155,7 +155,9 @@ const chips=computed(()=>Object.entries(filters.value).flatMap(([key,values])=>{
 }))
 function clearFilters(){filters.value={}}
 function resetFilters(){clearFilters();q.value=''}
-const currentShelf=computed(()=>shelves.find(x=>x.key===shelf.value)?.title||
+// 本次导入只在点击查看时临时筛选，不改漫画架的默认排序和分组。
+const received=new Set(props.initialImportedIds)
+const currentShelf=computed(()=>shelf.value==='received'?'本次导入':shelves.find(x=>x.key===shelf.value)?.title||
   shelf.value.slice(shelf.value.indexOf(':')+1)||(shelf.value.startsWith('category:')?'未分类':'未分组'))
 function searchAll(){
   const term=q.value
@@ -163,7 +165,7 @@ function searchAll(){
   q.value=term
 }
 const visible=computed(()=>{
-  const filter=shelves.find(x=>x.key===shelf.value)
+  const filter=shelf.value==='received'?{match:(c:Comic)=>!c.trashed&&received.has(c.id)}:shelves.find(x=>x.key===shelf.value)
   const needle=normalize(q.value)
   const checks=Object.entries(filters.value).filter(([,values])=>values.length)
   return data.value.filter(c=>{
@@ -550,6 +552,7 @@ onMounted(()=>{
   window.addEventListener('keydown',shortcuts)
   if(props.initialTrash)selectShelf('trash')
   else if(props.initialUpdates)selectShelf('new')
+  else if(received.size)selectShelf('received')
   void refresh().then(()=>{
     if(props.initialImport&&shelfReady.value&&!modal.value&&!batch.value)return showImport()
   })
@@ -575,7 +578,7 @@ async function readFromSearch(id:string){
   if(reading.value?.comic.id===id)origin={id,top}
 }
 const searchEntry=computed(()=>tab.value==='shelf'&&!detail.value?readFromSearch:undefined)
-defineExpose({open:searchEntry,consumeBack,requestSourceLeave,requestExit:(exit:()=>void)=>dismiss(exit),flush:async()=>{
+defineExpose({refresh,open:searchEntry,consumeBack,requestSourceLeave,requestExit:(exit:()=>void)=>dismiss(exit),flush:async()=>{
   if(importer.value?.busy||coverBusy.value||modal.value==='edit'&&busy.value)throw Error('正在保存漫画，请稍后再离开')
   await reader.value?.flush()
 }})
@@ -603,6 +606,7 @@ defineExpose({open:searchEntry,consumeBack,requestSourceLeave,requestExit:(exit:
         <Search/><input ref="findInput" type="search" v-model="q" placeholder="查找漫画" title="按漫画名、作者或标签查找（Ctrl + F）" aria-label="搜索漫画" aria-keyshortcuts="Control+F">
         <button v-if="q" aria-label="清空搜索" @click="q='';findInput?.focus()"><X/></button>
       </div>
+      <button v-if="!inPrivate" aria-label="手机传书" title="手机传书" :disabled="!libraryReady" @click="emit('phone')"><Smartphone/><span>手机传书</span></button>
       <button class="cm-add" aria-label="导入漫画" :disabled="!libraryReady" @click="showImport()"><Plus/>导入</button>
     </div>
   </header>

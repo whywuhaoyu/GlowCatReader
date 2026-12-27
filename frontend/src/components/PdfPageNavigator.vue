@@ -101,8 +101,13 @@ async function drawVisible(){
         canvas.style.width=viewport.width+'px'
         canvas.style.height=viewport.height+'px'
         task=source.render({canvas,viewport,transform:[ratio,0,0,ratio,0,0]})
-        await task.promise
-        canvas.dataset.state='ready'
+        try{
+          await task.promise
+          canvas.dataset.state='ready'
+        }finally{
+          // 缩略图只保留绘制结果，避免滑过的整本扫描件都留在 PDF.js 页缓存中。
+          if(source.pageNumber!==props.page)source.cleanup()
+        }
       }catch{
         if(!disposed)canvas.dataset.state='error'
       }finally{task=undefined}

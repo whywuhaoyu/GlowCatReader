@@ -16,6 +16,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 mod book_drop;
+mod window_palette;
 mod platforms;
 
 const DEFAULT_PORT: u16 = 18772;
@@ -451,6 +452,11 @@ async fn save_markdown_export(
 }
 
 #[tauri::command]
+fn set_window_palette(window: tauri::WebviewWindow, rgb: [u8; 3]) {
+    window_palette::apply(&window, rgb);
+}
+
+#[tauri::command]
 fn mark_ready(control: State<Control>) {
     control.ready.store(true, Ordering::SeqCst);
 }
@@ -529,7 +535,7 @@ fn main() {
     let app=tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(w)=app.get_webview_window("main"){let _=w.unminimize();let _=w.show();let _=w.set_focus();}}))
         .manage(control.clone())
-        .invoke_handler(tauri::generate_handler![pick_file,pick_book_files,pick_book_folder,pick_book_cover,pick_font_file,list_system_fonts,open_web_link,platforms::platform_tab,open_data,storage_info,open_storage_location,save_markdown_export,finish_exit,mark_ready,pick_comics])
+        .invoke_handler(tauri::generate_handler![pick_file,pick_book_files,pick_book_folder,pick_book_cover,pick_font_file,list_system_fonts,open_web_link,platforms::platform_tab,open_data,storage_info,open_storage_location,save_markdown_export,finish_exit,mark_ready,set_window_palette,pick_comics])
         .setup(move |app|{
             let control=setup_control.clone();
             app.add_capability(include_str!("startup-capability.json"))?;
@@ -555,6 +561,7 @@ fn main() {
                     }
                 })
                 .build()?;
+            window_palette::apply(&window, [255; 3]); // 与启动页的白底一致。
             book_drop::attach(&window,allowed_port);
             if let Some(m)=monitor {
                 let area=m.work_area();let outer=window.outer_size()?;
@@ -562,9 +569,22 @@ fn main() {
             }else{window.center()?;}
             window.show()?;
             let close_control=control.clone();let close_window=window.clone();
-            window.on_window_event(move |event|{if let tauri::WindowEvent::CloseRequested{api,..}=event{
-                if close_control.ready.load(Ordering::SeqCst){api.prevent_close();let _=close_window.emit("inkdesk-close",());}
-            }});
+            let minimized = AtomicBool::new(false);
+            window.on_window_event(move |event| match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if close_control.ready.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = close_window.emit("inkdesk-close", ());
+                    }
+                }
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
+                    if let Ok(now) = close_window.is_minimized() {
+                        let previous = minimized.swap(now, Ordering::Relaxed);
+                        platforms::window_visibility(&close_window, !previous, !now);
+                    }
+                }
+                _ => {}
+            });
             let launch_port=control.port;
             thread::spawn(move ||{
                 let result=(||->Result<(),String>{

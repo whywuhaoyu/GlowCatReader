@@ -410,6 +410,55 @@ class SourceTests(unittest.TestCase):
                 with self.app.state.store.read() as db:
                     self.assertEqual(db.execute("SELECT status FROM comic_volumes WHERE id='pending'").fetchone()[0],'paused')
 
+    def test_fragment_only_page_variable_cannot_repeat_the_first_page(self):
+        src = source_rules.normalize(dict(fixtures.RULE, searchUrl='/search#p={{page}}',
+                                          exploreUrl='文学::/fiction#p={{page}}'))
+        self.assertFalse(source_policy.metadata(src, 'novel')['paged'])
+        self.assertFalse(source_policy.metadata(src, 'comic')['paged'])
+        for section in ('', '文学'):
+            self.assertEqual(source_rules.search(dict(src, _category=section), page=2), [])
+        self.requests.assert_not_called()
+
+    def test_novel_end_marker_is_respected_even_if_results_are_all_hidden(self):
+        self.save(self.rules+'/change', ids=['wikisource', 'gutenberg-zh'], enabled=True)
+        path = '/novel-sources/search'
+        self.assertGreater(len(self.post(path, source='wikisource')), 24)
+        self.assertEqual(self.post(path, source='wikisource', page=2), [])
+        first = self.post(path, source='gutenberg-zh')
+        self.assertTrue(first[0]['has_next'])
+        last = self.post(path, source='gutenberg-zh', query='23850')
+        self.assertFalse(last[0]['has_next'])
+        with patch.object(source_policy, 'visible_result', return_value=False):
+            for term, hint in [('', '1'), ('23850', None)]:
+                response = self.client.post('/api'+path, json=dict(source='gutenberg-zh', query=term))
+                self.assertEqual(response.json(), [])
+                self.assertEqual(response.headers.get('X-GlowCat-Continue'), hint)
+        self.requests.assert_not_called()
+
+    def test_comic_next_page_keeps_filtered_search_and_stops_at_the_last_page(self):
+        from inkdesk import comic_islieb
+
+        self.save('/comics/sources/rules/change', ids=['xkcd', 'islieb'], enabled=True)
+        def search(source, term, page, hint):
+            response = self.client.post('/api/comics/sources/search', json=dict(source=source, query=term, page=page))
+            self.assertEqual(response.json()['error'], '')
+            self.assertEqual(response.headers.get('X-GlowCat-Continue'), hint)
+            return response.json()['items']
+
+        base = net.BUILTIN_MAP['xkcd']['url']
+        sample = {base: '<a href="/comic?lg=cn&id=13">[13] 茶</a><a href="?lg=cn&page=2">末页</a>',
+                  base+'?lg=cn&page=2': '<a href="/comic?lg=cn&id=11">[11] 山</a>'}
+        self.requests.side_effect = lambda src, url: sample[url].encode()
+        self.assertFalse(search('xkcd', '山', 1, '1'))
+        hit, = search('xkcd', '山', 2, '0')
+        self.assertIn('山', hit['title'])
+        self.assertFalse(search('xkcd', '茶', 2, '0'))
+        self.assertTrue(search('islieb', '2026 年选集', 1, '0'))
+        with patch.object(comic_islieb, '_posts', side_effect=[([], 20), ([], 2)]) as posts:
+            self.assertFalse(search('islieb', 'comic', 1, '1'))
+            self.assertFalse(search('islieb', 'comic', 2, '0'))
+            self.assertEqual([call.kwargs['offset'] for call in posts.call_args_list], [0, 20])
+
     def test_single_gutenberg_chapter_keeps_its_complete_license_when_disabled(self):
         from inkdesk import novel_gutenberg
         sid = 'gutenberg-zh'

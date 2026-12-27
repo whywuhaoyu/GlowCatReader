@@ -1,5 +1,6 @@
 """光猫阅读本机接口。前端和接口同源，拒绝跨站写入。"""
 from contextlib import asynccontextmanager
+import asyncio
 import json
 import logging
 import mimetypes
@@ -26,7 +27,7 @@ from .books_routes import register_routes as register_book_routes
 
 
 def _local_app(lifespan=None):
-    app = FastAPI(title='光猫阅读本机接口', version='0.2.4', lifespan=lifespan)
+    app = FastAPI(title='光猫阅读本机接口', version='0.2.5', lifespan=lifespan)
     app.state.shutdown = threading.Event()
     app.state.recovering = False
 
@@ -49,6 +50,8 @@ def _local_app(lifespan=None):
                 and hasattr(app.state, 'store')):
             # 刷新页面也要核实本机尚未同步的隐私选择。探活请求不会暂停队列。
             app.state.store.background_online = None
+            if hasattr(app.state, 'phone'):
+                await asyncio.to_thread(app.state.phone.stop)
         response = await call_next(request)
         if request.url.path in ('/', '/index.html'):
             response.headers['Cache-Control'] = 'no-cache'
@@ -81,7 +84,7 @@ def _local_app(lifespan=None):
 
     @app.get('/api/health', response_model=r.Health)
     def health():
-        return {'app': 'InkDesk', 'version': '0.2.4', 'pid': os.getpid()}
+        return {'app': 'InkDesk', 'version': '0.2.5', 'pid': os.getpid()}
 
     return app
 
@@ -111,6 +114,7 @@ def create_app(root=None, frontend=None):
     materials = Materials(store, None)
     books = Books(store, materials, jobs)
     from .comics import register_comics
+    from .phone_transfer import register as register_phone
     from .source_policy import PRIVACY_KEY, read_privacy, valid_privacy
     if has_ui:
         store.background_online = None
@@ -121,6 +125,7 @@ def create_app(root=None, frontend=None):
         comic_network.start()
         online.start()
         yield
+        phone.stop()
         online.shutdown()
         comic_network.shutdown()
         ai.stop()
@@ -133,6 +138,7 @@ def create_app(root=None, frontend=None):
     app.state.jobs, app.state.ai = jobs, ai
     app.state.materials = materials
     app.state.books = books
+    phone = app.state.phone = register_phone(app, books, frontend)
     app.state.workbench = workbench
     register_workbench_routes(app, workbench)
     register_book_routes(app, books)
@@ -194,8 +200,12 @@ def create_app(root=None, frontend=None):
                         'ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',
                         (key, encoded, stamp),
                     )
-        if PRIVACY_KEY in payload.items and store.background_online is not None:
-            store.background_online = not payload.items[PRIVACY_KEY].get('localOnly', False)
+        if PRIVACY_KEY in payload.items:
+            local_only = payload.items[PRIVACY_KEY].get('localOnly', False)
+            if store.background_online is not None:
+                store.background_online = not local_only
+            if local_only:
+                phone.stop()
         return {'ok': True}
 
     @app.post('/api/preferences/confirm')
@@ -208,6 +218,8 @@ def create_app(root=None, frontend=None):
             if saved is None or saved.get('localOnly', False) != local_only:
                 raise ValueError('隐私偏好尚未核实，请重新加载。')
             store.background_online = not local_only
+        if local_only:
+            phone.stop()
         return {'ok': True}
 
     @app.post('/api/preferences/privacy-reset')
@@ -223,6 +235,8 @@ def create_app(root=None, frontend=None):
             store.set_meta(db, 'privacy_recovery:' + uid(), {'hex': row[0].hex(), 'updated_at': row[1]})
             db.execute('UPDATE user_preferences SET value=?,updated_at=? WHERE key=?',
                        (dumps({'localOnly': True}), now(), PRIVACY_KEY))
+        store.background_online = False
+        phone.stop()
         return {'ok': True}
 
     @app.get('/api/ai/status', response_model=r.AiStatus)
@@ -257,6 +271,7 @@ def create_app(root=None, frontend=None):
     @app.post('/api/restore/commit', response_model=r.RestoreResult)
     def restore_commit(request: m.RestoreCommit):
         app.state.recovering = True
+        phone.stop()
         original, previous = store.directory, store.background_online
         if has_ui:
             store.background_online = None
@@ -275,6 +290,7 @@ def create_app(root=None, frontend=None):
     @app.post('/api/shutdown', response_model=r.Ok)
     def stop():
         app.state.recovering = True
+        phone.stop()
         with jobs.lock:
             jobs.suspended = True
         try:

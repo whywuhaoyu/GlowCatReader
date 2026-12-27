@@ -116,6 +116,43 @@ def utopia_entries(src):
     return list(result.values())
 
 
+# 仅按《崩坏3》官方目录中已核对的简介标注。主线、番外和日常篇不能共用整站题材。
+_BH3_GENRES = {
+    ('1001', '逃离长空篇'): '科幻、冒险',
+    ('1002', '樱花追忆篇'): '校园',
+    ('1006', '逆熵入侵篇'): '科幻、战斗',
+    ('1009', '紫鸢篇'): '战争、战斗',
+    ('1010', '神之键秘话'): '科幻、战斗',
+    ('1012', '第二次崩坏'): '科幻、战斗',
+    ('1013', '女武神的餐桌'): '日常、美食',
+    ('1015', '双子：起源'): '冒险',
+    ('1016', '双子：入侵'): '冒险',
+    ('1018', '雾都假日'): '战斗',
+    ('1020', '武装人偶'): '科幻',
+    ('1022', '云墨剑心'): '武侠',
+    ('1023', '异乡'): '科幻、太空',
+    ('1024', '新春旅行'): '旅行',
+}
+
+
+def chinese_books(src, rows, query):
+    """只匹配作品自己的题材，保留原站标题、顺序和分级。"""
+    from .novel_index import key
+
+    term = key(query)
+    results = {}
+    for row in rows:
+        genres = row['genres']
+        # 热血是检索近义词，不将原站的少年、搞笑或日常作品一概标成热血。
+        action = term in ('热血', '熱血') and (
+            '战斗' in genres or '格斗' in genres
+            or '动作' in genres and ('少年' in genres or '冒险' in genres))
+        if not term or action or term in key(' '.join((row['title'], row['author'], src.get('name', ''),
+                                                      src.get('region', ''), src.get('language', ''), *genres))):
+            results.setdefault(row['url'], row)
+    return list(results.values())
+
+
 def bh3_entries(src, book=None):
     """仅从官网静态链接取标题和数字路径。公开的移动版目录包含全章，桌面目录只列最近几话。"""
     from . import comic_net_sources as net, source_rules as rules
@@ -136,6 +173,9 @@ def bh3_entries(src, book=None):
         if match:
             path = BH3 + match[2]
             rows[path] = net.entry(match[1], path, 'series' if book is None else 'bh3', author=src['author'])
+            if book is None:
+                tags = _BH3_GENRES.get((match[2], match[1]), '')
+                rows[path]['genres'] = [*filter(None, tags.split('、')), '游戏改编']
     if not rows:
         raise ValueError('崩坏3 官网未返回公开目录')
     return list(rows.values()) if book is None else list(reversed(rows.values()))

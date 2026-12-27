@@ -137,7 +137,7 @@ SOURCE_METADATA = {
     'openguji': _meta('繁体中文', '古典、历史、游记、章回', 'fixed'),
     'sangeng': _meta('繁体中文', '轻小说、科幻、奇幻、青春、历史', 'fixed',
                      categories=novel_sangeng.CATEGORIES),
-    'readao': _meta('简体中文', '原创、历史、科幻、奇幻、随笔', paged=True, categories=novel_readao.CATEGORIES),
+    'readao': _meta('简体中文', '原创、历史、科幻、奇幻、随笔、悬疑、都市、冒险', paged=True, categories=novel_readao.CATEGORIES),
     'eltec': _meta('多语言', '欧洲文学、经典、长篇、历史、冒险', paged=True,
                    categories=novel_tei_editions.LANGUAGES),
     'mimotext': _meta('法文', '欧洲文学、经典、启蒙文学、书信体', 'fixed',
