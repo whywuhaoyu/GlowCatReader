@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
-import {Smartphone,Archive,ArrowLeft,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,List,HardDrive,Heart,Layers,PanelLeftClose,PanelLeftOpen,PenLine,Plus,RefreshCw,Search,Sparkles,Trash2,X} from 'lucide-vue-next'
+import {LibraryBig,Smartphone,Archive,ArrowLeft,BookOpen,Check,CheckSquare,Clock3,Download,Folder,GalleryVerticalEnd,List,HardDrive,Heart,Layers,PanelLeftClose,PanelLeftOpen,PenLine,Plus,RefreshCw,Search,Sparkles,Trash2,X} from 'lucide-vue-next'
 import {useLibraryList} from '../library_list'
 import LibraryListStatus from './LibraryListStatus.vue'
 import {api,native} from '../api'
@@ -10,10 +10,11 @@ import {droppedBookPaths} from '../book_drop'
 import AppSelect from './AppSelect.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
 import ShelfViewPicker from './ShelfViewPicker.vue'
+import ShelfRoom from './ShelfRoom.vue'
 import ShelfFilter from './ShelfFilter.vue'
 import ShelfFolders from './ShelfFolders.vue'
 import FolderEditor from './FolderEditor.vue'
-import {cycleDialogFocus,revealItem,useShelfLayout} from '../shelf_layout'
+import {cycleDialogFocus,leadingItem,revealItem,useShelfLayout} from '../shelf_layout'
 import ComicReader from './ComicReader.vue'
 import Cover from './Cover.vue'
 import {coverMode,canShow,inPrivate,shield} from '../privacy'
@@ -67,6 +68,10 @@ function matchingFolders(t:typeof types[number]){
 }
 const rawComics=ref<Comic[]>([])
 const data=computed(()=>rawComics.value.filter(c=>canShow(c,'comic',inPrivate.value?'private':'library')))
+const roomStart=ref(''),roomTrigger=ref<HTMLButtonElement>()
+let roomRequest:AbortController|undefined
+watch(roomStart,id=>{if(!id)roomRequest?.abort()},{flush:'sync'})
+watch([tab,inPrivate,shelf],()=>{roomStart.value=''})
 const privacyTarget=ref<Comic>(),switchFrom=ref<Comic>()
 watch(tab,section=>emit('sectionChange',section))
 function togglePrivate(){
@@ -195,6 +200,18 @@ function quickShelf(key:string){
   main.value?.scrollTo(0,0)
 }
 const readingPlace=(c:Comic)=>[c.current_title,pageLabel(c)].filter(Boolean).join(' · ')
+function enterRoom(){
+  filtersOpen.value=false
+  error.value=''
+  roomStart.value=(gallery.value&&leadingItem(gallery.value))||visible.value[0]?.id||''
+}
+function roomInfo(c:Comic){
+  return {
+    line:[c.author,c.source_name||sourceLabel(c),readingPlace(c)].filter(Boolean).join(' · '),
+    amount:gridProgress(c),progress:c.count?c.read_count/c.count*100:0,
+    action:!c.count?'':c.last_read||c.current_title?'继续看':'开始看'
+  }
+}
 function edition(c:Comic){
   return [sourceLabel(c),c.completed==null?'':c.completed?'已完结':'连载中',offlineLabel(c)].filter(Boolean).join(' · ')
 }
@@ -264,9 +281,21 @@ watch(shelfReady,ready=>{
   const target=row?.querySelector<HTMLButtonElement>(selector)||row?.querySelector<HTMLButtonElement>('.cm-cover')||findInput.value
   target?.focus({preventScroll:true})
 },{flush:'post'})
+async function getDetail(id:string){
+  const path='/comics/detail/'+id
+  if(!roomStart.value||detail.value||reading.value)return api(path)
+  // 关闭陈列后，迟到的详情和续读响应都不能抢回窗口。
+  const request=roomRequest=new AbortController()
+  try{
+    const comic=await api(path,undefined,request.signal)
+    if(!request.signal.aborted&&visible.value.some(item=>item.id===id))return comic
+  }catch(e){if(!request.signal.aborted)throw e}
+  finally{if(roomRequest===request)roomRequest=undefined}
+}
 function open(id:string){
   return run(async()=>{
-    detail.value=await api('/comics/detail/'+id)
+    const comic=await getDetail(id)
+    if(comic)detail.value=comic
   })
 }
 const previewFromHome=ref(false)
@@ -281,7 +310,8 @@ function back(){
 }
 function read(id:string,chapter?:string,page?:number,offset?:number){
   return run(async()=>{
-    const comic=await api('/comics/detail/'+id)
+    const comic=await getDetail(id)
+    if(!comic)return
     if(!comic.chapters.length)throw Error('还没有可阅读的章节')
     const chapters:Chapter[]=comic.chapters
     const selected=chapter||comic.progress?.chapter_id
@@ -568,6 +598,7 @@ watch([q,filters],()=>{
   main.value?.scrollTo(0,0)
 }, {deep:true})
 onBeforeUnmount(()=>{
+  roomRequest?.abort()
   compactQuery.removeEventListener('change',resizeLibrary)
   window.removeEventListener('keydown',shortcuts)
   clearTimeout(undoTimer);clearTimeout(timer);emit('viewChange',false)
@@ -598,6 +629,10 @@ defineExpose({refresh,open:searchEntry,consumeBack,requestSourceLeave,requestExi
       </nav>
     </div>
     <div class="cm-actions">
+      <button v-if="shelf!=='trash'&&!inPrivate" ref="roomTrigger" class="room-entry" aria-label="仿真书架"
+        aria-haspopup="dialog" title="仿真书架" :disabled="busy||!libraryReady||!visible.length||organizing" @click="enterRoom">
+        <LibraryBig/><span>仿真书架</span>
+      </button>
       <button :disabled="shield" class="private-toggle" :aria-pressed="inPrivate" :title="inPrivate?'返回普通漫画架':'私密漫画架'"
         :aria-label="inPrivate?'返回普通漫画架':'私密漫画架'" @click="togglePrivate"><Shield/></button>
       <button aria-label="漫画存储" title="漫画存储和完整备份" @click="modal='storage'"><HardDrive/><span>漫画存储</span></button>
@@ -795,4 +830,10 @@ defineExpose({refresh,open:searchEntry,consumeBack,requestSourceLeave,requestExi
     <footer><button autofocus class="primary" @click="resolveEdit(false)">继续编辑</button><button @click="resolveEdit(true)">放弃修改</button></footer>
   </dialog>
 </section>
+<ShelfRoom v-if="roomStart&&tab==='shelf'&&!inPrivate&&shelf!=='trash'" comic
+  :items="visible" :initial="roomStart" :paused="!!detail||!!reading||!!modal||!!privacyTarget"
+  :busy="busy" :error="error" :describe="roomInfo" @detail="open($event.id)" @read="read($event.id)"
+  @close="roomStart='';nextTick(()=>(roomTrigger?.disabled?findInput:roomTrigger)?.focus({preventScroll:true}))">
+  <template #cover="{item}"><Cover :book="{...item,format:'漫画',cover_url:failed.has(item.id)?null:cover(item)}"/></template>
+</ShelfRoom>
 </template>

@@ -153,6 +153,27 @@
 .ink-window :is(.shelf-cols,.shelf-sort) button.app-select-option{
   height:30px;min-height:30px;font-size:13px;align-items:center;padding:4px 9px
 }
+.ink-window :is(.books-heading-actions,.cm-top .cm-actions)>button.room-entry{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;
+  flex:none;padding:0 11px;border:1px solid transparent;border-radius:var(--radius-control);
+  font:600 13px/1.4 var(--font-ui);color:var(--ui-accent);background:var(--chosen);white-space:nowrap
+}
+.ink-window :is(.books-heading-actions,.cm-top .cm-actions)>button.room-entry:enabled:hover{
+  color:var(--ui-accent);background:var(--chosen);border-color:var(--ui-accent)
+}
+.ink-window .room-entry svg{width:17px;height:17px;stroke-width:1.7}
+.ink-window button.room-entry:disabled{opacity:.55;cursor:default}
+@media(min-width:1101px) and (max-width:1279px){
+  .ink-window .cm-top .cm-actions>button.room-entry{padding:0 7px}
+  .ink-window .cm-top .cm-actions>button.room-entry span{display:none}
+}
+@media(max-width:905px){
+  .ink-window .shelf-space .books-heading .shelf-total{display:none}
+}
+@media(max-width:1030px){
+  .ink-window .books-heading-actions>button.room-entry{padding:0 7px}
+  .ink-window .books-heading-actions>button.room-entry span{display:none}
+}
 .ink-window .shelf-modes{gap:1px;padding:3px;background:var(--ui-surface);border-radius:8px}
 .ink-window .shelf-modes button{height:28px;gap:5px}
 .ink-window :is(.shelf-sort,.shelf-filter,.shelf-cols,.shelf-modes)>button:hover,

@@ -27,7 +27,7 @@ from .books_routes import register_routes as register_book_routes
 
 
 def _local_app(lifespan=None):
-    app = FastAPI(title='光猫阅读本机接口', version='0.2.5', lifespan=lifespan)
+    app = FastAPI(title='光猫阅读本机接口', version='0.2.6', lifespan=lifespan)
     app.state.shutdown = threading.Event()
     app.state.recovering = False
 
@@ -84,7 +84,7 @@ def _local_app(lifespan=None):
 
     @app.get('/api/health', response_model=r.Health)
     def health():
-        return {'app': 'InkDesk', 'version': '0.2.5', 'pid': os.getpid()}
+        return {'app': 'InkDesk', 'version': '0.2.6', 'pid': os.getpid()}
 
     return app
 

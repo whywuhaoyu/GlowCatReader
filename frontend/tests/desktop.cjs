@@ -119,6 +119,81 @@ async function test() {
     await page.mouse.move(480, 5)
     await click('返回书架')
 
+    // 仿真书架内换陈列、找书和看详情都不应写入进度。
+    {
+      await button('仿真书架').waitFor()
+      const before = await librarySnapshot()
+      const room = page.locator('.shelf-room[open]')
+      const action = name => room.getByRole('button', { name, exact: true })
+      const title = room.locator('.room-caption h2')
+      const find = room.getByRole('textbox', { name: '在架上找书' })
+      await click('仿真书架')
+      await page.setViewportSize({ width: 840, height: 580 })
+      await room.locator('.room-volume').first().waitFor()
+      await page.keyboard.press('End')
+      await page.waitForFunction(() => {
+        const books = document.querySelectorAll('.shelf-room .room-volume')
+        if (!books.length) return false
+        const left = books[0].getBoundingClientRect().left
+        const right = innerWidth - books[books.length - 1].getBoundingClientRect().right
+        return Math.abs(left - right) < 32
+      })
+      await page.keyboard.press('Home')
+      await page.setViewportSize({ width: 1280, height: 720 })
+      await room.locator('.room-volume').nth(2).click()
+      const selected = await title.innerText()
+      assert.notEqual(selected, '雾港来信')
+      for (const mode of ['白橡展台', '海上夜航']) {
+        await action(mode).click()
+        assert.equal(await action(mode).getAttribute('aria-pressed'), 'true')
+        await page.keyboard.press('ArrowLeft')
+        await page.keyboard.press('ArrowRight')
+        const focusedCover = room.locator('.room-volume:focus-visible .room-front')
+        assert.deepEqual(await focusedCover.evaluate(el =>
+          [getComputedStyle(el).outlineStyle, getComputedStyle(el.parentElement).outlineStyle]), ['solid', 'none'])
+        assert.equal(await title.innerText(), selected)
+      }
+      assert.equal(await room.locator('.room-volume').count(), 5)
+      // 从封面起手，验证触屏的隐式指针捕获能交给陈列区。
+      const touch = await page.context().newCDPSession(page)
+      try {
+        await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+        const box = await room.locator('.room-volume[aria-pressed=true]').boundingBox()
+        const x = box.x + box.width / 2, y = box.y + box.height / 2
+        for (const dx of [0, 35, 90, 140]) {
+          await touch.send('Input.dispatchTouchEvent', { type: dx ? 'touchMove' : 'touchStart', touchPoints: [{ x: x - dx, y }] })
+        }
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        assert.notEqual(await title.innerText(), selected)
+        await page.keyboard.press('ArrowLeft')
+        assert.equal(await title.innerText(), selected)
+      } finally {
+        await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+        await touch.detach()
+      }
+      await page.keyboard.press('Control+f')
+      assert(await find.evaluate(input => input === document.activeElement))
+      await find.fill('雾港')
+      assert.equal(await title.innerText(), '雾港来信')
+      await find.press('Enter')
+      assert(await room.locator('.room-volume[aria-pressed=true]').evaluate(el => el === document.activeElement))
+      await page.keyboard.press('Escape')
+      assert.equal(await title.innerText(), selected)
+      await find.fill('没有匹配项的书名')
+      await action('清空搜索').click()
+      await page.keyboard.press('Control+Shift+h')
+      await page.locator('.privacy-curtain[open]').waitFor()
+      assert(!await room.isVisible())
+      await click('继续使用')
+      await action('查看详情').click()
+      await click('关闭书籍详情')
+      assert.equal(await title.innerText(), selected)
+      await page.keyboard.press('Escape')
+      await room.waitFor({ state: 'detached' })
+      assert(await button('仿真书架').evaluate(el => el === document.activeElement))
+      assert.deepEqual(await librarySnapshot(), before)
+    }
+
     // 从阅读页返回只定位上本书，不触发批量选择或给书名加外框。
     await click('定位上本书')
     const shelf = page.locator('.books-grid .books-item')
@@ -557,6 +632,29 @@ async function test() {
     await click('返回漫画空间')
     await page.locator('.cm-grid').waitFor()
     await click('漫画')
+    // 漫画架沿用陈列偏好。只有一部作品时不要重复封面或空转。
+    {
+      await click('仿真书架')
+      const room = page.locator('.shelf-room[open]')
+      await room.locator('.room-volume').waitFor()
+      assert.equal(await room.getAttribute('data-scene'), 'tide')
+      assert.equal(await room.locator('.room-caption h2').innerText(), '归岸')
+      assert(await room.getByRole('button', { name: '下一本' }).isDisabled())
+      await room.getByRole('button', { name: '胡桃书墙' }).click()
+      const details = room.getByRole('button', { name: '查看详情' })
+      const failOnce = async route => {
+        await room.locator('.room-stage[inert]').waitFor()
+        await route.fulfill({ status: 503, json: { detail: '暂时无法读取漫画详情' } })
+      }
+      await page.route('**/api/comics/detail/*', failOnce, { times: 1 })
+      await details.press('Enter')
+      await room.getByRole('alert').waitFor()
+      assert(await room.locator('.room-volume').evaluate(el => el === document.activeElement))
+      await details.click()
+      await click('返回漫画空间')
+      await room.getByRole('button', { name: '返回漫画架' }).click()
+      await room.waitFor({ state: 'detached' })
+    }
     if (await button('展开漫画分类').isVisible()) await click('展开漫画分类')
     await click('新建漫画分组')
     await checkEditor('名称')

@@ -1,5 +1,7 @@
-import {onMounted,onUnmounted,watch,type Ref} from 'vue'
+import {onMounted,onUnmounted,shallowRef,watch,type Ref} from 'vue'
 import {native} from './api'
+
+export const shelfSurface=shallowRef<HTMLDialogElement>()
 
 // 只观察配色所在的节点，不在每次书页滚动或封面重排时遍历文档。
 export function useWindowPalette(reading:Ref<boolean>){
@@ -9,7 +11,7 @@ export function useWindowPalette(reading:Ref<boolean>){
   function refresh(){
     cancelAnimationFrame(frame)
     frame=requestAnimationFrame(()=>{
-      const surface=document.querySelector('.comic-reader,.book-reader')||document.querySelector('.ink-window')
+      const surface=shelfSurface.value||document.querySelector('.comic-reader,.book-reader')||document.querySelector('.ink-window')
       if(!surface)return
       const color=getComputedStyle(surface).backgroundColor
       const actual=color==='rgba(0, 0, 0, 0)'?getComputedStyle(document.body).backgroundColor:color
@@ -25,7 +27,8 @@ export function useWindowPalette(reading:Ref<boolean>){
     reader.disconnect()
     mount.disconnect()
     const target=document.querySelector('.book-reader,.comic-reader')
-    if(reading.value){
+    if(shelfSurface.value)reader.observe(shelfSurface.value,{attributes:true,attributeFilter:['data-scene']})
+    else if(reading.value){
       if(target){
         const options={attributes:true,attributeFilter:['class','style']}
         reader.observe(target,options)
@@ -42,7 +45,7 @@ export function useWindowPalette(reading:Ref<boolean>){
     contrast.addEventListener('change',force)
     bind()
   })
-  watch(reading,bind,{flush:'post'})
+  watch([reading,shelfSurface],bind,{flush:'post'})
   onUnmounted(()=>{
     contrast.removeEventListener('change',force)
     cancelAnimationFrame(frame)

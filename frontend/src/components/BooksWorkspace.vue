@@ -2,7 +2,7 @@
 import Cover from "./Cover.vue"
 import CoverWorkshop from "./CoverWorkshop.vue"
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
-import {Smartphone,ListTree,FilePlus,Heart,Globe2,Download,Pause,Bookmark,Pin,BookOpen,Check,SlidersHorizontal,Settings2,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,Trash2,Palette,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
+import {LibraryBig,Smartphone,ListTree,FilePlus,Heart,Globe2,Download,Pause,Bookmark,Pin,BookOpen,Check,SlidersHorizontal,Settings2,ChevronDown,Clock,Copy,Ellipsis,Folder,FolderPlus,Layers,LocateFixed,Plus,Pencil,RotateCcw,Search,Trash2,Palette,X,ArrowDown,ArrowUp,ArrowLeft,Info,Tags,FolderInput,FolderMinus,BookMarked,Quote} from 'lucide-vue-next'
 import {useLibraryList} from '../library_list'
 import LibraryListStatus from './LibraryListStatus.vue'
 import {api,ApiError} from '../api'
@@ -14,6 +14,7 @@ import FolderEditor from './FolderEditor.vue'
 import ShelfCat from './ShelfCat.vue'
 import ShelfShortcuts from './ShelfShortcuts.vue'
 import ShelfViewPicker from './ShelfViewPicker.vue'
+import ShelfRoom from './ShelfRoom.vue'
 import ShelfFilter from './ShelfFilter.vue'
 import {cycleDialogFocus,leadingItem,revealItem} from '../shelf_layout'
 import {useBookShelfWindow} from '../book_shelf_window'
@@ -77,7 +78,7 @@ const network=ref<NetworkBook[]>([]),onlineTarget=ref<string|NovelResult>(),swit
 const novelPage=ref<InstanceType<typeof NovelNetwork>>()
 const onlineVariants=ref<Hit[]>([])
 const returnLabel=computed(()=>section.value==='updates'?'返回追更':section.value==='discover'?'返回找书':
-  section.value==='downloads'?'返回下载管理':'返回书架')
+  section.value==='downloads'?'返回下载管理':roomStart.value?'返回仿真书架':'返回书架')
 let networkOrigin:HTMLElement|undefined
 function rememberNetworkOrigin(){
   const button=document.activeElement
@@ -401,6 +402,8 @@ async function restoreBooks(ids:string[]){
 }
 const shelfArea=ref<HTMLElement>(),lastOpened=ref(''),located=ref(''),sourceAnnotation=ref<BookAnnotation>(),sourceImage=ref<ImageAnchor>()
 const locateTrigger=ref<HTMLButtonElement>()
+const roomStart=ref(''),roomTrigger=ref<HTMLButtonElement>()
+watch([section,inPrivate],()=>{roomStart.value=''})
 let previousScroll=0,previousSide=0,lastFlash=0,fromLibrarySearch=false
 let previousAnchor:{id:string;offset:number}|undefined
 function bookRow(id:string){
@@ -611,6 +614,18 @@ function positionLabel(b:Book){
   if(b.current_missing)return '历史章节 · '+(b.current_title||'原站已移除')
   if(b.format==='pdf')return '第 '+Math.max(1,b.state.page||1)+' 页 / 共 '+b.chapter_count+' 页'
   return b.current_title?.trim()||(b.chapter_count?'第 '+(b.state.chapter+1)+' / '+b.chapter_count+' 章':'暂无目录')
+}
+function enterRoom(){
+  panel.value=false
+  error.value=''
+  const first=gallery.value&&leadingItem(gallery.value)
+  roomStart.value=first||visible.value.find(b=>b.id===lastOpened.value)?.id||visible.value[0]?.id||''
+}
+function roomInfo(b:Book){
+  return {
+    line:[b.author,sourceMark(b),sharedTitles.value.has(normalize(b.title))&&!b.source_id&&b.format.toUpperCase(),positionLabel(b)].filter(Boolean).join(' · '),
+    amount:bookProgressText(b),progress:b.progress,action:recentTime(b)?'继续阅读':'开始阅读'
+  }
 }
 function readLabel(b:Book){
   if(b.status==='read')return '已读'
@@ -1221,6 +1236,9 @@ defineExpose({acceptFiles,startImport,open:openSearchResult,refresh:load,flush,r
         <small v-if="!loading&&!incomplete" class="shelf-total" aria-live="polite">{{shelf==='duplicates'&&visible.length!==duplicates.length?'匹配 ':''}}{{visible.length}} 本</small>
       </div>
       <div class="books-heading-actions">
+        <button v-if="!showTrash&&shelf!=='duplicates'&&!inPrivate" ref="roomTrigger" class="room-entry"
+          :disabled="locked||!visible.length||selecting" title="仿真书架" aria-label="仿真书架" aria-haspopup="dialog"
+          @click="enterRoom"><LibraryBig/><span>仿真书架</span></button>
         <button class="books-action private-toggle" :disabled="locked||shield" :aria-pressed="inPrivate"
           :title="inPrivate?'返回普通书架':'私密书架'" :aria-label="inPrivate?'返回普通书架':'私密书架'" @click="togglePrivate"><Shield/></button>
         <button v-if="lastOpened&&shelf!=='duplicates'&&visible.some(b=>b.id===lastOpened)" ref="locateTrigger" class="shelf-locate" @click="highlightBook(lastOpened)" title="定位上本书" aria-label="定位上本书"><LocateFixed/></button>
@@ -1689,6 +1707,12 @@ defineExpose({acceptFiles,startImport,open:openSearchResult,refresh:load,flush,r
     </dialog>
   </section>
 
+  <ShelfRoom v-if="roomStart&&section==='shelf'&&!inPrivate&&!showTrash&&shelf!=='duplicates'"
+    :items="visible" :initial="roomStart" :paused="!!bookId||modal||!!onlineTarget||!!notePreview"
+    :busy="locked" :error="error" :describe="roomInfo" @detail="details($event)" @read="open($event.id)"
+    @close="roomStart='';nextTick(()=>(roomTrigger?.disabled?searchInput:roomTrigger)?.focus({preventScroll:true}))">
+    <template #cover="{item}"><Cover :book="item"/></template>
+  </ShelfRoom>
   <WorkPrivacy v-if="privacyTarget" :book="privacyTarget" family="novel" @close="privacyTarget=undefined" @saved="savedPrivacy"/>
   <NovelDetail v-if="onlineTarget" :key="typeof onlineTarget==='string'?onlineTarget:onlineTarget.source+'|'+onlineTarget.url"
     :variants="onlineVariants" @choose="showOnline($event,onlineVariants)" :mark-later="markLater" :source-names="novelPage?.sourceNames??sourceNames"

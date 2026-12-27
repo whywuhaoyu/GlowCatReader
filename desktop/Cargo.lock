@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "glowcatreader"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "getrandom 0.3.4",
  "rfd",
