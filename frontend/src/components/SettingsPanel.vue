@@ -15,7 +15,7 @@ const pages=[
   {id:'content',name:'书源与内容',terms:'来源 组合 默认 更新 追更 分级 成人 隐私 搜索 历史 联网 本地'},
   {id:'data',name:'数据与备份',terms:'书库 位置 回收站 文件 数据 存储 恢复 迁移'},
   {id:'models',name:'助手',terms:'模型 AI 写作 阅读 助手 外部 服务 隐私'},
-  {id:'about',name:'关于',terms:'版本 快捷键 帮助 声明 更新 盲读 阅读尺 换书 预览 手机传书'}
+  {id:'about',name:'关于',terms:'版本 快捷键 帮助 声明 更新 盲读 阅读尺 换书 预览 手机传书 仿真书架 胡桃书墙 白橡展台 海上夜航 架内查找'}
 ] as const
 export type SettingsTab=typeof pages[number]['id']
 const props=defineProps<{section:SettingsTab;busy:boolean;generation:string;books:Book[]}>()
@@ -37,6 +37,7 @@ const matches=computed(()=>pages.filter(p=>(p.name+p.terms).toLowerCase().includ
 const visible=computed(()=>query.value.trim()?matches.value:pages)
 const shortcuts=[
   ['搜索藏书和来源','Ctrl K'],['最近、书架、漫画、写作、发现','Ctrl 1 – 5'],
+  ['在仿真书架找书','Ctrl F'],['在多架陈列中翻架','Page Up / Down'],
   ['在主书或盲读里换书','← / →'],['回到最近一本','Home'],['开关阅读尺','F8'],
   ['固定阅读尺或跟随鼠标','Shift F8'],['上下移动阅读尺','Alt ↑ / ↓'],
   ['临时隐藏私密内容','Ctrl Shift H'],['返回上一页','Alt ←'],['退出弹窗或清除当前搜索','Esc']
@@ -133,7 +134,7 @@ watch(theme,()=>void saveStyle())
           <header class="pref-row"><h2>光猫阅读</h2><span>GlowCat Reader　0.2.6</span></header>
           <article class="help">
             <h3>从哪里开始</h3>
-            <p>把图书拖入书架，或在漫画中导入文件夹、压缩包和 PDF。在线找书前，先在来源中心选择可信的来源，启用后再去发现。</p>
+            <p>把图书和漫画拖入书架，或用「手机传书」从同一局域网的手机导入。漫画图片文件夹和漫画 PDF 可在「漫画」中导入。在线找书前，先在来源中心选择可信的来源，启用后再去发现。</p>
             <p>在来源中心建立组合，在发现里临时多选。组合只决定本次查询范围，单书追更在书籍详情里管理。完整规则兼容范围见随附说明。</p>
           </article>
           <section class="preference-shortcuts">
@@ -142,9 +143,9 @@ watch(theme,()=>void saveStyle())
           </section>
           <article class="help">
             <h3>本次更新</h3>
+            <p>在「书架」或「漫画」顶部点「仿真书架」。在胡桃书墙点书脊看封面，在白橡展台按封面找书，或在海上夜航左右拖动选书。再点当前封面即可阅读，返回时会定位到刚才那一本。</p>
             <p>在「最近」点主书封面下方的箭头换书，点中间的序号回到最近一本。点「盲读一页」先读本地 TXT 或 EPUB 的开篇，揭晓书名后再决定要不要打开。</p>
             <p>读小说时打开「阅读尺」，用鼠标指向当前行。点图钉可以固定高度，滚动时让文字从尺下经过。退出本书后自动收起。</p>
-            <p>电脑上可以直接拖入图书和漫画，也可以在同一局域网用「手机传书」。在「发现」选择感兴趣的题材，加载下一页后会标出新增内容。</p>
             <h3>第三方声明</h3>
             <p>本应用使用 Vue、Tauri、PDF.js、PDFium 等开源组件。版权和许可见程序目录中的第三方声明。书籍和漫画版权归权利人所有，阅读与离线保存遵循原站许可。</p>
           </article>
