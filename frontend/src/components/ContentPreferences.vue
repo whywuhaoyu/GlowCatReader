@@ -2,14 +2,14 @@
 import {onMounted,ref} from 'vue'
 import {ArrowUpRight,ShieldCheck} from 'lucide-vue-next'
 import {api} from '../api'
-import {privacy,updatePrivacy,shield,toggleShield,type Family,type Privacy} from '../privacy'
+import {quietReading,privacy,updatePrivacy,shield,toggleShield,type Family,type Privacy} from '../privacy'
 import {center,groups,familyName,setDefault,resolveScope,type CenterEntry} from '../source_center'
 import {flushPreferences} from '../preferences_sync'
 import {friendlyError} from '../online'
 import {clearPlatforms} from '../platforms'
 import {clearHistory} from '../discovery'
 
-const props=defineProps<{generation:string}>()
+const props=defineProps<{generation:string;privacyOnly?:boolean}>()
 const emit=defineEmits<{sources:[entry:CenterEntry];status:[state:string];busy:[value:boolean]}>()
 const families:Family[]=['novel','comic']
 const checking=ref({novel:false,comic:false}),scheduleLoaded=ref(false)
@@ -67,6 +67,7 @@ onMounted(async()=>{
 
 <template>
   <div class="content-prefs">
+    <template v-if="!privacyOnly">
     <header class="pref-row">
       <div><h2>默认搜索范围</h2><p>每次只查组合中已启用且符合分级的来源。临时选择优先，不会改动这里。</p></div>
       <button class="primary" @click="emit('sources',{})">来源中心<ArrowUpRight aria-hidden="true"/></button>
@@ -91,6 +92,14 @@ onMounted(async()=>{
       <input type="checkbox" role="switch" :disabled="!scheduleLoaded||saving||privacy.localOnly" :checked="checking[family]" @change="schedule(family,checked($event))">
     </label>
     <p class="note">光猫运行时才会检查。来源停用后暂停更新，保留逐书追更和阅读进度。</p>
+    </template>
+    <template v-else>
+    <h2>阅读记录</h2>
+    <div class="pref-row">
+      <div><h3>本次无痕阅读</h3><p>本次运行中新打开的小说和漫画不更新最近阅读、进度、时长、跳转历史或已读状态。发现搜索不留新记录。重启或切换书库后关闭。</p>
+        <p>主动保存的书签、笔记、设置和下载仍会保留。联网阅读可能产生设备缓存和站点访问记录。</p></div>
+      <input type="checkbox" role="switch" aria-label="本次无痕阅读" v-model="quietReading">
+    </div>
     <h2>内容分级与隐私</h2>
     <div class="pref-row">
       <div><h3>显示成人向来源</h3><p>默认隐藏。允许显示后，仍需在来源中心逐一启用。未标注分级的作品保留原状态。</p></div>
@@ -117,6 +126,7 @@ onMounted(async()=>{
       <div><h3>临时隐藏私密内容</h3><p>也可按 Ctrl + Shift + H。阅读、写作和弹窗会遮住整个页面，再按可恢复。仅控制应用内展示，原文件与备份未加密，系统窗口预览由 Windows 管理。</p></div>
       <button @click="toggleShield"><ShieldCheck/>{{shield?'解除隐藏':'立即隐藏'}}</button>
     </div>
+    </template>
     <div v-if="error" role="alert" class="pref-error">{{error}}</div>
   </div>
   <dialog class="ui" ref="confirmAdult" aria-label="确认内容偏好">

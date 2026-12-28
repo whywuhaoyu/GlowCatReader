@@ -17,8 +17,8 @@ export interface Book {
   status:'want'|'reading'|'read';sha256:string;created_at:string;updated_at:string
   chapter_count:number;progress:number;state:BookPosition;duration_seconds:number
   rating?:import('./privacy').Rating;source_id?:string;source_name?:string;downloaded?:number;fresh?:number;finished?:boolean|null;follow?:boolean;source_enabled?:boolean;allow_download?:boolean
-  current_title?:string;current_missing?:boolean;description?:string;latest?:string;source_note?:string
-  cover_url:string|null;cover_sha256:string|null
+  note_count?:number;current_title?:string;current_missing?:boolean;description?:string;latest?:string;source_note?:string
+  cover_url:string|null;cover_sha256:string|null;cover_previous?:boolean
   removed:boolean;removed_at:string|null
   group_ids:string[];last_opened_at:string;assistant_mode:'study'|'fiction'|null;assistant_preferences:string
 }
@@ -26,7 +26,9 @@ export interface BookGroup {id:string;name:string;created_at:string;updated_at:s
 export interface BookChapter {index:number;title:string;fragment?:string;depth?:number;error?:string;id?:string;downloaded?:boolean;missing?:boolean;damaged?:boolean;fresh?:boolean}
 export interface ImageAnchor {index:number;y:number;scroll:number}
 export interface BookMark {image_anchor?:ImageAnchor;id:string;chapter:number;offset:number;title:string;created_at:string;quote?:string}
-export interface BookAnnotation {pdf_anchor?:PdfAnchor;id:string;chapter:number;offset:number;quote:string;body:string;created_at:string}
+export interface BookAnnotation {chapter_id?:string;pdf_anchor?:PdfAnchor;id:string;chapter:number;offset:number;quote:string;body:string;created_at:string}
+export type BookNote = BookAnnotation & {book_id:string}
+export type ReadingTarget = {mode?:'review'|'reread';page:number;offset?:number;mark?:BookAnnotation|BookMark;chapterId?:string}
 export interface BookDetail extends Book {catalog_id?:string;navigation?:BookChapter[];chapters:BookChapter[];bookmarks:BookMark[];annotations:BookAnnotation[]}
 export interface ChapterContent {index:number;title:string;html:string;original_html?:string;original_css?:string;text:string}
 export interface BookFont {id:string;name:string;format:string;url:string}
@@ -40,4 +42,4 @@ export interface ReaderSettings {
   // 单独保存滚动阅读的鼠标偏好，旧书里的键盘和分页设置仍按原值生效。
   scrollChapterBoundary:'stop'|'next'
 }
-export const defaultReaderSettings:ReaderSettings={mode:'scroll',font:'default',fontSize:23,fontWeight:400,verticalMargin:'standard',lineHeight:1.9,width:740,theme:'follow',paperColor:'',inkColor:'',brightness:100,paperShadow:false,letterSpacing:0,paragraphSpacing:.4,indent:true,align:'default',margin:'standard',style:'original',chapterBoundary:'stop',scrollChapterBoundary:'next',arrowStep:'lines',arrowLines:3}
+export const defaultReaderSettings:ReaderSettings={mode:'scroll',font:'default',fontSize:24,fontWeight:500,verticalMargin:'standard',lineHeight:1.8,width:880,theme:'paper',paperColor:'',inkColor:'',brightness:100,paperShadow:false,letterSpacing:0,paragraphSpacing:.2,indent:true,align:'default',margin:'standard',style:'original',chapterBoundary:'stop',scrollChapterBoundary:'next',arrowStep:'lines',arrowLines:3}

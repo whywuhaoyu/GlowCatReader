@@ -30,7 +30,7 @@ type Preferences={
   defaults:Record<Family,string>;view:'grid'|'list'|'manage';size:number
 }
 const prefKey='inkdesk.sources'
-const fresh=():Preferences=>({groups:[],priority:[],favorites:[],pins:[],used:{},defaults:{novel:'',comic:''},view:'grid',size:24})
+const fresh=():Preferences=>({groups:[],priority:[],favorites:[],pins:[],used:{},defaults:{novel:'',comic:''},view:'list',size:24})
 export const center=ref<Preferences>(fresh())
 const catalog=shallowRef<Record<Family,Source[]>>({novel:[],comic:[]})
 export const centerError=ref('')

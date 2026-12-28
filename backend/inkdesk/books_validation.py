@@ -18,13 +18,16 @@ def validate_book_archive(db, files, *, allow_damaged=False):
                            'document_sha256': document_digest,
                            'actual_sha256': entry.get('sha256') if isinstance(entry, dict) else None,
                            'status': 'changed' if isinstance(entry, dict) else 'missing'})
-        cover = json.loads(raw).get('cover')
-        if cover is not None:
+        data = json.loads(raw)
+        for key in ('cover', 'cover_previous'):
+            cover = data.get(key)
+            if cover is None:
+                continue
             cover = cover if isinstance(cover, dict) else {}
             path, digest = cover.get('path'), cover.get('sha256')
             entry = files.get(path) if isinstance(path, str) else None
             if not digest or not isinstance(entry, dict) or entry.get('sha256') != digest:
-                issues.append({'book_id': book_id, 'title': title + '（封面）', 'path': path,
+                issues.append({'book_id': book_id, 'title': title + ('（封面）' if key == 'cover' else '（上一次封面）'), 'path': path,
                                'expected_sha256': digest, 'document_sha256': digest,
                                'actual_sha256': entry.get('sha256') if isinstance(entry, dict) else None,
                                'status': 'changed' if isinstance(entry, dict) else 'missing'})
@@ -91,8 +94,9 @@ def validate_books(db, directory, require):
                 datetime.fromisoformat(opened)
             except ValueError as error:
                 raise ValueError('备份业务校验失败：书籍最近打开时间无效') from error
-        cover = data.get('cover')
-        if cover is not None:
+        for cover in (data.get('cover'), data.get('cover_previous')):
+            if cover is None:
+                continue
             require(isinstance(cover, dict), '书籍封面记录无效')
             path, cover_digest = cover.get('path'), cover.get('sha256')
             require(isinstance(path, str) and path.startswith('assets/covers/') and '\\' not in path

@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import {adoptPicture,asComicCover,savedChoice} from '../cover_design'
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, watch} from 'vue'
-import {ArrowLeft, ArrowLeftRight, BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, GalleryHorizontalEnd, GalleryVerticalEnd, Image as ImageIcon, List, Maximize, Minimize, Minus, Pin, Plus, RectangleVertical, RotateCw, Settings2, Trash2, Undo2, WandSparkles, X} from 'lucide-vue-next'
+import {ArrowLeft, ArrowLeftRight, Crop, BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, GalleryHorizontalEnd, GalleryVerticalEnd, Image as ImageIcon, List, Maximize, Minimize, Minus, Pin, Plus, RectangleVertical, RotateCw, Settings2, Trash2, Undo2, WandSparkles, X} from 'lucide-vue-next'
 import {api,ApiError} from '../api'
-import {curtainOpen} from '../privacy'
+import {curtainOpen,quietReading} from '../privacy'
 import {adjacent, canReadPage,canReadChapter, chapterMatcher, chapterNotice, clamp, defaults, measure, nearby, pageKey, pictureSize, spread, type Chapter, type Fit, type Layout, type Page, type Picture, type Preferences} from '../comic_pages'
 
-type Mark={id:string;chapter_id:string;page:number;offset:number;note:string}
-const props=defineProps<{comic:any;generation:string;startChapter?:string;startPage?:number;startOffset?:number}>()
+type Half='left'|'right'
+type Mark={half?:Half;id:string;chapter_id:string;page:number;offset:number;note:string}
+const props=defineProps<{review?:boolean;comic:any;generation:string;startChapter?:string;startPage?:number;startOffset?:number;startHalf?:Half}>()
+const quiet=quietReading.value||!!props.review
 const generation=props.generation
 const emit=defineEmits<{close:[]}>()
 // #序号以原目录为准，不受暂时没有可读画页的章节影响。
@@ -21,15 +24,25 @@ const resume=!props.startChapter&&props.startPage===undefined&&chapters[chapterI
 const here=ref<Page>({chapter:chapterIndex,page:clamp(props.startPage??(resume?initial.page||0:0),0,(chapters[chapterIndex]?.page_count||1)-1)})
 const offset=ref(clamp(props.startOffset??(resume?initial.offset||0:0),0,1))
 const chapter=computed(()=>chapters[here.value.chapter])
-// 仅新书和主动恢复默认时采用深炭灰，已存的全局及单本背景优先。
-const readerDefaults={...defaults,bg:'#181b19'}
-const prefs=reactive<Preferences>({...readerDefaults,...props.comic.settings})
+// 仅新书和主动恢复默认时采用深石板色，已存的全局及单本背景优先。
+const readerDefaults={...defaults,bg:'#20262d'}
+const {wideOverrides,...settings}=props.comic.settings||{}
+const prefs=reactive<Preferences>({...readerDefaults,...settings})
+type WideRule='whole'|'split'
+const overrides=reactive<Record<string,WideRule>>({})
+if(wideOverrides&&typeof wideOverrides==='object'){
+  for(const [key,value] of Object.entries(wideOverrides)){
+    if((value==='whole'||value==='split')&&key.length<=240&&/:\d+$/.test(key))overrides[key]=value
+  }
+}
+const isSecond=(side?:Half)=>side===(prefs.rtl?'left':'right')
+const secondHalf=ref(isSecond(resume?initial.half:props.startHalf))
 // 旧版智能模式只会自动设为适应宽度或窗口，另外两种是手动选择。
 if(props.comic.settings?.autoFit===undefined&&(prefs.fit==='height'||prefs.fit==='actual'))prefs.autoFit=false
 const modes:[Layout,string][]=[['single','单页'],['spread','双页'],['auto','智能'],['strip','纵向连续'],['horizontal','横向连续']]
 const shortModes:Record<Layout,string>={single:'单页',spread:'双页',auto:'智能',strip:'纵向',horizontal:'横向'}
-const papers=[['深炭灰',readerDefaults.bg],['纯黑','#000000'],['暖纸色','#faf9f5']]
-const otherPapers=[['深灰','#202123'],['浅灰','#e5e5e5'],['白色','#ffffff'],['浅绿','#c7e5ce']]
+const papers=[['深石板',readerDefaults.bg],['纯黑','#000000'],['暖纸色','#faf9f5']]
+const otherPapers=[['深炭灰','#181b19'],['深灰','#202123'],['浅灰','#e5e5e5'],['白色','#ffffff'],['浅绿','#c7e5ce']]
 const modeIcons={auto:WandSparkles,single:RectangleVertical,strip:GalleryVerticalEnd,spread:BookOpen,horizontal:GalleryHorizontalEnd}
 const fits:[Fit,string][]=[['contain','适应窗口'],['width','适应宽度'],['height','适应高度'],['actual','原始尺寸']]
 const fitNames:Record<Fit,string>={width:'宽度',height:'高度',contain:'整页',actual:'原图'}
@@ -84,13 +97,13 @@ function toolFocused(event:FocusEvent){
 }
 const marks=ref<Mark[]>(props.comic.bookmarks||[]),working=ref(false)
 const currentMark=computed(()=>marks.value.find(m=>m.chapter_id===chapter.value?.id&&m.page===here.value.page))
-const drafts=reactive(new Map<string,{position:Page;offset:number;note:string}>())
+const drafts=reactive(new Map<string,{position:Page;offset:number;half?:Half;note:string}>())
 const note=computed({
   get:()=>drafts.get(pageKey(here.value))?.note??currentMark.value?.note??'',
   set:(value:string)=>{
     const key=pageKey(here.value)
     if(value===(currentMark.value?.note||''))drafts.delete(key)
-    else drafts.set(key,{position:{...here.value},offset:drafts.get(key)?.offset??offset.value,note:value})
+    else drafts.set(key,{position:{...here.value},offset:drafts.get(key)?.offset??offset.value,half:drafts.get(key)?.half??half.value,note:value})
   }
 })
 const exitDialog=ref<HTMLDialogElement>()
@@ -104,12 +117,27 @@ function resolveExit(discard:boolean){
 function editDraft(){
   const draft=drafts.values().next().value
   if(!draft)return
-  jump(draft.position,draft.offset)
+  jump(draft.position,draft.offset,true,isSecond(draft.half))
   left.value='书签'
   if(singleDrawer())right.value=false
   void nextTick(()=>root.value?.querySelector('textarea')?.focus())
 }
 const isWide=(p:Page)=>{const image=pictures.get(pageKey(p));return image&&image.width>image.height||false}
+const wideKey=computed(()=>chapter.value?.id+':'+here.value.page)
+const wideRule=computed(()=>overrides[wideKey.value])
+const splitting=computed(()=>!continuous.value&&prefs.rotation%180===0&&isWide(here.value)&&
+  (wideRule.value?wideRule.value==='split':prefs.splitWide))
+const half=computed(()=>splitting.value?(secondHalf.value!==prefs.rtl?'right':'left'):undefined)
+function setWideRule(rule?:WideRule){
+  if(rule)overrides[wideKey.value]=rule
+  else delete overrides[wideKey.value]
+  secondHalf.value=false
+  changed()
+}
+watch([()=>prefs.rtl,()=>prefs.splitWide,()=>prefs.rotation,mode],()=>{
+  secondHalf.value=false
+  void nextTick(align)
+})
 const pages=computed(()=>{
   if(!chapter.value)return []
   if(continuous.value)return nearby(chapters,here.value)
@@ -120,10 +148,10 @@ const previous=computed(()=>pages.value.length?adjacent(chapters,pages.value[0],
 const next=computed(()=>pages.value.length?adjacent(chapters,pages.value.at(-1)!,1):null)
 const previousChapter=computed(()=>adjacent(chapters,{chapter:here.value.chapter,page:0},-1)?.chapter)
 const nextChapter=computed(()=>adjacent(chapters,{chapter:here.value.chapter,page:chapter.value.page_count-1},1)?.chapter)
-const firstPage=computed(()=>continuous.value?previousChapter.value===undefined&&!here.value.page:!previous.value)
-const lastPage=computed(()=>nextChapter.value===undefined&&
+const firstPage=computed(()=>continuous.value?previousChapter.value===undefined&&!here.value.page:!previous.value&&!(half.value&&secondHalf.value))
+const lastPage=computed(()=>(!half.value||secondHalf.value)&&nextChapter.value===undefined&&
   (mode.value==='spread'?pages.value.at(-1)?.page:here.value.page)===chapter.value.page_count-1)
-const crossing=ref<Page>()
+const crossing=ref<Page&{backward?:boolean}>()
 const prefetch=computed(()=>{
   if(!chapter.value)return []
   const candidates: (Page|null)[]=continuous.value?[]:[next.value,previous.value]
@@ -137,17 +165,17 @@ const slots=computed(()=>pages.value.map((p,i)=>{
   const key=pageKey(p),meta=pictures.get(key)
   const pair=mode.value==='spread'&&pages.value.length>1
   // 双页只在整页适配时留出纸边。适宽、原图和连续卷轴仍按实际画布测量。
-  const inset=pair&&effectiveFit.value==='contain'?Math.min(40,Math.floor(dimensions.width/32)):0
+  const inset=pair&&effectiveFit.value==='contain'?Math.min(44,Math.floor(dimensions.height*.08)):0
   const width=pair?Math.max(1,(dimensions.width-prefs.gap-2*inset)/2):dimensions.width
-  const height=Math.max(1,dimensions.height-Math.min(inset,Math.floor(dimensions.height*.05)))
-  const size=pictureSize(meta,{...prefs,fit:effectiveFit.value},width,height,mode.value)
+  const height=Math.max(1,dimensions.height-Math.min(inset,Math.floor(dimensions.height*.083)))
+  const size=pictureSize(meta,{...prefs,fit:effectiveFit.value},width,height,mode.value,key===pageKey(here.value)?half.value:undefined)
   const divider=prefs.divider&&continuous.value&&p.page===0&&p.chapter>0&&i>0
   return {p,key,size,divider}
 }))
 const canPan=computed(()=>continuous.value||slots.value.some(({size})=>size.width>dimensions.width||size.height>dimensions.height)
   ||slots.value.length===2&&slots.value[0].size.width+slots.value[1].size.width+prefs.gap>dimensions.width)
 const pageLabel=computed(()=>mode.value==='spread'&&pages.value.length>1?
-  (pages.value[0].page+1)+'–'+(pages.value[1].page+1):String(here.value.page+1))
+  (pages.value[0].page+1)+'–'+(pages.value[1].page+1):String(here.value.page+1)+(half.value==='left'?' 左':half.value==='right'?' 右':''))
 function url(p:Page){
   const attempt=retries.get(pageKey(p))
   return '/api/comics/chapters/'+encodeURIComponent(chapters[p.chapter].id)+'/pages/'+p.page+(attempt?'?retry='+attempt:'')
@@ -155,7 +183,33 @@ function url(p:Page){
 const thumbs=ref(false),batch=ref(0),thumbCount=12
 const thumbnailPages=computed(()=>Array.from({length:Math.min(thumbCount,chapter.value.page_count-batch.value*thumbCount)},(_,i)=>i+batch.value*thumbCount))
 const unavailable=reactive(new Set<string>())
-const thumb=(id:string,page:number)=>'/api/comics/chapters/'+encodeURIComponent(id)+'/pages/'+page+'?thumbnail=1'
+// 只为工具条当前这一段请求本地缩略图。快速翻页时取消旧队列，始终优先显示原图。
+const showReel=computed(()=>!!chapter.value&&prefs.filmstrip&&chapter.value.page_count>1&&!continuous.value)
+const reel=computed(()=>{
+  if(!showReel.value)return []
+  const count=Math.min(chapter.value.page_count,Math.max(8,Math.min(56,Math.floor((dimensions.width-12)/25))))
+  const from=clamp(here.value.page-Math.floor(count/2),0,chapter.value.page_count-count)
+  return Array.from({length:count},(_,i)=>from+i)
+})
+const reelReady=reactive(new Set<string>())
+watch([reel,()=>chapter.value?.id],(_,__,cleanup)=>{
+  const center=here.value.page
+  const keys=[...reel.value].sort((a,b)=>Math.abs(a-center)-Math.abs(b-center)).map(i=>thumb(chapter.value.id,i))
+  const visible=new Set(keys)
+  for(const k of reelReady)if(!visible.has(k))reelReady.delete(k)
+  if(!keys.length)return
+  let i=0
+  const timer=setInterval(()=>{
+    let n=0
+    while(i<keys.length&&n<3){
+      const k=keys[i++]
+      if(!reelReady.has(k)&&!unavailable.has(k)){reelReady.add(k);n++}
+    }
+    if(i===keys.length)clearInterval(timer)
+  },95)
+  cleanup(()=>clearInterval(timer))
+},{immediate:true})
+function thumb(id:string,page:number){return '/api/comics/chapters/'+encodeURIComponent(id)+'/pages/'+page+'?thumbnail=1'}
 function showPages(enabled:boolean){
   thumbs.value=enabled
   scrollDirectory()
@@ -240,7 +294,7 @@ function loaded(e:Event,p:Page){
     renderedPages.add(key)
     if(key===pageKey(here.value))changed()
   }
-  if(crossing.value&&pageKey(crossing.value)===key)jump(p)
+  if(crossing.value&&pageKey(crossing.value)===key)jump(p,0,true,crossing.value.backward)
 }
 function failed(p:Page){broken.add(pageKey(p))}
 function retry(key:string){broken.delete(key);pictures.delete(key);retries.set(key,(retries.get(key)||0)+1)}
@@ -382,15 +436,17 @@ watch(filter,value=>{
   else if(directory.value)directory.value.scrollTop=0
 })
 
-let elapsed=0,tick=0,dirty=false,saveTimer:number
+const activeSeconds:number[]=[]
+let tick=0,dirty=false,saveTimer:number
 function payload(){
-  return {generation,id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:offset.value,settings:{...prefs}}
+  return {generation,id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:offset.value,
+    ...(half.value?{half:half.value}:{}),settings:{...prefs,...(Object.keys(overrides).length?{wideOverrides:{...overrides}}:{})}}
 }
-type ProgressBatch=ReturnType<typeof payload>&{request_id:string;seconds:number;finished:boolean}
+type ProgressBatch=ReturnType<typeof payload>&{request_id:string;seconds:number;active_seconds:number[];finished:boolean}
 const batches:ProgressBatch[]=[],syncing=reactive(new Set<string>()),stale=ref(false)
 let pending:Promise<void>|undefined
 function changed(){
-  if(!chapter.value||stale.value)return
+  if(quiet||!chapter.value||stale.value)return
   dirty=true
   clearTimeout(saveTimer)
   saveTimer=window.setTimeout(()=>{void savePosition().catch(()=>{})},650)
@@ -422,22 +478,23 @@ function pageReady(p=here.value){
   return !!chapters[p.chapter]&&renderedPages.has(key)&&!broken.has(key)&&!preparing.has(p.chapter)&&!prepareErrors.has(p.chapter)
 }
 function canCountTime(){
-  return !curtainOpen.value&&pageReady()&&!crossing.value&&!exitDialog.value?.open&&!removeDialog.value?.open
+  return !quiet&&!curtainOpen.value&&pageReady()&&!crossing.value&&!exitDialog.value?.open&&!removeDialog.value?.open
 }
 function persist(finished=false,retry=false,exitArea?:HTMLElement):Promise<void>{
-  if(stale.value)return Promise.resolve()
-  if((dirty||elapsed||finished)&&(exitArea?displayedPage(exitArea):pageReady())){
+  if(quiet||stale.value)return Promise.resolve()
+  if((dirty||activeSeconds.length||finished)&&(exitArea?displayedPage(exitArea):pageReady())){
     clearTimeout(saveTimer)
-    const body={...payload(),request_id:crypto.randomUUID(),seconds:elapsed,finished}
+    const body={...payload(),request_id:crypto.randomUUID(),seconds:activeSeconds.length,active_seconds:activeSeconds.splice(0),finished}
     // 队首可能已提交，重试必须原样发送。只合并尚未发送的同话位置，不丢弃跨话完成记录。
     const tail=batches.at(-1)
-    if(batches.length>1&&tail&&!tail.finished&&tail.chapter_id===body.chapter_id){
+    if(batches.length>1&&tail&&!tail.finished&&tail.chapter_id===body.chapter_id&&tail.seconds+body.seconds<=60){
       body.seconds+=tail.seconds
+      body.active_seconds.unshift(...tail.active_seconds)
       batches.pop()
     }
     batches.push(body)
     if(finished)syncing.add(body.chapter_id)
-    dirty=false;elapsed=0
+    dirty=false
   }
   if(pending)return pending
   if(!batches.length||savingError.value&&!retry)return Promise.resolve()
@@ -500,15 +557,21 @@ function bookmark(remove?:Mark){
   removeDialog.value?.close()
   const key=pageKey(here.value),draft=drafts.get(key)
   const body=remove?{generation,id:props.comic.id,remove_id:remove.id,note:remove.note}:
-    {generation,id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:draft?.offset??offset.value,note:note.value}
+    {generation,id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:draft?.offset??offset.value,half:draft?.half??half.value??null,note:note.value}
   return action(async()=>{
     const result=await api('/comics/bookmarks',body)
     marks.value=result.bookmarks
     if(!remove&&draft===drafts.get(key))drafts.delete(key)
   },remove?'已移除书签':'书签已保存')
 }
+const fixedCover=computed(()=>savedChoice(asComicCover(props.comic)).locked)
 function setCover(){
-  return action(()=>api('/comics/edit',{generation,ids:[props.comic.id],cover_chapter:chapter.value.id,cover_page:here.value.page}),'已设为漫画封面')
+  if(fixedCover.value){notify('单本装帧已锁定，请先在封面工坊解锁。');return}
+  return action(async()=>{
+    await api('/comics/edit',{generation,ids:[props.comic.id],cover_chapter:chapter.value.id,cover_page:here.value.page})
+    const warning=await adoptPicture([asComicCover(props.comic)])
+    if(warning)throw new Error(warning)
+  },'已设为漫画封面')
 }
 function asDefault(){return action(()=>api('/comics/settings',{generation,reader:{...prefs}}),'已设为默认阅读设置')}
 
@@ -604,6 +667,7 @@ function align(){
 watch(slots,align,{flush:'post'})
 watch([mode,effectiveFit,()=>prefs.rotation],()=>{centerCrossAxis=true})
 function unreadTail(){
+  if(half.value&&!secondHalf.value)return '本页还有另一半'
   const el=viewport.value,shownPages=mode.value==='spread'?pages.value:[here.value]
   if(!chapter.value||!el||shownPages.at(-1)?.page!==chapter.value.page_count-1)return '本话还有未读页面'
   if(preparing.has(here.value.chapter)||prepareErrors.has(here.value.chapter))return '请等待当前章节加载，或重试'
@@ -619,7 +683,7 @@ function unreadTail(){
   return ''
 }
 function markRead(){
-  if(stale.value||!chapter.value||lastFinished===chapter.value.id||syncing.has(chapter.value.id)||unreadTail())return
+  if(quiet||stale.value||!chapter.value||lastFinished===chapter.value.id||syncing.has(chapter.value.id)||unreadTail())return
   lastFinished=chapter.value.id
   void persist(true).catch(()=>{})
 }
@@ -627,13 +691,13 @@ function setPosition(p:Page,fraction:number,reading=true){
   if(pageKey(p)!==pageKey(here.value)){
     crossing.value=undefined
     // 即使有预载尺寸，跳回的历史页也可能加载失败。先保留上一张可读图。
-    if(p.chapter===here.value.chapter&&!pageReady(p)&&(dirty||elapsed))void persist().catch(()=>{})
+    if(p.chapter===here.value.chapter&&!pageReady(p)&&(dirty||activeSeconds.length))void persist().catch(()=>{})
   }
   if(here.value.chapter!==p.chapter){
     status.value=''
     if(reading&&nextChapter.value===p.chapter)markRead()
     // 快速跨话又返回时也要写入离开的章节，防抖仅合并同一话内的滚动。
-    if(dirty||elapsed)void persist().catch(()=>{})
+    if(dirty||activeSeconds.length)void persist().catch(()=>{})
     lastFinished=''
   }
   if(pageKey(here.value)!==pageKey(p))here.value=p
@@ -665,15 +729,16 @@ function synchronize(){
 function onScroll(){
   if(!scrollFrame&&!aligning)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;synchronize()})
 }
-function jump(p:Page,fraction=0,reading=true){
+function jump(p:Page,fraction=0,reading=true,second=false){
   if(!chapters[p.chapter])return
   crossing.value=undefined
   centerCrossAxis=true
   setPosition({chapter:p.chapter,page:clamp(p.page,0,chapters[p.chapter].page_count-1)},fraction,reading)
+  secondHalf.value=second
   void nextTick(align)
 }
 // 只记本次主动查阅前的可读页。翻页不覆盖返回点，跳到相邻话也不代表读完了原话。
-const returnPoint=ref<{position:Page;offset:number;horizontal:boolean;cross?:number}>()
+const returnPoint=ref<{position:Page;offset:number;horizontal:boolean;second:boolean;cross?:number}>()
 function displayedPage(el:HTMLElement){
   if(pageReady())return true
   // 缓存命中时原图可能先于 load 回调可见。只在查阅取点和退出时认实际画面，不扩大计时和读完条件。
@@ -685,20 +750,20 @@ function displayedPage(el:HTMLElement){
   const box=frame.getBoundingClientRect(),area=el.getBoundingClientRect()
   return box.width>0&&box.height>0&&box.left<area.right&&box.right>area.left&&box.top<area.bottom&&box.bottom>area.top
 }
-function lookup(p:Page,fraction=0,fromPanel=false){
+function lookup(p:Page,fraction=0,fromPanel=false,side?:Half){
   if(!canReadChapter(chapters[p.chapter])){notify(chapterNotice(chapters[p.chapter])||'该章节已不可用');return}
   syncPendingScroll()
   const el=viewport.value
-  if(el&&displayedPage(el)&&(pageKey(p)!==pageKey(here.value)||fraction!==offset.value)){
+  if(el&&displayedPage(el)&&(pageKey(p)!==pageKey(here.value)||fraction!==offset.value||isSecond(side)!==secondHalf.value)){
     const extent=horizontal.value?el.scrollHeight-el.clientHeight:el.scrollWidth-el.clientWidth
     const cross=extent>0?(horizontal.value?el.scrollTop:el.scrollLeft)/extent:undefined
-    returnPoint.value={position:{...here.value},offset:offset.value,horizontal:horizontal.value,cross}
+    returnPoint.value={position:{...here.value},offset:offset.value,horizontal:horizontal.value,second:secondHalf.value,cross}
   }
   if(fromPanel&&!pinned.value){
     left.value=''
     el?.focus({preventScroll:true})
   }
-  jump(p,fraction,false)
+  jump(p,fraction,false,isSecond(side))
   reveal()
 }
 function revisit(){
@@ -707,7 +772,7 @@ function revisit(){
   syncPendingScroll()
   returnPoint.value=undefined
   if(!pinned.value)left.value=''
-  jump(origin.position,origin.horizontal===horizontal.value?origin.offset:0,false)
+  jump(origin.position,origin.horizontal===horizontal.value?origin.offset:0,false,origin.second)
   void nextTick(()=>{
     const el=viewport.value
     if(!el||pageKey(here.value)!==pageKey(origin.position))return
@@ -720,12 +785,12 @@ function revisit(){
   reveal()
 }
 function openChapter(i:number){lookup({chapter:i,page:0},0,true)}
-function crossTo(p:Page){
+function crossTo(p:Page,backward=false){
   if(p.chapter!==here.value.chapter&&!pictures.has(pageKey(p))){
-    crossing.value=p
+    crossing.value={...p,backward}
     return
   }
-  jump(p)
+  jump(p,0,true,backward)
 }
 function byChapter(direction:number){
   const i=direction>0?nextChapter.value:previousChapter.value
@@ -745,6 +810,10 @@ function finish(){
 }
 function turn(direction:number){
   if(preparing.has(here.value.chapter)||prepareErrors.has(here.value.chapter)){notify('请等待当前章节加载，或重试');return}
+  if(half.value&&secondHalf.value===(direction<0)){
+    jump(here.value,0,true,direction>0)
+    return
+  }
   let destination:Page|null
   if(continuous.value)destination=adjacent(chapters,here.value,direction)
   else destination=direction>0?next.value:previous.value
@@ -758,7 +827,7 @@ function turn(direction:number){
     if(reason){notify(reason);return}
     markRead()
   }
-  crossTo(destination)
+  crossTo(destination,direction<0)
 }
 let lastWheel=0
 function pan(delta:number){
@@ -916,8 +985,8 @@ onMounted(async()=>{
   changed()
   tick=window.setInterval(()=>{
     if(!stale.value&&document.visibilityState==='visible'&&document.hasFocus()&&canCountTime()){
-      elapsed++
-      if(elapsed>=15)void persist().catch(()=>{})
+      if(activeSeconds.length<60)activeSeconds.push(Math.floor(Date.now()/1000)-1)
+      if(activeSeconds.length>=15)void persist().catch(()=>{})
     }
   },1000)
   if(desktop)full.value=await desktop.isFullscreen().catch(()=>false)
@@ -940,7 +1009,7 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
-  <section ref="root" class="comic-reader" :class="{'cr-dark-hud':isDarkCanvas}" aria-label="漫画阅读器" :style="{'--cr-bg':prefs.bg}" @mousemove="track" @focusin="toolFocused" @focusout="keyboardTools=false">
+  <section ref="root" class="comic-reader" :class="{'cr-dark-hud':isDarkCanvas,'with-reel':showReel,'cr-open-book':mode==='spread'&&pages.length===2&&!prefs.gap&&effectiveFit==='contain'&&!prefs.rotation}" aria-label="漫画阅读器" :style="{'--cr-bg':prefs.bg}" @mousemove="track" @focusin="toolFocused" @focusout="keyboardTools=false">
     <div v-if="!chapter" class="cr-unavailable">本漫画暂无可阅读的章节。<button @click="close">返回漫画空间</button></div>
     <template v-else>
       <div ref="viewport" class="cr-viewport" role="region" aria-label="漫画画面" tabindex="-1" :style="{'--cr-vw':dimensions.width+'px','--cr-vh':dimensions.height+'px'}" :class="{'cr-horizontal':horizontal,'cr-reversed':reversed,'cr-reserved':reserved,'cr-pin-left':left,'cr-pin-right':right,'cr-pan':canPan}"
@@ -978,6 +1047,7 @@ onBeforeUnmount(()=>{
             :title="'返回 '+chapters[returnPoint.position.chapter].title+' · 第 '+(returnPoint.position.page+1)+' 页（Alt + ←）'" @click="revisit"><Undo2/><span>返回原处</span></button>
         </div>
         <strong class="folio-title" :title="comic.title+' · '+chapter.title" data-tauri-drag-region>
+          <span v-if="quiet" class="quiet-label" title="本次阅读不更新进度、时长与阅读记录">{{review?'回顾':'无痕'}}</span>
           <span data-tauri-drag-region>{{comic.title}}</span>
           <small data-tauri-drag-region>{{chapter.missing?'离线副本 · ':chapter.revised?'本机旧版 · ':''}}{{chapter.title}}</small>
         </strong>
@@ -986,15 +1056,13 @@ onBeforeUnmount(()=>{
           <button aria-label="书签" :title="drawerTitle" :aria-expanded="left==='书签'" :aria-pressed="left==='书签'" @click="panel('书签')">
             <component :is="currentMark?BookmarkCheck:Bookmark"/><i v-if="drafts.size" class="cr-drafts">{{drafts.size}}</i>
           </button>
-          <div class="cr-quick-modes" role="group" aria-label="快速排版">
-            <button aria-label="适宽" :aria-pressed="effectiveFit==='width'" :title="effectiveFit==='width'?'恢复适应窗口':'适应宽度'" @click="chooseFit(effectiveFit==='width'?'contain':'width')">适宽</button>
-            <button aria-label="切换单页" title="单页阅读" :aria-pressed="mode==='single'" @click="chooseMode('single')">单页</button>
-            <button aria-label="切换双页" title="双页阅读" :aria-pressed="mode==='spread'" @click="chooseMode('spread')">双页</button>
-            <button aria-label="切换条漫" title="纵向连续阅读" :aria-pressed="mode==='strip'" @click="chooseMode('strip')">条漫</button>
-          </div>
           <button class="cr-direction" aria-label="切换翻页方向" :aria-pressed="prefs.rtl" :title="prefs.rtl?'当前从右到左，切换为从左到右':'当前从左到右，切换为从右到左'" @click="prefs.rtl=!prefs.rtl">
-            <ArrowLeftRight/><span>{{prefs.rtl?'从右到左':'从左到右'}}</span>
+            <ArrowLeftRight/><span>{{prefs.rtl?'从右向左':'从左向右'}}</span>
           </button>
+          <button class="cr-tile" aria-label="切换双页" title="双页与单页切换" :aria-pressed="mode==='spread'" @click="chooseMode(mode==='spread'?'single':'spread')"><BookOpen/><span>{{mode==='spread'?'单页':'双页'}}</span></button>
+          <button class="cr-tile" aria-label="裁边" title="自动裁去白边" :aria-pressed="prefs.trim" @click="prefs.trim=!prefs.trim"><Crop/><span>裁边</span></button>
+          <button class="cr-tile" aria-label="旋转" title="顺时针旋转 90°" @click="prefs.rotation=(prefs.rotation+90)%360"><RotateCw/><span>旋转</span></button>
+          <button class="cr-tile cr-cover" aria-label="设为封面" :title="fixedCover?'封面已锁定':'使用这张原图作为漫画封面'" :disabled="fixedCover||working||!pageReady()" @click="setCover"><ImageIcon/><span>设为封面</span></button>
           <button :aria-label="full?'退出全屏':'进入全屏'" aria-keyshortcuts="F11" :title="full?'退出全屏（F11）':'全屏（F11）'" @click="toggleFull">
             <component :is="full?Minimize:Maximize"/>
           </button>
@@ -1052,7 +1120,7 @@ onBeforeUnmount(()=>{
           <div class="cr-list">
             <p v-if="!marks.length" class="cr-muted">暂时没有书签</p>
             <div v-for="m in marks" :key="m.id" class="cr-mark-row">
-              <button :disabled="!canReadPage(chapterFor(m.chapter_id),m.page)" @click="lookup({chapter:byId.get(m.chapter_id)??-1,page:m.page},m.offset,true)">
+              <button :disabled="!canReadPage(chapterFor(m.chapter_id),m.page)" @click="lookup({chapter:byId.get(m.chapter_id)??-1,page:m.page},m.offset,true,m.half)">
                 <img v-if="canReadPage(chapterFor(m.chapter_id),m.page)&&!unavailable.has(thumb(m.chapter_id,m.page))" loading="lazy" :src="thumb(m.chapter_id,m.page)" alt="" @error="unavailable.add(thumb(m.chapter_id,m.page))"/>
                 <ImageIcon v-else aria-label="暂无预览"/>
                 <span>{{chapterFor(m.chapter_id)?.title}} · 第 {{m.page+1}} 页<small v-if="chapterNotice(chapterFor(m.chapter_id))">{{chapterNotice(chapterFor(m.chapter_id))}}</small><small v-if="m.note">{{m.note}}</small></span>
@@ -1077,6 +1145,20 @@ onBeforeUnmount(()=>{
               </button>
             </div>
             <label v-if="mode==='spread'"><input type="checkbox" v-model="prefs.soloCover"/>封面单独显示</label>
+            <label><input type="checkbox" v-model="prefs.filmstrip"/>显示底部缩略图</label>
+          </section>
+          <section>
+            <div class="cr-setting-title"><strong>宽页处理</strong><small>{{isWide(here)?'已识别为宽页':'竖页保持整张'}}</small></div>
+            <label><input type="checkbox" v-model="prefs.splitWide"/>按阅读方向拆分宽页</label>
+            <small v-if="continuous||prefs.rotation%180">连续滚动或侧转时显示整页。回到单页或双页后恢复设置。</small>
+            <template v-else-if="isWide(here)">
+              <div class="cr-values" role="group" aria-label="本页例外">
+               <button :aria-pressed="!wideRule" @click="setWideRule()">跟随全书</button>
+               <button :aria-pressed="wideRule==='whole'" @click="setWideRule('whole')">本页整张</button>
+               <button :aria-pressed="wideRule==='split'" @click="setWideRule('split')">本页拆开</button>
+              </div>
+              <small>{{half?(prefs.rtl?'先右后左':'先左后右')+' · 当前为'+(half==='left'?'左':'右')+'半页':'当前保留跨页画面'}}</small>
+            </template>
           </section>
           <section>
             <div class="cr-setting-title"><strong>翻页方向</strong><small v-if="mode==='strip'">上下滚动 · 左右键翻页</small></div>
@@ -1136,7 +1218,7 @@ onBeforeUnmount(()=>{
             <strong>阅读操作</strong>
             <label><input type="checkbox" v-model="prefs.autoHide"/>自动隐藏工具栏</label>
             <label><input type="checkbox" v-model="prefs.divider"/>显示跨话分隔</label>
-            <button :disabled="working||!pageReady()" @click="setCover"><ImageIcon/>用当前页作封面</button>
+            <button :disabled="fixedCover||working||!pageReady()" @click="setCover"><ImageIcon/>{{fixedCover?'封面已锁定':'用当前页作封面'}}</button>
             <details class="cr-guide">
               <summary>快捷键与鼠标操作</summary>
               <dl>
@@ -1156,11 +1238,17 @@ onBeforeUnmount(()=>{
           </section>
         </div>
         <div class="cr-defaults">
-          <small>本漫画自动保存</small>
+          <small>{{quiet?'仅本次生效':'本漫画自动保存'}}</small>
           <button title="恢复初始阅读设置" @click="Object.assign(prefs,readerDefaults)">恢复默认</button>
           <button :disabled="working" class="cr-save" @click="asDefault">设为全局默认</button>
         </div>
       </aside>
+      <nav v-if="showReel" class="cr-reel" aria-label="本话画页" :class="{hidden:!shown}" :dir="prefs.rtl?'rtl':'ltr'" @mouseenter="reveal" @mouseleave="controls&&reveal()">
+        <button v-for="i in reel" :key="chapter.id+':'+i" :aria-label="'转到第 '+(i+1)+' 页'" :title="'第 '+(i+1)+' 页'" :aria-current="pages.some(p=>p.page===i)" @click="lookup({chapter:here.chapter,page:i},0)">
+          <img v-if="reelReady.has(thumb(chapter.id,i))&&!unavailable.has(thumb(chapter.id,i))" fetchpriority="low" :src="thumb(chapter.id,i)" alt="" @error="unavailable.add(thumb(chapter.id,i))">
+          <span v-else>{{i+1}}</span>
+        </button>
+      </nav>
       <footer class="cr-bottom" :class="{hidden:!shown,'cr-single-page':chapter.page_count===1}" @mouseenter="reveal" @mouseleave="controls&&reveal()">
         <div class="cr-chapter-nav" :dir="prefs.rtl?'rtl':'ltr'">
           <button v-if="chapters.length>1" :title="previousChapter===undefined?'已是第一话':chapters[previousChapter].title" aria-label="上一话" :disabled="previousChapter===undefined" @click="byChapter(-1)"><ChevronsLeft/><span>上一话</span></button>
@@ -1168,7 +1256,7 @@ onBeforeUnmount(()=>{
           <button v-if="chapters.length>1" :title="nextChapter===undefined?'已是最后一话':chapters[nextChapter].title" aria-label="下一话" :disabled="nextChapter===undefined" @click="byChapter(1)"><span>下一话</span><ChevronsRight/></button>
         </div>
         <div class="cr-pagination" :dir="prefs.rtl?'rtl':'ltr'">
-          <button v-if="chapter.page_count>1||chapters.length>1" :aria-keyshortcuts="prefs.rtl?'ArrowRight':'ArrowLeft'" aria-label="上一页" :title="prefs.rtl?'上一页（→）':'上一页（←）'" :disabled="firstPage" @click="turn(-1)"><ChevronLeft/><span>上一页</span></button>
+          <button v-if="chapter.page_count>1||chapters.length>1||half" :aria-keyshortcuts="prefs.rtl?'ArrowRight':'ArrowLeft'" aria-label="上一页" :title="prefs.rtl?'上一页（→）':'上一页（←）'" :disabled="firstPage" @click="turn(-1)"><ChevronLeft/><span>上一页</span></button>
           <input v-if="chapter.page_count>1" class="cr-seek" aria-label="章节页码" :style="{'--cr-fill':((dragPage??here.page+1)-1)/(chapter.page_count-1)*100+'%'}" :value="dragPage??here.page+1" type="range" min="1" :max="chapter.page_count" :dir="prefs.rtl?'rtl':'ltr'" :aria-valuetext="'第 '+(dragPage??here.page+1)+' 页，共 '+chapter.page_count+' 页'" @input="dragPage=Number(($event.target as HTMLInputElement).value)" @change="scrub"
             @pointermove="previewAt" @pointerenter="previewAt" @pointerleave="endPreview" @pointercancel="dragPage=undefined;endPreview()" @pointerup="endPreview"/>
           <span v-else class="cr-space"/>
@@ -1179,7 +1267,16 @@ onBeforeUnmount(()=>{
           <span v-else class="cr-pages">{{pageLabel}} / {{chapter.page_count}} 页</span>
           <button :aria-keyshortcuts="prefs.rtl?'ArrowLeft':'ArrowRight'" aria-label="下一页" :title="lastPage?'读到页尾后完成阅读':prefs.rtl?'下一页（←）':'下一页（→）'" @click="turn(1)"><span>{{lastPage?'读完':'下一页'}}</span><Check v-if="lastPage" class="cr-end"/><ChevronRight v-else/></button>
         </div>
+        <div v-if="showReel" class="cr-reel-switch">
+          <button aria-label="整页优先" :aria-pressed="!prefs.splitWide" @click="prefs.splitWide=false">整页优先</button>
+          <button aria-label="拆分阅读" :aria-pressed="prefs.splitWide" @click="prefs.splitWide=true">拆分阅读</button>
+        </div>
         <div class="cr-view-options">
+          <div class="cr-quick-modes" role="group" aria-label="快速排版">
+            <button aria-label="适宽" :aria-pressed="effectiveFit==='width'" :title="effectiveFit==='width'?'恢复适应窗口':'适应宽度'" @click="chooseFit(effectiveFit==='width'?'contain':'width')">适宽</button>
+            <button aria-label="切换单页" title="单页阅读" :aria-pressed="mode==='single'" @click="chooseMode('single')">单页</button>
+            <button aria-label="切换条漫" title="纵向连续阅读" :aria-pressed="mode==='strip'" @click="chooseMode('strip')">条漫</button>
+          </div>
           <label class="cr-inline-mode" :title="'切换阅读模式 · '+(prefs.mode==='auto'?'智能 · ':'')+modeLabel">
             <component :is="modeIcons[prefs.mode]"/><span>{{prefs.mode==='auto'?'智能 · ':''}}{{modeLabel}}</span><ChevronDown/>
             <select aria-label="切换阅读模式" :value="prefs.mode" @change="inlineMode">
@@ -1220,7 +1317,7 @@ onBeforeUnmount(()=>{
 </template>
 <style scoped>
 .comic-reader {
-  --bar:48px;--foot:44px;--card:var(--ui-control,#fcfaf6);--line:var(--ui-line,#ddd8d0);
+  --bar:52px;--foot:44px;--strip-size:0px;--card:var(--ui-control,#fcfaf6);--line:var(--ui-line,#ddd8d0);
   --panel-left:clamp(276px,28vw,304px);--panel-right:clamp(286px,32vw,320px);
   --rail:var(--card);--selected-ink:var(--cr-accent);
   --ink:var(--ui-ink,#292722);--muted:var(--ui-muted,#776f64);--hover:var(--ui-hover,#eeeae2);
@@ -1229,9 +1326,9 @@ onBeforeUnmount(()=>{
   font-size:calc(13px * var(--font-scale,1));line-height:1.45;user-select:none;overflow:hidden;
 }
 .comic-reader.cr-dark-hud {
-  color-scheme:dark;--ui-control:#1e2220;--ui-line:#363c38;--ui-ink:#edece6;--ui-muted:#b1bbb4;
+  color-scheme:dark;--ui-control:#20262d;--ui-line:#39424d;--ui-ink:#f1f1ed;--ui-muted:#b9c0c8;
   --ui-hover:#2d3531;--ui-accent:#a8d6bf;--ui-focus:var(--ui-accent);--ui-on-accent:#14251e;
-  --rail:#292c29;--cr-selected:#205949;--selected-ink:#f2faf5;
+  --rail:#1b2026;--cr-selected:#3a4653;--selected-ink:#f2faf5;
 }
 .comic-reader button {
   display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:30px;min-height:30px;
@@ -1249,7 +1346,7 @@ onBeforeUnmount(()=>{
   position:absolute;inset:0;overflow:auto;overscroll-behavior:none;overflow-anchor:none;scrollbar-width:none;
   background:var(--cr-bg);color:#fff;line-height:0;
 }
-.cr-viewport.cr-reserved{top:var(--bar);bottom:var(--foot)}
+.cr-viewport.cr-reserved{top:var(--bar);bottom:calc(var(--foot) + var(--strip-size))}
 .cr-viewport.cr-pin-left{left:var(--panel-left)}
 .cr-viewport.cr-pin-right{right:var(--panel-right)}
 .cr-pan .cr-clip{cursor:grab}
@@ -1301,13 +1398,17 @@ onBeforeUnmount(()=>{
 .cr-top strong span,.cr-top strong small,.cr-current span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .cr-top strong small{font:inherit;letter-spacing:.02em}
 .cr-top strong small::before{content:'·';margin-inline:7px;color:var(--muted)}
-.cr-top .folio-title::before{content:'《'}
-.cr-top .folio-title::after{content:'》'}
-.cr-quick-modes,.cr-top .cr-direction{background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:4px}
-.cr-dark-hud .cr-quick-modes,.cr-dark-hud .cr-top .cr-direction{background:#222522}
+.cr-top .folio-title{font:450 calc(21px * var(--font-scale,1))/1.5 var(--font-ui)}
+.cr-top strong small{font:400 .67em/1.5 var(--font-ui);color:var(--muted)}
+.cr-nav>button:first-child span{display:none}
+.cr-nav>button:first-child svg{height:24px;width:24px;stroke-width:1.35}
+.cr-quick-modes{background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:4px}
+.cr-dark-hud .cr-quick-modes{background:#252c35}
 .cr-quick-modes{display:flex;flex:none;padding:2px}
 .cr-quick-modes button{min-height:25px;padding:3px 10px;font-weight:500;font-size:.95em;color:var(--muted);border-radius:3px}
-.cr-direction{font-size:.95em}
+.cr-actions .cr-tile,.cr-actions .cr-direction{display:flex;flex-direction:column;gap:3px;font-size:calc(12px * var(--font-scale,1));padding:3px 6px}
+.cr-actions :is(.cr-tile,.cr-direction) svg{width:19px;height:19px;stroke-width:1.4}
+.cr-actions .cr-tile[aria-pressed=true]{background:transparent;color:var(--cr-accent)}
 .cr-top.hidden{transform:translateY(-100%)}
 .cr-bottom{
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,49%) minmax(0,1fr);bottom:0;height:var(--foot);
@@ -1352,7 +1453,7 @@ onBeforeUnmount(()=>{
 .cr-bottom .cr-enter-page{display:flex;align-items:center;gap:5px}
 .cr-enter-page input{width:4em;min-width:0;height:28px;padding:2px 4px;border-radius:5px;border:1px solid var(--cr-accent);background:var(--card);color:var(--ink);font:inherit;text-align:center}
 .cr-drawer{
-  position:absolute;z-index:3;top:var(--bar);bottom:var(--foot);display:flex;flex-direction:column;
+  position:absolute;z-index:3;top:var(--bar);bottom:calc(var(--foot) + var(--strip-size));display:flex;flex-direction:column;
   background:var(--card);overflow:hidden;scrollbar-width:thin;
 }
 .cr-left{left:0;width:var(--panel-left);border-right:1px solid var(--line)}
@@ -1394,7 +1495,7 @@ onBeforeUnmount(()=>{
 .cr-thumbnails button[aria-current=true]{color:var(--selected-ink);background:var(--cr-selected);box-shadow:inset 0 0 0 1px var(--cr-accent)}
 .cr-thumbnails img,.cr-thumbnails small{width:100%;height:98px;flex:none;object-fit:contain;background:var(--hover);border-radius:4px}
 .cr-thumbnails small{display:grid;place-items:center;color:var(--muted)}
-.cr-preview{position:absolute;z-index:6;bottom:calc(var(--foot) + 8px);pointer-events:none;display:grid;justify-items:center;gap:5px;background:var(--card);padding:8px;width:128px;transform:translateX(-50%);border-radius:8px;box-shadow:0 4px 22px #0004}
+.cr-preview{position:absolute;z-index:6;bottom:calc(var(--foot) + var(--strip-size) + 8px);pointer-events:none;display:grid;justify-items:center;gap:5px;background:var(--card);padding:8px;width:128px;transform:translateX(-50%);border-radius:8px;box-shadow:0 4px 22px #0004}
 .cr-preview img{width:112px;height:146px;object-fit:contain}
 .cr-confirm{background:var(--card);color:var(--ink);border:1px solid var(--line);padding:22px;width:min(390px,90vw);border-radius:7px;box-shadow:0 8px 40px #0004;margin:auto}
 .cr-confirm>strong{font:600 18px/1.5 var(--ink-serif)}
@@ -1452,9 +1553,28 @@ onBeforeUnmount(()=>{
 .cr-guide dt{color:var(--ink)}
 .cr-status,.comic-reader button.cr-status{
   max-width:min(90vw,620px);overflow-wrap:anywhere;white-space:normal;line-height:1.6;z-index:5;
-  position:absolute;bottom:calc(var(--foot) + 12px);left:50%;transform:translateX(-50%);border-radius:5px;
+  position:absolute;bottom:calc(var(--foot) + var(--strip-size) + 12px);left:50%;transform:translateX(-50%);border-radius:5px;
   padding:8px 16px;background:var(--card);color:var(--ink);box-shadow:0 2px 8px #0002;border:1px solid var(--line)
 }
+.cr-open-book .cr-image:after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(to left,#07081030,transparent 12%,transparent 98%,#190f1415);border-radius:2px}
+.cr-open-book .cr-track:not(.cr-column) .cr-image{box-shadow:0 7px 20px #0003,0 2px 3px #0004}
+.cr-open-book .cr-track:not([dir=rtl]) .cr-image:nth-child(2):after,.cr-open-book .cr-reversed .cr-track .cr-image:nth-child(1):after{transform:scaleX(-1)}
+.cr-open-book .cr-reversed .cr-track:not(.cr-column) .cr-image:nth-child(2):after{transform:none}
+.comic-reader.with-reel{--strip-size:68px;--foot:32px}
+.cr-reel{position:absolute;bottom:var(--foot);inset-inline:0;height:39px;display:flex;gap:2px;padding:3px 6px;justify-content:center;background:color-mix(in srgb,var(--rail) 92%,var(--ink));overflow:hidden}
+.cr-reel button{display:block;width:23px;min-width:0;max-width:3vw;min-height:0;height:100%;padding:0;color:var(--muted);border:1px solid var(--line);border-radius:0;font-size:10px}
+.cr-reel img{display:block;width:100%;height:100%;object-fit:cover;opacity:.86;filter:saturate(.42)}
+.cr-reel button[aria-current=true],.cr-reel button:hover{border-color:var(--ink)}
+.cr-reel button[aria-current=true] img,.cr-reel button:hover img{opacity:1;filter:none}
+.with-reel .cr-bottom{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);font-size:calc(12px * var(--font-scale,1));padding-inline:10px}
+.with-reel .cr-bottom button{padding-block:2px;min-height:26px}
+.with-reel .cr-bottom .cr-pagination{position:absolute;bottom:calc(var(--foot) + 39px);left:50%;width:min(56vw,520px);transform:translateX(-50%);height:29px;gap:5px}
+.with-reel .cr-bottom .cr-pagination button span{display:none}
+.cr-reel-switch{display:flex;justify-content:center}
+.cr-reel-switch button{padding:3px 9px}
+@media(max-width:1190px){.cr-quick-modes,.cr-actions button.cr-cover{display:none}}
+@media(max-width:850px){.cr-actions button.cr-tile{display:none}.cr-reel-switch button{padding-inline:5px}.cr-reel{gap:1px}}
+@media(max-height:670px){.cr-actions .cr-tile span,.cr-actions .cr-direction span{display:none}.comic-reader.with-reel{--foot:32px}}
 @media(min-width:1600px){
   .cr-bottom{padding-inline:max(32px,calc((100vw - 1510px)/2))}
 }

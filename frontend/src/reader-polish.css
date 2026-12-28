@@ -543,3 +543,25 @@
 }
 .book-reader .chapter-unavailable>div button {background:transparent;border:0;color:inherit;min-height:34px}
 .book-reader .chapter-unavailable button:hover {text-decoration:underline;text-underline-offset:4px}
+
+/* 书页的墨色跟随纸张和亮度。书架切换材质不改变阅读背景。 */
+.book-reader.book-immersive.reader-day .book-chapter-number{display:inline;margin:0 .42em 0 0;font:inherit;color:inherit;letter-spacing:inherit}
+.book-reader.book-immersive.reader-day .book-chapter>h1{font-size:clamp(24px,1.48em,62px);margin-block:clamp(8px,2.3vh,40px) 1em}
+.book-reader.book-immersive .book-chapter-text{line-break:strict;hanging-punctuation:allow-end;text-autospace:ideograph-alpha ideograph-numeric}
+.book-reader.book-immersive .book-chapter-text p{orphans:2;widows:2}
+.book-reader.book-immersive .book-paper:not(.is-paged) .book-chapter-text table{display:block;max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+.book-reader.book-immersive .book-paper:not(.is-paged) .book-chapter-text :is(td,th){min-width:3em}
+.book-reader.book-immersive .book-chapter-text :is(sup,sub){line-height:0}
+.book-immersive .book-paper.book-prose .book-chapter-text p:empty{margin:0}
+.book-reader.folio-notes .book-reader-toolbar{min-height:52px;padding-inline:10px}
+.book-reader.folio-notes .book-reader-identity .book-toolbar-title{font:600 calc(20px * var(--font-scale,1))/1.4 var(--ink-serif)}
+.book-reader.folio-notes .book-reader-identity :is(.book-toolbar-chapter,.book-back-word,.book-reading-time,.book-toolbar-separator){display:none}
+.book-reader.folio-notes .book-quick-nav .book-tool:is([aria-label=目录],[aria-label=书签]),.book-reader.folio-notes .book-window-tools [aria-label=排版]{font-size:calc(16px * var(--font-scale,1))}
+.book-reader.folio-notes .book-area button{min-width:0}
+.book-reader.folio-notes .book-window-tools .book-tool:not([aria-label=排版]) span{display:none}
+.book-reader.folio-notes .book-quick-nav [aria-label=摘录与笔记]{color:var(--reader-action)}
+.book-reader.folio-notes .book-page-actions{border-top:1px solid var(--reader-edge)}
+@media(min-width:1050px){
+ .book-reader.folio-notes .book-paper:not(.is-paged) .book-chapter{max-width:min(var(--reader-width),84cqw)}
+}
+.reader-compose .books-segments button[aria-pressed=true],.reader-compose .book-setting-label button[aria-pressed=true]{color:var(--ui-accent);background:var(--ui-hover);box-shadow:inset 0 0 0 1px var(--ui-accent)}

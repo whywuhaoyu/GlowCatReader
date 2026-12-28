@@ -2,6 +2,7 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ArrowLeft,Search,X} from 'lucide-vue-next'
 import {normalize} from '../book_shelf'
+import {adoptPicture,savedChoice} from '../cover_design'
 import {coverMode} from '../privacy'
 import {cycleDialogFocus} from '../shelf_layout'
 import {api,ApiError} from '../api'
@@ -11,7 +12,7 @@ import type {Category} from '../material_types'
 interface Suggestion {id:string;title:string;author:string;source:string;cover_url:string|null;cover_error?:string;error:string}
 interface Row extends Suggestion {original:Book;suggestion:Suggestion;selected:boolean;cover:boolean;coverMissing:boolean}
 const props=defineProps<{books:Book[];generation:string;groups?:BookGroup[];categories?:Category[]}>()
-const emit=defineEmits<{close:[];changed:[count:number]}>()
+const emit=defineEmits<{close:[];changed:[message:string]}>()
 const dialog=ref<HTMLDialogElement>(),rows=ref<Row[]>([]),pending=ref(true),saving=ref(false),error=ref(''),retry=ref(0)
 defineExpose({saving,manualChanges:computed(()=>rows.value.filter(custom).length)})
 type Scope='all'|'suggested'|'failed'
@@ -133,12 +134,14 @@ async function save(){
   saving.value=true
   error.value=''
   const items=selected.value.map(row=>({
-    id:row.id,title:row.title.trim(),author:row.author.trim(),apply_cover:row.cover,
+    id:row.id,title:row.title.trim(),author:row.author.trim(),apply_cover:row.cover&&!savedChoice(row.original).locked,
     expected_title:row.original.title,expected_author:row.original.author,expected_cover_sha256:row.original.cover_sha256
   }))
   try{
+    const covers=selected.value.filter((_,i)=>items[i].apply_cover).map(row=>row.original)
     const result=await api<{changed:number}>('/books/metadata/apply',{generation:props.generation,items})
-    emit('changed',result.changed)
+    const warning=covers.length?await adoptPicture(covers):''
+    emit('changed',warning||(covers.length?'已保存 '+items.length+' 本书的资料，其中 '+covers.length+' 本采用书内封面。':result.changed+' 本书籍信息已更新'))
     emit('close')
   }catch(e){
     if(e instanceof ApiError&&e.status===400){
@@ -219,9 +222,9 @@ async function save(){
                 <button v-if="custom(row)" class="quiet link" :disabled="saving" @click="reset(row)">还原建议</button>
               </div>
               <label v-if="row.cover_url&&coverMode(row.original,'novel')!=='hide'" class="meta-cover">
-                <input v-model="row.cover" type="checkbox" :disabled="saving||row.coverMissing" @change="row.selected=true">
+                <input v-model="row.cover" type="checkbox" :disabled="saving||row.coverMissing||savedChoice(row.original).locked" @change="row.selected=true">
                 <img v-if="!row.coverMissing" :style="coverMode(row.original,'novel')==='blur'?{filter:'blur(9px)'}:undefined" :src="row.cover_url" alt="书内封面预览" loading="lazy" @error="row.coverMissing=true;row.cover=false">
-                {{row.coverMissing?'封面无法预览':row.original.cover_url?'用书内封面替换当前封面':'使用书内封面'}}
+                {{savedChoice(row.original).locked?'保留锁定的装帧':row.coverMissing?'封面无法预览':row.original.cover_url?'用书内封面替换当前封面':'使用书内封面'}}
               </label>
               <small v-else-if="row.cover_error" class="issue">{{row.cover_error}}</small>
             </div>

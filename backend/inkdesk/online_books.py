@@ -347,7 +347,7 @@ class OnlineBooks:
             row = chapter(db,key,data.chapter,data.chapter_id)
             token = data.request_id
             if token:
-                fingerprint = digest(dumps(data.model_dump()))
+                fingerprint = digest(dumps(data.model_dump(exclude={'active_seconds'} if data.active_seconds is None else None)))
                 found = db.execute('SELECT fingerprint FROM online_receipts WHERE book_id=? AND request_id=?',(key,token)).fetchone()
                 if found:
                     if found[0] != fingerprint:
@@ -355,15 +355,24 @@ class OnlineBooks:
                     return
                 db.execute('INSERT INTO online_receipts VALUES(?,?,?)',(key,token,fingerprint))
             if data.session_id and data.duration_seconds:
-                stamp = now()
-                db.execute('''INSERT INTO online_sessions VALUES(?,?,?,?,?)
-                    ON CONFLICT(book_id,id) DO UPDATE SET updated_at=excluded.updated_at,
-                    duration_seconds=online_sessions.duration_seconds+excluded.duration_seconds''',
-                    (key,data.session_id,stamp,stamp,data.duration_seconds))
+                from .reading_journal import activity_days
+                daily = activity_days(now(), data.duration_seconds, data.active_seconds)
+                original = db.execute('SELECT started_at FROM online_sessions WHERE book_id=? AND id=?',
+                                      (key, data.session_id)).fetchone()
+                first = datetime.fromisoformat(original[0]).astimezone().date() if original else next(iter(daily))
+                for day, (begin, end, seconds) in daily.items():
+                    session = data.session_id if day == first else f'{data.session_id}@{day}'
+                    db.execute('''INSERT INTO online_sessions VALUES(?,?,?,?,?)
+                        ON CONFLICT(book_id,id) DO UPDATE SET updated_at=MAX(updated_at,excluded.updated_at),
+                        duration_seconds=online_sessions.duration_seconds+excluded.duration_seconds''',
+                        (key,session,begin,end,seconds))
             ratio = data.offset/data.chapter_length if data.chapter_length else data.scroll
             position = dict(chapter_id=row['id'],offset=data.offset,scroll=data.scroll,fraction=min(1,ratio),updated_at=now())
             if data.anchor:
                 position['anchor'] = data.anchor.model_dump()
+            if data.session_id:
+                from .reading_journal import save_place
+                save_place(db, key, data.session_id, position)
             # 主动查阅已撤下的缓存不覆盖有效目录的位置。原本就停在该章时仍允许续读。
             db.execute("""UPDATE online_books SET position=CASE WHEN ?=0 OR json_extract(position,'$.chapter_id')=?
                 THEN ? ELSE position END,duration=duration+?,updated=?,

@@ -4,7 +4,7 @@
 """
 import base64
 import codecs
-from datetime import datetime, timezone
+from datetime import datetime
 from functools import lru_cache
 import hashlib
 import html
@@ -690,7 +690,9 @@ _BOOK_QUERY = ("SELECT b.*,d.path,c.name AS cover_category FROM books b "
 class Books:
     def __init__(self, store, materials, jobs=None):
         self.store, self.materials, self.jobs = store, materials, jobs
+        from .book_index import LibraryIndex
         self.shelf = BookShelf(self)
+        self.index = LibraryIndex(self)
 
     def categories(self):
         return self.materials.categories(domain='books')
@@ -784,7 +786,8 @@ class Books:
             'document_id': row['document_id'], 'encoding': row['encoding'], 'chapter_count': count,
             'state': state, 'progress': progress, 'duration_seconds': data.get('duration_seconds', 0),
             'cover_url': '/api/books/' + quote(row['id'], safe='') + '/cover?v=' + cover_digest if cover_digest else None,
-            'cover_sha256': cover_digest, 'category': row['cover_category'] or '', 'group_ids': data.get('group_ids', []),
+            'cover_sha256': cover_digest, 'cover_previous': 'cover_previous' in data,
+            'category': row['cover_category'] or '', 'group_ids': data.get('group_ids', []),
             'last_opened_at': data.get('last_opened_at', ''),
             'assistant_mode': 'fiction',
             'assistant_preferences': data.get('assistant_preferences', '')}
@@ -796,7 +799,29 @@ class Books:
                      "MAX(COALESCE(json_extract(b.data,'$.last_opened_at'),''),"
                      "COALESCE(json_extract(b.data,'$.state.updated_at'),'')) DESC,b.created_at DESC")
             rows = db.execute(_BOOK_QUERY + f" WHERE json_extract(b.data,'$.removed_at') {predicate} ORDER BY {order}")
-            return {'items': [self.item(row) for row in rows]}
+            items = [self.item(row) for row in rows]
+            if not removed:
+                counts = dict(db.execute("SELECT book_id,COUNT(*) FROM book_marks WHERE kind='annotation' GROUP BY book_id"))
+                for item in items:
+                    item['note_count'] = counts.get(item['id'], 0)
+            return {'items': items}
+
+    def notes(self, request):
+        """只读指定书目的摘录。按原书、原位置回跳，不在书桌生成副本，也不解包 EPUB。"""
+        clause = (" FROM book_marks m JOIN books b ON b.id=m.book_id"
+                  " WHERE m.kind='annotation' AND json_extract(b.data,'$.removed_at') IS NULL"
+                  " AND m.book_id IN (SELECT value FROM json_each(?))")
+        args = [dumps(list(dict.fromkeys(request.book_ids)))]
+        if request.query.strip():
+            clause += (" AND (instr(lower(json_extract(m.data,'$.quote')),lower(?))"
+                       " OR instr(lower(json_extract(m.data,'$.body')),lower(?)))")
+            args.extend([request.query.strip()] * 2)
+        with self.store.transaction(request.generation) as db:
+            query = ("SELECT m.*" + clause + " ORDER BY m.created_at DESC,m.id DESC LIMIT ? OFFSET ?")
+            rows = list(db.execute(query, [*args, request.size + 1, request.start]))
+            items = [dict(json.loads(row['data']), id=row['id'], book_id=row['book_id'], created_at=row['created_at'])
+                     for row in rows[:request.size]]
+            return {'items': items, 'more': len(rows) > request.size}
 
     def visibility(self, request, removed):
         with self.store.transaction(request.generation) as db:
@@ -926,6 +951,51 @@ class Books:
                               'today_seconds': times[1], 'week_seconds': times[2], 'error': error})
         return {'items': items}
 
+    def health(self, request):
+        """只在用户发起检查时读取本地文件。按书反馈，不传回路径和原文。"""
+        items = []
+        for key in dict.fromkeys(request.book_ids):
+            issues = []
+            with self.store.transaction(request.generation) as db:
+                if db.execute("SELECT 1 FROM online_books WHERE id=? AND removed=''", (key,)).fetchone():
+                    from .library_health import online_issues
+                    items.append({'id': key, 'issues': online_issues(db, key)})
+                    continue
+                row = self.row(db, key)
+                data = json.loads(row['data'])
+                try:
+                    _, path = self.materials.managed_document(db, row['document_id'])
+                    if not path.is_file():
+                        raise ValueError()
+                except (ValueError, OSError):
+                    issues.append('原件缺失或无法读取')
+                    path = None
+            if path is not None:
+                try:
+                    if row['format'] == 'pdf':
+                        from .imports import PDF_LOCK, pdfium
+                        with PDF_LOCK, pdfium.PdfDocument(path) as pdf:
+                            count = len(pdf)
+                    else:
+                        chapters = self.chapters(row, path)
+                        count = len(chapters)
+                        if any(c.get('error') for c in chapters):
+                            issues.append('有章节无法解析')
+                    if not count or data.get('chapter_count') not in (None, count):
+                        issues.append('章节或页数需要核对')
+                    if digest_file(path) != row['sha256']:
+                        issues.append('原件自入库后已变化')
+                except (OSError, ValueError, RuntimeError, LookupError, zipfile.BadZipFile):
+                    issues.append('原件无法解析')
+            if data.get('cover'):
+                try:
+                    image, _ = self._checked_cover(data['cover'])
+                    self._validate_cover(image.read_bytes(), image.suffix.lower())
+                except (OSError, ValueError):
+                    issues.append('封面缺失或已损坏')
+            items.append({'id': key, 'issues': issues})
+        return {'items': items}
+
     def metadata_preview(self, request):
         """只读取书籍自有的来源信息，按书返回建议和读取失败原因。"""
         items = []
@@ -983,7 +1053,7 @@ class Books:
                 data = json.loads(row['data'])
                 if item.apply_cover:
                     _, file = self.materials.managed_document(db, row['document_id'])
-                    data['cover'] = self._store_cover(*self._epub_cover(file, epub_parts(file)['cover']))
+                    self._replace_cover(data, self._store_cover(*self._epub_cover(file, epub_parts(file)['cover'])))
                 title, author = item.title.strip(), item.author.strip()
                 if (row['title'], row['author']) != (title, author) or data != json.loads(row['data']):
                     db.execute('UPDATE books SET title=?,author=?,data=?,updated_at=? WHERE id=?',
@@ -1436,7 +1506,7 @@ class Books:
             data = json.loads(row['data'])
             if sha256 and (data.get('cover') or {}).get('sha256') != expected_cover_sha256:
                 raise ValueError('书籍封面在预览后已变化，请刷新书架后重试')
-            data['cover'] = self._store_cover(content, extension, dimensions)
+            self._replace_cover(data, self._store_cover(content, extension, dimensions))
             db.execute('UPDATE books SET data=?,updated_at=? WHERE id=?', (dumps(data), now(), book_id))
             return self.item(self.row(db, book_id))
 
@@ -1512,46 +1582,80 @@ class Books:
         content, extension, _ = self._epub_cover(file, epub_parts(file)['cover'])
         return content, COVER_FORMATS[extension][1]
 
+    def _replace_cover(self, data, cover):
+        # 只交换受管副本的引用。原图、原书、阅读位置均不在本操作的写入范围内。
+        if data.get('cover') == cover:
+            return
+        previous = data.get('cover')
+        if previous is not None:
+            try:
+                self._checked_cover(previous)
+            except (ValueError, OSError):
+                # 重新选图也用于修复丢失的封面。失效引用不能让下一份备份无法还原。
+                previous = data.get('cover_previous')
+                if previous is not None:
+                    try:
+                        self._checked_cover(previous)
+                    except (ValueError, OSError):
+                        previous = None
+        if previous == cover or (previous is None and data.get('cover') is not None):
+            data.pop('cover_previous', None)
+        else:
+            data['cover_previous'] = previous
+        if cover is None:
+            data.pop('cover', None)
+        else:
+            data['cover'] = cover
+
+    def restore_cover(self, book_id, request):
+        with self.store.transaction(request.generation) as db:
+            row = self.row(db, book_id)
+            data = json.loads(row['data'])
+            if 'cover_previous' not in data:
+                raise ValueError('没有可恢复的上一次封面')
+            if (data.get('cover') or {}).get('sha256') != request.expected_cover_sha256:
+                raise ValueError('当前封面已变化，请重新打开封面工坊')
+            previous = data['cover_previous']
+            if previous is not None:
+                self._checked_cover(previous)
+            self._replace_cover(data, previous)
+            db.execute('UPDATE books SET data=?,updated_at=? WHERE id=?', (dumps(data), now(), book_id))
+            return self.item(self.row(db, book_id))
+
     def cover_file(self, book_id):
         with self.store.transaction() as db:
             cover = json.loads(self.row(db, book_id, include_removed=True)['data']).get('cover') or {}
-            relative, digest = cover.get('path'), cover.get('sha256')
-            if not isinstance(relative, str) or not isinstance(digest, str):
-                raise ValueError('此书尚未设置封面')
-            target = (self.store.directory / relative).resolve()
-            if (not target.is_relative_to(self.store.directory.resolve() / 'assets' / 'covers')
-                    or not target.is_file() or target.suffix.lower() not in COVER_FORMATS):
-                raise ValueError('封面文件缺失或格式无效，请重新设置')
-            if target.stat().st_size > MAX_COVER or digest_file(target) != digest:
-                raise ValueError('封面文件已变化，请重新设置')
-            return target, COVER_FORMATS[target.suffix.lower()][1]
+            return self._checked_cover(cover)
+
+    def _checked_cover(self, cover):
+        relative, digest = cover.get('path'), cover.get('sha256')
+        if not isinstance(relative, str) or not isinstance(digest, str):
+            raise ValueError('此书尚未设置封面')
+        target = (self.store.directory / relative).resolve()
+        if (not target.is_relative_to(self.store.directory.resolve() / 'assets' / 'covers')
+                or not target.is_file() or target.suffix.lower() not in COVER_FORMATS):
+            raise ValueError('封面文件缺失或格式无效，请重新设置')
+        if target.stat().st_size > MAX_COVER or digest_file(target) != digest:
+            raise ValueError('封面文件已变化，请重新设置')
+        return target, COVER_FORMATS[target.suffix.lower()][1]
 
     def cover_reset(self, book_id, generation):
         with self.store.transaction(generation) as db:
             row = self.row(db, book_id)
             data = json.loads(row['data'])
+            # 显式清除与工坊的“使用原图”不同，清除后快照不能再次带入已撤掉的私人图片。
             data.pop('cover', None)
+            data.pop('cover_previous', None)
             db.execute('UPDATE books SET data=?,updated_at=? WHERE id=?', (dumps(data), now(), book_id))
             return self.item(self.row(db, book_id))
 
     @staticmethod
     def _record_activity(db, book_id, request, stamp):
         # 与进度及回执共用事务。旧客户端无时间样本，依旧以服务端时间归集。
-        ticks = request.active_seconds
-        if ticks is not None and len(ticks) != request.duration_seconds:
-            raise ValueError('活跃时间与本次阅读时长不一致')
-        if not request.duration_seconds:
+        from .reading_journal import activity_days
+        by_day = activity_days(stamp, request.duration_seconds, request.active_seconds)
+        if not by_day:
             return
-        by_day = {}
-        if ticks is None:
-            by_day[datetime.fromisoformat(stamp).astimezone().date()] = [stamp, stamp, request.duration_seconds]
-        else:
-            for tick in sorted(ticks):
-                instant = datetime.fromtimestamp(tick, timezone.utc)
-                value = instant.isoformat()
-                span = by_day.setdefault(instant.astimezone().date(), [value, value, 0])
-                span[1] = value
-                span[2] += 1
         original = db.execute('SELECT book_id,started_at FROM book_sessions WHERE id=?', (request.session_id,)).fetchone()
         first = datetime.fromisoformat(original[1]).astimezone().date() if original else next(iter(by_day))
         if original and original[0] != book_id:
@@ -1611,6 +1715,8 @@ class Books:
             data['duration_seconds'] = data.get('duration_seconds', 0) + request.duration_seconds
             if request.session_id:
                 self._record_activity(db, book_id, request, state['updated_at'])
+                from .reading_journal import save_place
+                save_place(db, book_id, request.session_id, state)
             if row['format'] == 'pdf':
                 position = request.page
             else:

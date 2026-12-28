@@ -7,7 +7,7 @@ import {readShelfFlags} from '../book_shelf'
 import {activePlatform,openExternal} from '../platforms'
 import {accessName,centerError,centerLoading,changeSources,defaultScope,entryMap,familyName,loadCenter,resolveScope,visibleEntries,
   type CenterEntry,type DiscoverEntry,type Entry,type Scope} from '../source_center'
-import {canShow,inPrivate,shield,permitted,privacy,privateSearch,privateWork,showRestricted,workRating,type Family,type Purpose} from '../privacy'
+import {quietReading,canShow,inPrivate,shield,permitted,privacy,privateSearch,privateWork,showRestricted,workRating,type Family,type Purpose} from '../privacy'
 import {aggregate,clearHistory,emptyFilters,history,modes,protectHistory,sensitiveTitles,pageCount,pageSlice,saveDisplay,saveView,sessions,views,
   type Hit,type Mode} from '../discovery'
 import {itemId,matchResult,newAt,rotateBatch,shelved,takeShelf,type Work} from '../discovery_results'
@@ -18,6 +18,7 @@ import ComicDiscover from './ComicDiscover.vue'
 import {comicPosition} from '../comic_pages'
 import StoreHighlights from './StoreHighlights.vue'
 import DiscoveryItem from './DiscoveryItem.vue'
+import DiscoveryAside from './DiscoveryAside.vue'
 import InterestBar from './InterestBar.vue'
 import {bookMatch,matchInterests,titleInfo,type Taste} from '../interests'
 import {searchText} from '../search_text'
@@ -52,7 +53,7 @@ watch(sensitive,check=>{
   // 入架会刷新整个书架。后台清理历史不能覆盖当前操作的错误与重试入口。
   try{protectHistory(family,check)}catch(e){d.warning=friendlyError(e)}
 },{immediate:true})
-const shownHistory=computed(()=>forcedPrivate.value||d.noTrace||!privacy.value.saveHistory?[]:history.value.filter(h=>h.family===family&&(!h.restricted||showRestricted.value&&privacy.value.history)))
+const shownHistory=computed(()=>quietReading.value||forcedPrivate.value||d.noTrace||!privacy.value.saveHistory?[]:history.value.filter(h=>h.family===family&&(!h.restricted||showRestricted.value&&privacy.value.history)))
 const categories=computed(()=>eligible.value.flatMap(site=>(site.categories||[]).map(label=>({site,label}))))
 const complete=computed(()=>d.scopeKeys.filter(k=>d.status[k]?.page&&!d.status[k]?.error))
 const failures=computed(()=>d.scopeKeys.filter(k=>d.status[k]?.error&&entryMap.value.get(k)?.enabled&&
@@ -87,7 +88,7 @@ const regions=computed(()=>labels(candidates.value.map(r=>r.region)))
 const sites=computed(()=>[...new Map(candidates.value.map(r=>[r.ref,r.source_name]))])
 const transientIgnored=ref(new Set<string>())
 const ignored=computed(()=>new Set([...views.value.ignored,...transientIgnored.value]))
-const allowSaving=computed(()=>!privateSearch.value&&!d.noTrace&&!forcedPrivate.value)
+const allowSaving=computed(()=>!quietReading.value&&!privateSearch.value&&!d.noTrace&&!forcedPrivate.value)
 const picking=computed(()=>d.sub==='random'||d.sub==='browseShop'&&!laterList.value)
 const slots=computed(()=>pageCount(cards.value.length,view.value.size))
 const orderOptions={arrival:'返回顺序',priority:'来源顺序',updated:'最近更新',title:'作品名称',author:'作者名称',sources:'版本数量'}
@@ -187,6 +188,9 @@ const batchPick=computed(()=>d.sub==='random'&&d.randomKeys.length>1&&!!cards.va
 const shownMode=computed(()=>singlePick.value?'list':batchPick.value?'large':view.value.mode)
 const current=computed(()=>Math.min(d.page,pageCount(cards.value.length,view.value.size)))
 const page=computed(()=>pageSlice(cards.value,current.value,view.value.size))
+const showAside=computed(()=>shownMode.value==='folio')
+const highlighted=computed(()=>page.value.find(card=>card.variants.some(v=>v.key===d.preview))||page.value[0])
+function highlight(row:Hit){d.frozen=true;d.preview=row.key;remember(row)}
 const canLoad=computed(()=>!local.value&&!singlePick.value&&!batchPick.value&&hasNext.value&&!d.running)
 const loadingMore=ref(false),loadNote=ref(''),firstNew=ref(''),footerNote=ref(false)
 const compared=computed(()=>cards.value.find(c=>c.key===d.expanded))
@@ -420,7 +424,7 @@ function compare(key:string){
   comparison.value?.showModal()
 }
 function viewWork(row:Hit){
-  remember(row);comparison.value?.close()
+  highlight(row);comparison.value?.close()
   const id=itemId(row)
   if(row.local&&id){emit('open',id);return}
   if(row.mode==='folder'){
@@ -549,7 +553,7 @@ onBeforeUnmount(()=>{
       </nav>
     </header>
     <PlatformDirectory v-if="d.sub==='official'" :comic="comic"/>
-    <div v-else ref="scroller" class="find-scroll" :class="{'finding-picks':batchPick}" @scroll.passive="remember()">
+    <div v-else ref="scroller" class="find-scroll" :class="{'finding-picks':batchPick,'find-submitted':!from&&!local&&d.sub==='browse'&&d.searched&&cards.length}" @scroll.passive="remember()">
       <div v-if="from" class="find-banner">
         <span v-if="switchedComic">为《{{switchedComic.title}}》换源 · {{comicPosition(switchedComic)}}。请核对话名和页序，两个版本的进度分别保存。</span>
         <span v-else>为《{{from.title}}》换源 · {{from.current_title||'未开始阅读'}}。请核对版本与目录，原作的进度会保留。</span>
@@ -579,7 +583,7 @@ onBeforeUnmount(()=>{
         <ScopePicker ref="picker" :exclude="from?.source_id" :generation="generation" :family="family" :scope="d.scope" :purpose="verb" @apply="applyScope" @manage="emit('sources',$event)"/>
         <button v-if="d.running" class="find-submit" @click="session.stop()"><Square/>停止</button>
         <button v-else class="primary find-submit" :disabled="!initialized||privacy.localOnly" @click="search()">搜索</button>
-        <button class="find-private" :aria-pressed="forcedPrivate||privateSearch" :disabled="forcedPrivate" :title="forcedPrivate?'为保护隐私，本次不记录关键词与来源使用情况':'本次搜索不记录关键词和来源使用情况'" aria-label="无痕搜索" @click="privateSearch=!privateSearch"><i aria-hidden="true"/><span>无痕</span></button>
+        <button class="find-private" :aria-pressed="quietReading||forcedPrivate||privateSearch" :disabled="quietReading||forcedPrivate" :title="forcedPrivate?'为保护隐私，本次不记录关键词与来源使用情况':'本次搜索不记录关键词和来源使用情况'" aria-label="无痕搜索" @click="privateSearch=!privateSearch"><i aria-hidden="true"/><span>无痕</span></button>
       </div>
       <InterestBar v-if="interestVisible&&initialized" :family="family" :view="view" :topic="d.topic" :term="d.submitted"
         :busy="busy" :ignored="ignoredCount" :matches="matched" :restrict="scope.active.mode!=='all'"
@@ -695,15 +699,21 @@ onBeforeUnmount(()=>{
         <ResultPager v-if="folders.length>12" :page="d.folderPage" :total="folders.length" :size="12" fixed @page="d.folderPage=$event"/>
       </section>
       <template v-if="page.length">
-        <StoreHighlights v-if="recommendations.length>1&&current===1&&!view.hideStore" :items="recommendations"
-          :library="library" :comic="comic" :filter="d.filter" :pick="!view.hidePick" :topics="!view.hideTopics"
-          @open="viewWork" @apply="Object.assign(d.filter,$event)" @hide="hideSection"/>
+        <div class="result-spread" :class="{'has-aside':showAside}">
+        <h2 v-if="showAside&&highlighted&&d.submitted&&!local&&d.sub==='browse'" class="result-heading" :title="highlighted.main.title">{{highlighted.main.title}}</h2>
         <div class="find-results" :data-mode="shownMode" :class="{'fixed-columns':!!view.columns&&!batchPick,'find-single':singlePick,'find-picks':batchPick}" :style="{'--find-columns':view.columns}">
-          <DiscoveryItem v-for="(card,i) in page" :key="card.key" :card="card" :family="family" :mode="shownMode" :single="singlePick" :picked="batchPick" :can-rotate="results.length>1"
+          <DiscoveryItem v-for="(card,i) in page" :key="card.key" :card="card" :family="family" :mode="showAside||shownMode==='dense'?'grid':shownMode" :inspect="showAside" :highlighted="showAside&&highlighted===card" @select="highlight" :single="singlePick" :picked="batchPick" :can-rotate="results.length>1"
             :library="library" :switching="!!switchedComic&&switchedComic.id!==itemId(card.main)" :busy="busy" :data-work-index="i" :class="{'find-first-new':firstNew===card.key}" :random="d.sub==='random'" :can-ignore="tuned"
             @detail="viewWork" @later="later" @read="id=>{remember(card.main);emit('read',id)}" @compare="compare(card.key)"
             @author="d.filter.author=$event;d.randomKeys=[];top()" @genre="d.filter.genre=$event;d.randomKeys=[];top()" @ignore="ignore(card.variants)" @another="surprise(1)"/>
         </div>
+        <DiscoveryAside v-if="showAside&&highlighted" :key="highlighted.key" :card="highlighted" :library="library"
+          :family="family" :busy="busy" :inactive="inactive" :switching="!!switchedComic&&switchedComic.id!==itemId(highlighted.main)"
+          @read="(id,chapter,page)=>{highlight(highlighted.main);emit('read',id,chapter,page)}" @detail="viewWork" @later="later" @compare="compare(highlighted.key)"/>
+        </div>
+        <StoreHighlights v-if="recommendations.length>1&&current===1&&!view.hideStore" :items="recommendations"
+          :library="library" :comic="comic" :filter="d.filter" :pick="!view.hidePick" :topics="!view.hideTopics"
+          @open="viewWork" @apply="Object.assign(d.filter,$event)" @hide="hideSection"/>
       </template>
       <div v-else-if="!local&&(d.running||centerLoading||!initialized)" class="harbor-empty" role="status">
         <BookOpen/><h2>{{d.running?'正在取回作品':'正在读取来源'}}</h2><p v-if="d.pending.length">{{d.pending.length}} 个来源正在查询或等待。先返回的作品会先显示。</p>

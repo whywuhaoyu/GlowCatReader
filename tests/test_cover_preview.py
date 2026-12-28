@@ -21,6 +21,36 @@ class CoverPreviewTests(unittest.TestCase):
         Image.new('RGB', (900, 1200), 'teal').save(self.path, pnginfo=info)
         self.cover = self.book + '/cover'
 
+    def test_cover_undo_redo_checks_generation_contents_and_revision(self):
+        first = self.api.send(self.cover, path=str(self.path))
+        original = self.path.read_bytes()
+        second_path = self.api.root / '第二张图片.png'
+        Image.new('RGB', (130, 200), 'olive').save(second_path)
+        second = self.api.send(self.cover, path=str(second_path))
+        self.assertTrue(second['cover_previous'])
+        restore = self.cover + '/restore'
+        self.assertFalse(self.api.post(restore, expected_cover_sha256=first['cover_sha256']).is_success)
+        self.assertFalse(self.api.post(restore, expected_cover_sha256=second['cover_sha256'],
+                                       generation='expired').is_success)
+        self.assertEqual(self.api.client.get('/api' + self.cover).content, second_path.read_bytes())
+        self.api.send(restore, expected_cover_sha256=second['cover_sha256'])
+        self.assertEqual(self.api.client.get('/api' + self.cover).content, original)
+        self.api.send(restore, expected_cover_sha256=first['cover_sha256'])
+        self.assertEqual(self.api.client.get('/api' + self.cover).content, second_path.read_bytes())
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_health_check_handles_broken_cover_without_mutating_book(self):
+        self.api.send(self.cover, path=str(self.path))
+        before = self.api.get(self.book)
+        selection = {'book_ids': [before['id']]}
+        self.assertFalse(self.api.post('/books/health', generation='stale', **selection).is_success)
+        self.assertEqual(self.api.send('/books/health', **selection)['items'][0]['issues'], [])
+        stored = next((self.api.store.directory / 'assets' / 'covers').rglob('*.png'))
+        stored.write_bytes(b'bad cover')
+        self.assertIn('封面缺失或已损坏', self.api.send('/books/health', **selection)['items'][0]['issues'])
+        self.assertEqual(self.api.get(self.book), before)
+        self.assertEqual(stored.read_bytes(), b'bad cover')
+
     def test_preview_is_small_and_read_only(self):
         original = self.api.get(self.book)
         response = self.api.post(self.cover + '/preview', path=str(self.path))

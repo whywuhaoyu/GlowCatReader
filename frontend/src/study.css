@@ -1,0 +1,187 @@
+/* 书房只接管窗口变量。阅读纸色沿用读者自己的设置。 */
+:root[data-study="0"]{
+ color-scheme:light;--nav-bg:#e9efea;--ui-page:#f7f6f1;--ui-ink:#1d342e;--ui-muted:#53675f;
+ --ui-accent:#174d40;--ui-on-accent:#ffffff;--chosen:#d7e0d9;--folio-rust:#9b4936;--danger:#9d3225;
+ --ui-control:#fffefa;--folio-scrim:#10231e50;
+}
+:root[data-study="1"]{
+ color-scheme:dark;--nav-bg:#142623;--ui-page:#192d2a;--ui-ink:#f3eee0;--ui-muted:#becdc6;
+ --ui-accent:#e0c394;--ui-on-accent:#1a2822;--chosen:#31443d;--folio-rust:#f1bc7e;--danger:#ffb5a1;
+ --ui-control:#213834;--folio-scrim:#03080899;
+}
+:root[data-study="2"]{
+ color-scheme:light;--nav-bg:#eeefea;--ui-page:#f8f7f3;--ui-ink:#25383d;--ui-muted:#52666d;
+ --ui-accent:#356073;--ui-on-accent:#ffffff;--chosen:#d4e0e1;--folio-rust:#84492b;--danger:#9d3225;
+ --ui-control:#fefdf9;--folio-scrim:#10231e50;
+}
+:root[data-study="3"]{
+ color-scheme:dark;--nav-bg:#0e192a;--ui-page:#101e31;--ui-ink:#ecf1f5;--ui-muted:#b4c6db;
+ --ui-accent:#ebcc9d;--ui-on-accent:#1d2833;--chosen:#243955;--folio-rust:#f1bc7d;--danger:#ffb5a1;
+ --ui-control:#182b42;--folio-scrim:#03080899;
+}
+:root[data-study="4"]{
+ color-scheme:light;--nav-bg:#e8e3d6;--ui-page:#f2eee4;--ui-ink:#26332f;--ui-muted:#565c52;
+ --ui-accent:#304c46;--ui-on-accent:#ffffff;--chosen:#d5d9cb;--folio-rust:#983f31;--danger:#9d3225;
+ --ui-control:#faf8f0;--folio-scrim:#10231e50;
+}
+:root[data-study="5"]{
+ color-scheme:light;--nav-bg:#eeeeeb;--ui-page:#f5f5f3;--ui-ink:#202326;--ui-muted:#555957;
+ --ui-accent:#a9311d;--ui-on-accent:#ffffff;--chosen:#efe2dc;--folio-rust:#ae3921;--danger:#9d3225;
+ --ui-control:#fdfdfc;--folio-scrim:#10231e50;
+}
+:root[data-study="6"]{
+ color-scheme:light;--nav-bg:#e7d8c1;--ui-page:#f3e9d9;--ui-ink:#3b3028;--ui-muted:#665140;
+ --ui-accent:#754131;--ui-on-accent:#ffffff;--chosen:#dfcab4;--folio-rust:#873722;--danger:#9d3225;
+ --ui-control:#fff8ed;--folio-scrim:#10231e50;
+}
+:root[data-study]{
+ --ui-focus:var(--ui-accent);--ui-line:color-mix(in srgb,var(--ui-ink) 16%,var(--ui-page));
+ --ui-surface:color-mix(in srgb,var(--nav-bg) 66%,var(--chosen));
+ --ui-hover:color-mix(in srgb,var(--chosen) 77%,var(--ui-page));--folio-paper:var(--chosen);
+ --folio-rail:clamp(68px,5.7vw,88px);--panel:var(--ui-control);--text:var(--ui-ink);--muted:var(--ui-muted);
+ --line:var(--ui-line);--accent:var(--ui-accent);--accent-ink:var(--ui-on-accent);
+}
+:root[data-direction=B]{--folio-rail:clamp(68px,6.5vw,92px)}
+:root[data-study] .ink-window .folio-masthead .desk-rail{
+ width:var(--folio-rail);padding:0 0 8px;gap:6px;background:var(--nav-bg);border-right:1px solid var(--ui-line);
+}
+:root[data-study] .desk-rail :is(.main-links,.desk-foot){gap:clamp(0px,.6vh,8px)}
+:root[data-study] .desk-rail .folio-nameplate{height:clamp(36px,7vh,66px);justify-content:center}
+:root[data-study] .desk-rail .folio-nameplate img{width:26px;height:26px}
+:root:is([data-study="1"],[data-study="3"]) .desk-rail .folio-nameplate img{filter:brightness(0) invert(.91) sepia(.23)}
+:root[data-study] .desk-rail :is(.folio-nameplate b,kbd,.full-name){display:none}
+:root[data-study] .ink-window .desk-rail :is(.main-links,.desk-foot) button{
+ height:clamp(42px,8vh,74px);width:100%;padding:0;border-radius:0;display:flex;flex-direction:column;
+ justify-content:center;align-items:center;gap:clamp(2px,.5vh,7px);font-size:clamp(13px,calc(15px * var(--font-scale)),17px);
+ font-weight:400;color:var(--ui-ink);line-height:1.3;position:relative
+}
+:root[data-study] .desk-rail :is(.main-links,.desk-foot) button svg{width:clamp(18px,2.7vh,24px);height:auto;stroke-width:1.45}
+:root[data-study] .ink-window .desk-rail :is(.main-links,.desk-foot) button[aria-current]{background:none;color:var(--ui-accent);font-weight:600}
+:root[data-study] .ink-window .desk-rail .nav-link::before{height:74%;border-radius:0 2px 2px 0}
+:root[data-study] .ink-window .desk-rail :is(.main-links,.desk-foot) button:hover{background:var(--ui-hover)}
+:root[data-study] .ink-window .desk-rail .desk-foot .quick-search{height:clamp(34px,6vh,50px)}
+:root[data-study] .ink-window .desk-rail .quick-search span{display:none}
+:root[data-study] :where(.ink-window,.ui,.books-space,.cm-space) ::selection{background:var(--chosen);color:var(--ui-ink)}
+:root[data-study] .ink-window :is(.tools-page,.content,.books-space,.cm-space){color:var(--ui-ink);background-color:var(--ui-page)}
+@media(max-height:610px){
+ :root[data-study] .ink-window .desk-rail :is(.main-links,.desk-foot) button{height:clamp(32px,8.8vh,49px);font-size:12px;gap:2px}
+ :root[data-study] .desk-rail .folio-nameplate{height:32px}
+}
+@media(max-height:480px){
+ :root[data-study] .ink-window .desk-rail :is(.main-links,.desk-foot) button>span{display:none}
+ :root[data-study] .ink-window .desk-rail{overflow:auto}
+}
+@media(max-width:950px){:root[data-study]{--folio-rail:60px}}
+:root[data-study][data-navigation=icons]{--folio-rail:56px}
+:root[data-study][data-navigation=icons] .ink-window .desk-rail :is(.main-links,.desk-foot) button{height:min(50px,8.5vh)}
+
+/* 顶部只有一行常用操作。标题承载分类，文件夹扫描和私密入口放在更多菜单。 */
+.ink-window .study-browser.shelf-space{padding-top:0;gap:0;overflow:hidden}
+.ink-window .books-space.study-browser.room-browser{padding:0;gap:0}
+:root[data-study] .ink-window .desk-rail :is(.main-links,.desk-foot) button svg{width:clamp(18px,3.05vh,24px);height:clamp(18px,3.05vh,24px)}
+@media(min-width:1060px){
+ .ink-window .books-space.study-browser.room-browser .study-bar{font-size:clamp(15px,calc(17px * var(--font-scale)),19px)}
+ .ink-window .study-room .room-record{font-size:clamp(15px,calc(16px * var(--font-scale)),19px)}
+}
+.ink-window .study-browser .study-bar{
+ display:flex;flex:none;gap:clamp(3px,.65vw,13px);align-items:center;min-width:0;margin:0;
+ min-height:clamp(54px,8.25vh,76px);padding-block:9px;color:var(--ui-ink);
+ border-bottom:1px solid var(--ui-line);background:var(--ui-page);z-index:6;position:relative
+}
+.ink-window .study-browser .study-bar :is(.study-tool,.study-title,.shelf-filter>button,.study-search button){
+ display:inline-flex;align-items:center;justify-content:center;flex:none;gap:6px;padding:6px 7px;min-height:32px;white-space:nowrap;
+ font:inherit;line-height:1.45;letter-spacing:0;color:var(--ui-ink);border:0;background:transparent;border-radius:4px
+}
+.ink-window .study-browser .study-bar :is(.study-tool,.study-title,.shelf-filter>button,.study-search button):enabled:hover,
+.ink-window .study-browser .study-bar .shelf-filter>button.active{background:var(--ui-hover);color:var(--ui-accent)}
+.ink-window .study-browser .study-bar .study-title{flex:0 1 auto;max-width:23%;min-width:64px;justify-content:flex-start;
+ padding:5px 2px;font:600 clamp(17px,1.45vw,23px)/1.45 var(--ink-serif);text-align:left;letter-spacing:.015em}
+.study-title span{overflow:hidden;text-overflow:ellipsis}
+.study-title svg{color:var(--ui-muted)}
+.study-browser .study-search{
+ display:flex;flex:1 1 200px;align-items:center;gap:8px;max-width:clamp(235px,23vw,372px);min-width:74px;
+ background:var(--ui-control);border:1px solid var(--ui-line);border-radius:5px;color:var(--ui-muted);padding:0 10px;margin-right:auto
+}
+.study-browser .study-search:focus-within{box-shadow:0 0 0 1px var(--ui-accent);border-color:var(--ui-accent)}
+.ink-window .study-browser .study-search input,.ink-window .study-browser .study-search input:focus{
+ background:none;color:var(--ui-ink);font:inherit;box-shadow:none;border:0;outline:none!important;padding:0;height:var(--control-height);
+ width:100%;min-width:0;max-width:none
+}
+.ink-window .study-search input::placeholder{color:var(--ui-muted)}
+.ink-window .study-browser .study-bar .study-search button{padding:0 3px;color:inherit}
+.study-bar button svg,.study-search svg{width:17px;height:17px;stroke-width:1.55;flex:none}
+.ink-window .study-browser .study-bar .study-small-menu{
+ margin:0;inset:auto;position:fixed;overflow:auto;min-width:172px;max-width:min(370px,95vw);padding:7px;
+ border:1px solid var(--ui-line);border-radius:6px;background:var(--ui-control);color:var(--ui-ink);
+ font:400 var(--desk-size)/1.5 var(--font-ui);box-shadow:0 10px 40px #151b1933
+}
+.ink-window .study-small-menu button,.ink-window .study-small-menu label{
+ display:flex;align-items:center;gap:10px;width:100%;padding:8px 12px;min-height:34px;font:inherit;line-height:1.4;
+ text-align:left;border:none;color:inherit;background:transparent;white-space:nowrap;border-radius:4px
+}
+.ink-window .study-small-menu button:enabled:hover,.ink-window .study-small-menu button[aria-pressed=true]{color:var(--ui-accent);background:var(--ui-hover)}
+.ink-window .study-small-menu button[aria-pressed=true]{justify-content:space-between}
+.study-small-menu label select{max-width:145px;background:var(--ui-control);color:inherit;border:1px solid var(--ui-line);font:inherit;padding:3px}
+.study-small-menu hr{height:1px;border:0;background:var(--ui-line);margin:5px}
+.ink-window .study-browser:not(.room-browser) .study-bar{margin-bottom:15px}
+.ink-window .study-browser:not(.room-browser) .cm-main{padding-top:0}
+.ink-window .study-browser .shelf-chips.library-refinements{margin-top:0}
+.ink-window .study-browser .cm-library-head{z-index:100}
+.ink-window .study-browser .cm-library-head .library-refinements{padding:6px 8px}
+.ink-window .books-space.room-browser{padding:0;gap:0;isolation:isolate}
+.ink-window .room-browser .books-layout{gap:0;flex:1;min-height:0}
+.ink-window .room-browser :is(.shelf-results,.shelf-browser){padding:0;gap:0;min-height:0;min-width:0;flex:1;overflow:hidden}
+.ink-window .room-browser .cm-layout{padding:0;position:relative}
+.ink-window .room-browser .cm-main{display:flex;flex-direction:column;overflow:hidden;scrollbar-gutter:auto;padding:0}
+.ink-window .room-browser .cm-library-head{flex:none}
+.ink-window .room-browser .study-bar{padding-inline:clamp(16px,2.25vw,44px);border-bottom-color:transparent}
+.ink-window .room-browser .study-bar[data-layout=A]{padding-inline:5%}
+.ink-window .room-browser .study-bar[data-layout=C]{justify-content:flex-end;padding-right:2.1%;gap:clamp(6px,.83vw,20px)}
+@media(min-width:1250px){
+ .ink-window .room-browser .study-bar[data-layout=C] .study-title{font-size:clamp(18px,1.37vw,22px)}
+ .ink-window .room-browser .study-bar[data-layout=C] .study-tool{padding-inline:10px}
+}
+.ink-window .room-browser .study-bar[data-layout=C] .study-search{margin:0;max-width:clamp(180px,17vw,294px)}
+.ink-window .room-browser .study-bar:not([data-layout=B]) :is(.study-tool:has(span),.shelf-filter>button,.study-toggle)>svg:first-child{display:none}
+.ink-window .study-browser.room-browser .library-nav{
+ background:var(--ui-control);z-index:120;box-shadow:6px 12px 23px #0e160e12;
+ width:clamp(192px,19vw,330px);min-height:0;overflow:auto;padding:13px;flex:none
+}
+.ink-window .study-browser.room-browser .library-refinements{margin:0 12px 6px}
+.ink-window .study-browser.room-browser .leave-room{position:absolute;right:12px;top:10px;padding:8px;display:grid;place-items:center;color:var(--ui-ink);background:var(--ui-control);border:1px solid var(--ui-line);z-index:140;border-radius:4px;opacity:.8}
+@media(min-width:1200px){
+ .ink-window .room-browser .study-bar[data-layout=B] .study-title{font-weight:500;font-size:clamp(20px,1.7vw,25px)}
+ .ink-window .room-browser .study-bar[data-layout=B] .study-search{border-color:transparent;background:color-mix(in srgb,var(--ui-ink) 6.5%,var(--ui-page))}
+ .ink-window .room-browser .study-bar[data-layout=B] :is(.study-tool,.study-toggle,.shelf-filter>button){color:color-mix(in srgb,var(--ui-ink) 40%,var(--ui-muted));gap:4px;padding-inline:5px}
+ .ink-window .room-browser .study-bar[data-layout=B]{padding-right:calc(clamp(252px,22vw,368px) + 20px)}
+ .ink-window .room-browser .study-bar[data-layout=B]:after{content:"";position:absolute;right:clamp(252px,22vw,368px);top:0;bottom:0;border-right:1px solid var(--ui-line)}
+}
+@media(max-width:1150px){
+ .ink-window .study-browser .study-bar :is(.study-toggle,.study-tool,.shelf-filter>button){padding-inline:5px;gap:4px}
+ .ink-window .study-browser .study-bar :is(.study-tool:has(span),.shelf-filter>button,.study-toggle)>svg:first-child{display:none}
+ .ink-window .study-browser.room-browser .library-nav{position:absolute;inset:0 auto 0 0}
+}
+@media(max-width:880px){
+ .ink-window .study-browser .study-bar,.ink-window .study-browser.room-browser .study-bar{padding-inline:10px;gap:3px}
+ .ink-window .study-browser .study-bar .study-title{max-width:20%;font-size:16px}
+ .ink-window .study-browser .study-bar .study-toggle>svg:last-child{display:none}
+ .ink-window .study-browser .study-bar .study-search{padding:0 7px}
+}
+@media(max-width:675px){
+ .ink-window .study-browser .study-bar .study-tool>span{display:none}
+ .ink-window .study-browser .study-bar :is(.study-tool:has(span),.study-toggle)>svg:first-child{display:block}
+ .ink-window .study-browser .study-bar .study-sets svg,.study-browser .study-bar .study-search>svg{display:none}
+ .ink-window .study-browser .study-bar .study-title{font-size:14px;min-width:48px}
+ .ink-window .study-browser .study-bar .study-search{min-width:44px}
+}
+
+.ink-window :is(.shelf-browser,.cm-library):has(.study-room.has-back) .study-bar,
+.ink-window .cm-library-head:has(+ .study-room.has-back){display:none}
+@media(min-width:1150px){
+ :root[data-study]:not([data-navigation=icons]):has(.study-room.has-back,dialog.library-search[open] .note-section){--folio-rail:clamp(145px,12.5vw,206px)}
+ :root[data-study]:not([data-navigation=icons]):has(.study-room.has-back,dialog.library-search[open] .note-section) .desk-rail .folio-nameplate{height:clamp(70px,10vh,110px);gap:9px}
+ :root[data-study]:not([data-navigation=icons]):has(.study-room.has-back,dialog.library-search[open] .note-section) .desk-rail .folio-nameplate b{display:block;font:500 clamp(18px,1.48vw,22px) var(--ink-serif)}
+ :root[data-study]:not([data-navigation=icons]):has(.study-room.has-back,dialog.library-search[open] .note-section) .ink-window .desk-rail :is(.main-links,.desk-foot) button{
+ flex-direction:row;justify-content:flex-start;gap:12px;padding-left:clamp(18px,1.6vw,28px);font:400 clamp(16px,1.44vw,21px) var(--ink-serif);height:clamp(42px,6.7vh,63px)}
+ :root[data-study]:has(.study-room.has-back,dialog.library-search[open] .note-section) .ink-window .desk-rail :is(.main-links,.desk-foot) button[aria-current]{background:var(--ui-hover)}
+}

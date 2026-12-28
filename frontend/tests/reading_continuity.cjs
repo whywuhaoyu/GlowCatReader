@@ -57,6 +57,12 @@ async function run() {
     const button = name => page.getByRole('button', { name, exact: true }).first()
     const rail = name => page.locator('.folio-masthead').getByRole('button', { name, exact: true })
     const enabled = page.locator('.folio-masthead .nav-link:enabled')
+    const openGrid = async () => {
+      await rail('书架').click()
+      await button('视图').click()
+      await button('切换宫格').click()
+      await page.locator('.books-grid').waitFor()
+    }
     const back = async () => {
       await page.mouse.move(510, 2)
       await button('返回书架').click()
@@ -85,13 +91,14 @@ async function run() {
           assert.equal(await page.locator('.library-nav .books-category small:visible').count(), 0)
         }
         if (url !== 'books') {
-          await rail('书架').click()
+          await openGrid()
           await page.locator('.books-item[data-book="' + firstBook.id + '"] .books-cover').click()
           await page.locator('.book-chapter-text').waitFor()
           await back()
         }
         await rail('设置').click()
         await page.getByRole('navigation', { name: '设置分区' }).getByRole('button', { name: '数据与备份' }).waitFor()
+        await page.locator('.pref-return').click()
         await page.keyboard.press('Control+1')
         await page.locator('.folio-masthead .nav-link[aria-current="page"]').filter({ hasText: '最近' }).waitFor()
         const retry = button('重试' + name + '列表')
@@ -128,7 +135,7 @@ async function run() {
       await api(book + '/annotations', { generation, chapter: 0, offset: 0, quote, body: '旧摘录' })
       const open = async () => {
         await page.goto(origin)
-        await rail('书架').click()
+        await openGrid()
         await page.locator('.books-item[data-book="' + id + '"] .books-cover').click()
         await page.locator('.pdf-text-layer span').filter({ hasText: 'Third gate' }).waitFor()
         await page.locator('.pdf-rendering').waitFor({ state: 'hidden' })
@@ -616,7 +623,7 @@ async function run() {
         await button(name).click()
       }
       await page.goto(origin)
-      await rail('书架').click()
+      await openGrid()
       await card.locator('.books-cover').click()
       await ready()
       // 视口停在尚未载入的整幅插图时，响应到达不能把人拉回上一张。

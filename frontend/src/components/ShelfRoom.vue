@@ -1,153 +1,184 @@
-<script setup lang="ts" generic="T extends {id:string;title:string;author:string}">
-import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
-import {ArrowLeft,BookOpen,ChevronLeft,ChevronRight,Search,X} from 'lucide-vue-next'
-import {normalize} from '../book_shelf'
-import {roomDisplay,type Scene} from '../shelf_room'
-import {shelfSurface} from '../window_palette'
+<script setup lang="ts" generic="T extends RoomWork">
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import {ArrowLeft,ChevronLeft,ChevronRight,BookOpen,BookMarked,Palette,RotateCw,Shuffle} from 'lucide-vue-next'
+import {showStudio} from '../catalogue'
+import {roomDisplay,type RoomWork} from '../shelf_room'
+import {rooms,study,studyImmersive} from '../study'
+import {headland,night} from '../edition_art'
+import {api} from '../api'
+import {novelPath} from '../online'
+import BookBack from './BookBack.vue'
+import type {ChapterContent,ReadingTarget} from '../book_types'
+import {canShow,coverMode,curtainOpen,shield,type Family} from '../privacy'
+import type {CoverBook,CoverChoice} from '../cover_design'
+import BoundVolume from './BoundVolume.vue'
+import emptyPrint from '../harbor-cat.svg?inline'
 
 const props=defineProps<{
-  items:T[];initial:string;comic?:boolean;paused:boolean;busy:boolean;error:string
+  items:T[];initial:string;family:Family;paused:boolean;busy:boolean;filtered:boolean;walking?:boolean
+  cover:(item:T)=>CoverBook;proof?:(item:T)=>CoverChoice|undefined
   describe:(item:T)=>{line:string;amount:string;progress:number;action:string}
 }>()
-const emit=defineEmits<{close:[];read:[item:T];detail:[item:T]}>()
-const scenes=[{id:'walnut',label:'胡桃书墙'},{id:'oak',label:'白橡展台'},{id:'tide',label:'海上夜航'}] as const
-const preference='inkdesk.shelf.room'
-const scene=ref<Scene>('walnut')
-try{
-  const saved=localStorage.getItem(preference)
-  scene.value=scenes.find(s=>s.id===saved)?.id??scene.value
-}catch{}
-const sheet=ref<HTMLDialogElement>(),stage=ref<HTMLElement>(),find=ref<HTMLInputElement>()
-const width=ref(0),height=ref(0),motion=ref(false)
-const query=ref(''),choice=ref(props.initial),match=ref('')
-const term=computed(()=>normalize(query.value))
-const results=computed(()=>term.value
-  ?props.items.filter(book=>normalize(book.title).includes(term.value)||normalize(book.author).includes(term.value))
-  :props.items)
-// 搜索有自己的光标，清空后恢复原位。阅读后原列表可能按时间重排，不能靠下标定位。
-const index=computed(()=>{
-  const id=term.value?match.value:choice.value
-  return Math.max(0,results.value.findIndex(b=>b.id===id))
-})
-const current=computed(()=>results.value[index.value])
+const emit=defineEmits<{choose:[id:string];read:[item:T];detail:[item:T];more:[event:MouseEvent,item:T];
+  workshop:[item:T];clear:[];import:[];jump:[item:T,target:ReadingTarget];frame:[item:T,chapter:string,page:number,offset?:number,half?:'left'|'right']}>()
+const pref=computed(()=>study.value[props.family])
+const stage=ref<HTMLElement>(),room=ref<HTMLElement>(),width=ref(0),height=ref(0)
+const choice=ref(props.initial),rotation=ref<number>(),returning=ref(false)
+const total=computed(()=>props.items.length)
+const index=computed(()=>Math.max(0,props.items.findIndex(item=>item.id===choice.value)))
+const current=computed(()=>props.items[index.value])
 const summary=computed(()=>current.value&&props.describe(current.value))
-const total=computed(()=>results.value.length)
-const display=computed(()=>roomDisplay(scene.value,results.value,index.value,width.value,height.value))
-const night=computed(()=>scene.value==='tide')
-const paged=computed(()=>!night.value&&total.value>display.value.capacity)
+const display=computed(()=>roomDisplay(props.items,index.value,Math.max(230,width.value),Math.max(160,height.value),pref.value,props.family,props.cover,props.proof))
+const active=computed(()=>display.value.books.find(b=>b.b.id===current.value?.id))
+const lifted=computed(()=>rotation.value!==undefined&&!!active.value)
+const reverse=computed(()=>lifted.value&&Math.cos(rotation.value!*Math.PI/180)<-.45)
+const measureH=computed(()=>Math.min(height.value*(reverse.value?.726:.722),width.value*.91))
+const engraving=computed(()=>display.value.engraved?headland(width.value,Math.min(height.value*.18,128)):'')
+const moon=computed(()=>pref.value.decorate&&(display.value.r===3||pref.value.room===3)
+    ?night(width.value*.054,height.value*.084,width.value*.892,height.value*.547):'')
 const number=(n:number)=>String(n).padStart(2,'0')
-watch(term,()=>{match.value='';motion.value=false},{flush:'sync'})
-watch([term,()=>current.value?.id],([search,id])=>{
-  // 首个搜索结果也按 ID 留位。原书不再符合筛选时，把焦点交给下一本。
-  if(id){
-    if(search)match.value=id
-    else choice.value=id
-  }
-  if(stage.value?.contains(document.activeElement))void focusBook()
-})
-watch(()=>props.busy,busy=>{
-  // 请求失败时没有新弹窗接手。原按钮禁用后浏览器会把焦点丢到 body。
-  if(!busy&&sheet.value?.open&&document.activeElement===document.body)void focusBook()
-},{flush:'post'})
-watch(sheet,(el,_,cleanup)=>{
-  if(!el)return
-  el.showModal()
-  shelfSurface.value=el
-  const space=stage.value!
-  const measure=()=>{
-    motion.value=false
-    width.value=space.clientWidth
-    height.value=space.clientHeight
-  }
-  measure()
-  const observer=new ResizeObserver(measure)
-  observer.observe(space)
-  cleanup(()=>{
-    observer.disconnect()
-    if(shelfSurface.value===el)shelfSurface.value=undefined
-    el.close()
-    resetDrag()
-  })
-  void focusBook()
-},{flush:'post'})
-onBeforeUnmount(()=>sheet.value?.close())
-async function focusBook(){
-  await nextTick()
-  if(!sheet.value?.open)return
-  const target=stage.value?.querySelector<HTMLButtonElement>('[aria-pressed=true]')||find.value
-  target?.focus({preventScroll:true})
+const record=computed(()=>!props.proof&&pref.value.style==='B'&&!studyImmersive.value)
+const excerpt=ref('')
+const readable=computed(()=>current.value&&!props.paused&&!curtainOpen.value&&!shield.value&&
+  canShow(current.value,props.family,'library')&&coverMode(current.value,props.family)==='show')
+const details=computed(()=>readable.value?(current.value?.description?.trim()||excerpt.value):'')
+// 复用本地章节的只读入口。只取卷首，不提前透露后文，不记进度，不访问远程书源。
+watch(()=>{
+  if(!readable.value||props.family!=='novel'||(!reverse.value&&!record.value)||current.value.description?.trim())return
+  const b=props.cover(current.value)
+  if((b.format==='txt'||b.format==='epub')&&!current.value.id.startsWith('web-'))return current.value.id
+},(id,_,cleanup)=>{
+  excerpt.value=''
+  if(!id)return
+  const request=new AbortController()
+  const timer=window.setTimeout(async()=>{
+    try{
+      const result=await api<ChapterContent>(novelPath(id)+'/chapters/0',undefined,request.signal)
+      if(request.signal.aborted||current.value?.id!==id||!readable.value)return
+      const line=result.text.slice(0,512).trim().replace(/\s+/g,' ')
+      const glyphs=Array.from(line)
+      if(line)excerpt.value='「'+glyphs.slice(0,84).join('')+(glyphs.length>84?'…':'')+'」'
+    }catch{/* 文件暂不可用时，保留题录和阅读位置。 */}
+  },220)
+  cleanup(()=>{clearTimeout(timer);request.abort()})
+},{immediate:true,flush:'sync'})
+const note=computed(()=>summary.value?.line.split(' · ').filter(p=>p!==current.value?.author).join(' · '))
+const canDress=computed(()=>current.value&&coverMode(current.value,props.family)==='show')
+let closeTimer=0
+let restoreIndex=0
+function resetPreview(){
+  clearTimeout(closeTimer)
+  rotation.value=undefined
+  returning.value=false
+  drag=undefined;shift.value=0
 }
-function changeScene(next:Scene){
-  if(scene.value===next)return
-  resetDrag()
-  scene.value=next
-  try{localStorage.setItem(preference,next)}catch{}
-}
-function choose(i:number,focus=false){
-  const item=results.value[i]
-  if(!item)return
-  if(term.value)match.value=item.id
-  else choice.value=item.id
+function choose(item?:T,focus=false){
+  if(!item||props.busy||props.paused)return
+  resetPreview()
+  choice.value=item.id
+  restoreIndex=index.value
+  emit('choose',item.id)
   if(focus)void focusBook()
 }
-function step(delta:number,focus=false){
+watch(()=>props.initial,id=>{if(id&&id!==choice.value){resetPreview();choice.value=id}})
+watch(()=>props.items,items=>{
+  if(!items.length){resetPreview();return}
+  if(!items.some(b=>b.id===choice.value)){
+    resetPreview()
+    choice.value=items[Math.min(items.length-1,restoreIndex)].id
+    if(!props.proof)emit('choose',choice.value)
+  }
+  restoreIndex=index.value
+})
+watch(()=>[pref.value.room,pref.value.layout,pref.value.spacing,pref.value.style],(n,p)=>{
+  if(n.some((v,i)=>v!==p[i]))resetPreview()
+})
+async function focusBook(){
+  await nextTick()
+  stage.value?.querySelector<HTMLButtonElement>('.room-book.here')?.focus({preventScroll:true})
+}
+function step(delta:number,focus=true){
   if(total.value<2)return
-  choose((index.value+delta+total.value)%total.value,focus)
+  choose(props.items[((index.value+delta)%total.value+total.value)%total.value],focus)
 }
-function turnPage(sign:number,focus=false){
-  const {capacity}=display.value
-  const pages=Math.ceil(total.value/capacity)
-  if(pages<=1)return
-  const page=(Math.floor(index.value/capacity)+sign+pages)%pages
-  choose(Math.min(total.value-1,page*capacity+index.value%capacity),focus)
+function turnPage(sign:number){
+  const {capacity,pages,frameNo,columns}=display.value
+  if(pages<=1){step(sign*Math.min(columns,Math.max(1,total.value-1)));return}
+  const page=(frameNo+sign+pages)%pages
+  choose(props.items[Math.min(page*capacity+index.value%capacity,total.value-1)],true)
 }
-function activate(item:T){
-  if(!props.busy&&summary.value?.action&&item.id===current.value?.id)emit('read',item)
+function stroll(){
+  const eligible=props.items.filter(item=>item.id!==choice.value&&canShow(item,props.family,'random'))
+  if(eligible.length)choose(eligible[Math.floor(Math.random()*eligible.length)],true)
 }
-function cancel(){
-  if(query.value){query.value='';find.value?.focus()}
-  else emit('close')
+function preview(angle=44){
+  if(!current.value||props.busy||props.paused)return
+  clearTimeout(closeTimer)
+  returning.value=false
+  rotation.value=angle
+  void nextTick(()=>stage.value?.querySelector<HTMLElement>('.room-pivot')?.focus({preventScroll:true}))
+}
+function pick(item:T){
+  if(props.busy||props.paused||Math.abs(shift.value)>0)return
+  const selected=current.value?.id===item.id
+  choose(item,true)
+  if(selected||display.value.r!==3&&pref.value.style!=='C')preview()
+}
+function putBack(){
+  if(!lifted.value||returning.value)return
+  returning.value=true
+  const finish=()=>{resetPreview();void focusBook()}
+  if(document.documentElement.dataset.motion==='reduce'||matchMedia('(prefers-reduced-motion: reduce)').matches)finish()
+  else closeTimer=window.setTimeout(finish,207)
+}
+function jump(target:ReadingTarget){
+ if(!current.value||!readable.value||props.busy)return
+ resetPreview()
+ emit('jump',current.value,target)
+}
+function frame(chapter:string,page:number,offset?:number,half?:'left'|'right'){
+ if(!current.value||!readable.value||props.busy)return
+ resetPreview()
+ emit('frame',current.value,chapter,page,offset,half)
+}
+function action(type:'read'|'detail'|'workshop'){
+  const item=current.value
+  if(!item||props.busy||props.paused)return
+  resetPreview()
+  emit('choose',item.id)
+  if(type==='workshop')emit('workshop',item)
+  else if(type==='read'&&summary.value.action)emit('read',item)
+  else emit('detail',item)
 }
 function keys(e:KeyboardEvent){
-  if(e.isComposing||e.defaultPrevented)return
-  motion.value=false
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){
-    e.preventDefault()
-    find.value?.focus()
-    find.value?.select()
-    return
-  }
-  if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return
-  if(e.key==='Escape'){
-    e.preventDefault()
-    cancel()
-    return
-  }
-  if(props.busy)return
-  if(e.target===find.value){
-    if(e.key==='Enter'&&current.value){e.preventDefault();void focusBook()}
-    return
-  }
-  if(!current.value)return
-  if(e.key==='Home'||e.key==='End')choose(e.key==='Home'?0:total.value-1,true)
-  else if(e.key==='ArrowLeft'||e.key==='ArrowRight')step(e.key==='ArrowLeft'?-1:1,true)
-  else if(e.key==='ArrowUp'||e.key==='ArrowDown'){
-    const delta=(e.key==='ArrowUp'?-1:1)*display.value.columns
-    choose(Math.max(0,Math.min(total.value-1,index.value+delta)),true)
-  }else if(e.key==='PageUp'||e.key==='PageDown'){
-    const sign=e.key==='PageUp'?-1:1
-    if(paged.value)turnPage(sign,true)
-    else choose(Math.max(0,Math.min(total.value-1,index.value+sign*(night.value?5:display.value.columns))),true)
+  if(props.paused||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||
+    (e.target as Element)?.closest('input,select,textarea,[contenteditable]')||document.querySelector('dialog[open],:popover-open'))return
+  if(e.key==='Escape'&&lifted.value){e.preventDefault();putBack();return}
+  if(!current.value||props.busy||e.shiftKey)return
+  const browsing=(e.target===document.body||(e.target as Element)?.closest('.room-book,.room-edge,.room-turner,.room-stepper,.room-pivot'))
+  if(!browsing)return
+  if(e.key==='Home'||e.key==='End')choose(props.items[e.key==='Home'?0:total.value-1],true)
+  else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+    const sign=e.key==='ArrowLeft'?-1:1
+    if(lifted.value)rotation.value!+=sign*45
+    else step(sign)
+  }else if(e.key==='ArrowUp'||e.key==='ArrowDown'){
+    const jump=(e.key==='ArrowUp'?-1:1)*display.value.columns
+    choose(props.items[Math.max(0,Math.min(total.value-1,index.value+jump))],true)
+  }else if(e.key==='PageUp'||e.key==='PageDown')turnPage(e.key==='PageUp'?-1:1)
+  else if((e.target as Element)?.closest('.room-turner,.room-stepper,.room-edge'))return
+  else if(e.key==='Enter')action('read')
+  else if(e.code==='Space'){
+    if(lifted.value)putBack()
+    else preview(3)
   }else return
   e.preventDefault()
 }
-
-// 越过拖动阈值才接管指针，普通单击仍由原生按钮处理。
-let drag:{id:number;x:number;y:number}|undefined
+let drag:{id:number;x:number;y:number;rotation?:number}|undefined
 const shift=ref(0)
 function beginDrag(e:PointerEvent){
-  if(props.busy||!night.value||total.value<2||!e.isPrimary||e.button!==0||(e.target as Element).closest('.room-edge'))return
-  drag={id:e.pointerId,x:e.clientX,y:e.clientY}
+  if(props.busy||props.paused||!e.isPrimary||e.button!==0||!current.value||(e.target as Element).closest('.room-edge,.room-turner,.room-summary'))return
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,rotation:rotation.value}
 }
 function moveDrag(e:PointerEvent){
   if(drag?.id!==e.pointerId||!stage.value)return
@@ -155,98 +186,123 @@ function moveDrag(e:PointerEvent){
   const x=e.clientX-drag.x
   if(!stage.value.hasPointerCapture(e.pointerId)){
     if(Math.abs(x)<8||Math.abs(x)<Math.abs(e.clientY-drag.y))return
+    // 触摸从封面移交给场景时，封面的 lostpointercapture 会冒泡。仅场景自身失去捕获时重置。
     stage.value.setPointerCapture(e.pointerId)
   }
-  shift.value=Math.max(-90,Math.min(90,x*.55))
+  if(drag.rotation!==undefined)rotation.value=drag.rotation+x*.81
+  else shift.value=Math.max(-90,Math.min(90,x*.55))
 }
-function resetDrag(){
-  drag=undefined
-  shift.value=0
-}
+function resetDrag(){drag=undefined;shift.value=0}
 function endDrag(e:PointerEvent){
   if(drag?.id!==e.pointerId)return
   const x=e.clientX-drag.x
-  const change=stage.value?.hasPointerCapture(e.pointerId)&&Math.abs(x)>Math.min(68,width.value*.06)
+  const change=drag.rotation===undefined&&stage.value?.hasPointerCapture(e.pointerId)&&Math.abs(x)>Math.min(68,width.value*.06)
   resetDrag()
-  if(change)step(x>0?-1:1,true)
+  if(change)step(x>0?-1:1)
 }
-function sizeCover(event:Event){
-  const image=event.target
-  if(image instanceof HTMLImageElement)image.toggleAttribute('data-wide',image.naturalWidth>=image.naturalHeight)
-}
+let observer:ResizeObserver|undefined
+onMounted(()=>{
+  const el=stage.value!
+  const measure=()=>{width.value=el.clientWidth;height.value=el.clientHeight}
+  measure()
+  observer=new ResizeObserver(measure)
+  observer.observe(el)
+  restoreIndex=index.value
+  window.addEventListener('keydown',keys,true)
+})
+onBeforeUnmount(()=>{
+  observer?.disconnect()
+  window.removeEventListener('keydown',keys,true)
+  clearTimeout(closeTimer)
+})
+defineExpose({focusBook,preview,stroll})
 </script>
-
 <template>
-  <dialog v-if="!paused" ref="sheet" class="shelf-room" :data-scene="scene" aria-label="仿真书架"
-    :class="{'room-motion':motion}" @cancel.prevent="cancel" @keydown="keys" @pointerdown.capture="motion=true">
-    <header class="room-head">
-      <div class="room-brand">
-        <button type="button" class="room-back" @click="emit('close')"><ArrowLeft/>{{comic?'返回漫画架':'返回书架'}}</button>
-        <h1>仿真书架</h1>
+  <section ref="room" class="study-room" :class="{'with-record':record,'has-back':reverse,'is-immersive':studyImmersive}" :aria-label="rooms[pref.room]">
+    <div ref="stage" class="room-scene" :class="['lay'+display.r,'space'+pref.room,{poster:display.poster,dense:pref.spacing==='dense',dragging:!!shift}]"
+      :data-wood="pref.wood" :data-edge="pref.edge" :data-warmth="pref.warmth"
+      :style="{'--shift':shift+'px','--light':pref.light+'%'}" @pointerdown="beginDrag" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="resetDrag" @lostpointercapture.self="resetDrag">
+      <div v-if="engraving" class="engraved"><div v-html="engraving"/><b>{{pref.name||rooms[0]}}</b></div>
+      <svg v-if="pref.decorate&&display.r===2&&pref.room===2" class="room-leaves" aria-hidden="true" viewBox="0 0 360 300">
+        <g v-for="(a,i) in [-9,21,53]" :key="a" :transform="'translate(0 '+(i*34)+') rotate('+a+') scale('+(1-i*.16)+')'">
+          <path d="M-12 0Q90 35 144 104T304 176Q211 174 140 110T-12 13Z"/>
+          <g v-for="n in 9" :key="n" :transform="'translate('+(n*29)+' '+(n*20)+') rotate('+(n%2?-32+n*3:70+n*5)+')'">
+            <path d="M0 0Q28-21 89-9Q33 10 0 0Z"/>
+          </g>
+        </g>
+      </svg>
+      <div v-if="moon" class="room-night" v-html="moon"/>
+      <i v-for="(part,i) in display.boards" :key="i" :class="part.kind" :style="part.style" aria-hidden="true"/>
+      <span v-for="(slip,i) in display.slips" :key="'label'+i" class="slip" :style="slip.style">{{slip.text}}</span>
+      <span v-for="item in display.labels" :key="'print'+item.id" :style="item.style" class="plabel">{{number(item.index)}} 《{{item.title}}》</span>
+      <button v-for="p in display.books" :key="p.b.id" class="room-book" type="button" :style="p.style"
+        :class="{'bin-volume':p.crate,'laid-volume':p.flatLay,here:p.b.id===current?.id,vacant:lifted&&p.b.id===current?.id,stacked:p.stacked}"
+        :data-work="p.b.id" :aria-pressed="p.b.id===current?.id" :tabindex="!lifted&&p.b.id===current?.id?0:-1"
+        :aria-label="[p.b.item.title,p.b.item.author].filter(Boolean).join('，')" :title="[p.b.item.title,p.b.item.author].filter(Boolean).join(' · ')"
+        :inert="lifted" :disabled="busy" @dragstart.prevent @click="pick(p.b.item)" @contextmenu.prevent="choose(p.b.item);emit('more',$event,p.b.item)">
+        <BoundVolume v-if="!lifted||p.b.id!==current?.id" :book="p.b.book" :preview="proof?.(p.b.item)" :height="p.h" :turn="p.ry" :roll="p.rz" :tilt="p.rx" :width="p.z"
+          :ratio="p.b.ratio" :lite="p.flat" :spine-only="p.ry===90&&p.b.id!==current?.id&&!p.rx&&!p.b.book.cover_url"
+          :ribbon="pref.trace&&p.ry!==90&&describe(p.b.item).progress>0&&describe(p.b.item).progress<100"/>
+        <em v-if="p.b.id===current?.id&&!lifted&&(!record||p.ry===90)"/>
+      </button>
+      <div v-if="lifted&&active&&current" class="room-inspect" :class="{returning,reverse}" @click.self="putBack">
+        <div class="room-pivot" tabindex="0" :style="{'--home-x':active.x-.5*width+'px','--home-y':active.y-height*.455+'px','--home-size':active.h/measureH,'--home-angle':active.ry+'deg','--home-roll':active.rz+'deg','--home-tilt':active.rx+'deg','--now-angle':(rotation||0)+'deg'}">
+          <BoundVolume :book="active.b.book" :height="measureH" :turn="rotation" :tilt="reverse?-11:-6" :width="reverse?Math.max(measureH*.145,measureH*active.b.d/260):undefined" :ribbon="pref.trace&&summary&&summary.progress>0&&summary.progress<100"/>
+        </div>
+        <div v-if="reverse" class="room-turner compact">
+          <button aria-label="向左旋转" @click="rotation=(rotation||0)-30"><ChevronLeft/></button>
+          <input aria-label="旋转角度" type="range" min="0" max="360" :value="((rotation||0)%360+360)%360" @input="rotation=Number(($event.target as HTMLInputElement).value)">
+          <button aria-label="向右旋转" @click="rotation=(rotation||0)+30"><ChevronRight/></button>
+          <button @click="rotation=3">正封</button>
+        </div>
+        <div v-else class="room-turner">
+          <button @click="putBack" title="归位（Esc）"><ArrowLeft/>归位</button>
+          <button @click="rotation=3">正封</button><button @click="rotation=54">斜侧</button>
+          <button @click="rotation=149">封底</button><button @click="rotation=(rotation||0)+45" title="旋转书籍" aria-label="旋转书籍"><RotateCw/></button>
+          <button v-if="!walking&&canDress" aria-label="封面工坊" title="封面工坊" @click="action('workshop')"><Palette/></button>
+          <button class="room-read" @click="action('read')">{{summary.action?'翻开':'详情'}}</button>
+        </div>
       </div>
-      <div :inert="busy" role="group" aria-label="书架陈列" class="room-scenes">
-        <button v-for="s in scenes" :key="s.id" :aria-pressed="scene===s.id" @click="changeScene(s.id)">{{s.label}}</button>
+      <i v-if="pref.warmth||pref.light!==100" class="room-light" aria-hidden="true"/>
+      <div v-if="!current" class="room-empty" role="status">
+        <img v-if="!filtered&&pref.decorate&&display.r===0" alt="" :src="emptyPrint" draggable="false">
+        <BookOpen v-else/>
+        <strong>{{filtered?'没有符合条件的作品':family==='comic'?'从第一部漫画开始':'从第一本书开始'}}</strong>
+        <p>{{walking?'换一种条件，或返回原来的陈列。':filtered?'试试清空搜索或切回全部藏书。':family==='comic'?'导入本地漫画，按原有页序阅读。':'导入本地 TXT、EPUB 或 PDF，原文件留在原处。'}}</p>
+        <button class="room-read" :disabled="busy" @click="filtered?emit('clear'):emit('import')">{{walking?'返回原陈列':filtered?'查看全部':family==='comic'?'导入漫画':'导入图书'}}</button>
       </div>
-      <label class="room-find" :inert="busy">
-        <Search aria-hidden="true"/><input ref="find" v-model="query" placeholder="在架上找书" autocomplete="off"
-          aria-label="在架上找书" aria-keyshortcuts="Control+f" title="在当前书架中查找书名或作者（Ctrl + F）"/>
-        <button v-if="query" aria-label="清空架内搜索" @click="query='';find?.focus()"><X/></button>
-      </label>
-    </header>
-    <section ref="stage" class="room-stage" :inert="busy" @load.capture="sizeCover" :aria-label="comic?'漫画陈列':'书籍陈列'"
-      @pointerdown="beginDrag" @pointermove="moveDrag" @pointerup="endDrag"
-      @pointercancel="resetDrag" @lostpointercapture.self="resetDrag" @dragstart.prevent>
-      <div v-if="current" :key="scene" class="room-set" :class="{'room-drag':shift}" :style="{'--face':display.face+'px','--tall':display.bookHeight+'px',transform:'translateX('+shift+'px)'}">
-        <span v-for="base in display.boards" :key="'ledge'+base" class="room-ledge" :style="{top:base+'px'}" aria-hidden="true"/>
-        <button v-for="v in display.books" :key="v.item.id" type="button" class="room-volume" :style="v.style"
-          :data-depth="v.depth" :data-cloth="v.seed%9" :aria-pressed="v.index===index" :tabindex="v.index===index?0:-1"
-          :aria-label="(v.index===index?summary?.action||'查看详情':'选中')+' '+v.item.title"
-          :title="[v.item.title,v.item.author].filter(Boolean).join(' · ')"
-          @click="v.index!==index?choose(v.index,true):summary?.action?activate(v.item):emit('detail',v.item)">
-          <span v-if="scene==='walnut'" aria-hidden="true" class="room-spine">
-            <b>{{v.item.title}}</b><small>{{number(v.index+1)}}</small>
-          </span>
-          <Transition name="room-turn">
-            <span v-if="scene!=='walnut'||v.index===index" class="room-front" aria-hidden="true">
-              <slot name="cover" :item="v.item"/>
-              <span class="room-plate"><b>{{v.item.title}}</b><small>{{v.item.author}}</small></span>
-            </span>
-          </Transition>
-        </button>
-      </div>
-      <div v-else class="room-empty" role="status">
-        <Search/><h2>{{term?'当前书架没有匹配的作品':'当前书架暂无作品'}}</h2>
-        <button v-if="query" @click="query='';find?.focus()">清空搜索</button>
-        <button v-else @click="emit('close')">返回</button>
-      </div>
-      <template v-if="paged||night&&total>1">
-        <button v-for="sign in [-1,1]" :key="sign" class="room-edge" :class="sign<0?'room-prev':'room-next'"
-          :aria-label="night?(sign<0?'向左选书':'向右选书'):(sign<0?'上一架':'下一架')"
-          :title="night?'拖动或按左右方向键选书':(sign<0?'上一架 · Page Up':'下一架 · Page Down')"
-          @click="night?step(sign):turnPage(sign)"><ChevronLeft v-if="sign<0"/><ChevronRight v-else/></button>
+      <template v-if="!proof&&!lifted&&display.pages>1">
+        <button class="room-edge left" aria-label="上一架" title="上一架 · Page Up" @click="turnPage(-1)"><ChevronLeft/></button>
+        <button class="room-edge right" aria-label="下一架" title="下一架 · Page Down" @click="turnPage(1)"><ChevronRight/></button>
       </template>
-    </section>
-    <footer class="room-foot">
-      <template v-if="current&&summary">
-        <div class="room-nav" :inert="busy">
-          <button aria-label="上一本" title="上一本 · ←" :disabled="total<2" @click="step(-1)"><ChevronLeft/></button>
-          <button aria-label="下一本" title="下一本 · →" :disabled="total<2" @click="step(1)"><ChevronRight/></button>
-          <span class="room-count">{{number(index+1)}} / {{number(total)}}</span>
-        </div>
-        <div class="room-caption" aria-live="polite" aria-atomic="true">
-          <h2 :title="current.title">{{current.title}}</h2>
-          <p :title="summary.line">{{summary.line}}</p>
-          <div class="room-progress"><progress :value="summary.progress" max="100" aria-label="阅读进度" :aria-valuetext="summary.amount"/>{{summary.amount}}</div>
-        </div>
-        <div class="room-actions">
-          <button :disabled="busy" @click="emit('detail',current)">查看详情</button>
-          <button v-if="summary.action" class="room-read" :disabled="busy" @click="activate(current)"><BookOpen/>{{summary.action}}</button>
-        </div>
-      </template>
-      <span v-else class="room-count">00 / 00</span>
-      <p v-if="error" class="room-error" role="alert">{{error}}</p>
-    </footer>
-  </dialog>
+    </div>
+    <BookBack v-if="current&&summary&&reverse&&!proof" :family="family" :work-id="current.id" :title="current.title" :author="current.author"
+      :amount="summary.amount" :line="note" :action="summary.action" :details="details" :allowed="!!readable" :plaque="pref.plaque"
+      @read="action('read')" @detail="action('detail')" @jump="jump" @frame="frame" @close="putBack"/>
+    <aside v-else-if="current&&summary&&!studyImmersive&&!proof" class="room-record" :class="{aside:record}" aria-label="选中作品">
+      <div class="room-stepper">
+        <button :disabled="total<2" aria-label="上一本" @click="step(-1)"><ChevronLeft/></button>
+        <span>{{number(index+1)}} / {{number(total)}}</span>
+        <button :disabled="total<2" aria-label="下一本" @click="step(1)"><ChevronRight/></button>
+      </div>
+      <button class="room-title" @click="preview(3)" :title="current.title">{{current.title}}</button>
+      <span v-if="current.author" class="room-byline">{{current.author}}</span>
+      <p v-if="record&&details" class="room-desc">{{details}}</p>
+      <div class="room-progress" :style="{'--percent':Math.min(100,Math.max(0,summary.progress))+'%'}"></div>
+      <div class="room-location">
+        <span class="room-chapter" :title="note">{{note}}</span>
+        <span class="room-amount">{{summary.amount}}</span>
+      </div>
+      <div class="room-actions">
+        <button v-if="summary.action" class="room-read" :disabled="busy" @click="action('read')">{{summary.action}}</button>
+        <button :disabled="busy" @click="action('detail')">查看详情</button>
+      </div>
+      <div v-if="!walking" class="room-secondary">
+        <button title="藏书卡与收藏" aria-label="藏书卡与收藏" :disabled="busy" @click="showStudio(family,current.id)"><BookMarked/></button>
+        <button v-if="canDress" title="封面工坊" aria-label="封面工坊" @click="action('workshop')"><Palette/></button>
+        <button v-if="total>1" title="随意逛逛" aria-label="随意逛逛" @click="stroll"><Shuffle/></button>
+      </div>
+    </aside>
+  </section>
 </template>
-
-<style scoped src="../shelf-room.css"></style>
+<style src="../shelf-room.css"></style>

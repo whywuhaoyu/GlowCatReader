@@ -292,6 +292,21 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(book['duration_seconds'], 4)
         self.assertEqual(book['state'], next(r.json() for r in results if r.is_success))
 
+    def test_invalid_library_preferences_are_never_silently_replaced(self):
+        keys = ['inkdesk.cover.design', 'inkdesk.study.v1', 'inkdesk.desk.v1',
+                'inkdesk.catalogue.v1', 'inkdesk.notebook.v1']
+        with self.store.transaction() as db:
+            db.executemany("INSERT INTO user_preferences(key,value,updated_at) VALUES (?, ?, ?)",
+                           [(k, '{bad', '2026-01-01') for k in keys])
+        self.assertEqual(set(self.get('/preferences')['invalid']), set(keys))
+        for key in keys:
+            for value in (None, {}):
+                self.assertFalse(self.post('/preferences', items={'test-good': True, key: value}).is_success)
+        result = self.get('/preferences')
+        self.assertEqual(set(result['invalid']), set(keys))
+        self.assertNotIn('test-good', result['items'])
+        self.send('/preferences', items={'test-good': True})
+
     def test_preferences_follow_restored_generation(self):
         key = 'inkdesk.shelf.markers'
         a = {key: {'A': ['pin', 'favorite', 'later', 'paused']}}

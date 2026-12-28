@@ -301,3 +301,38 @@
 .ui .find-folders button svg{width:18px;height:18px;color:var(--ui-accent);flex:none}
 .ui .find-folders button span,.ui .find-folders button small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ui .find-folders button small{margin-left:auto;max-width:41%}
+
+.result-spread.has-aside{display:grid;grid-template-columns:minmax(0,1fr) minmax(229px,30%);column-gap:clamp(16px,2.3vw,38px);align-items:start;padding-top:10px}
+.result-heading{display:none}
+@container discovery (min-width:1080px){
+  .find-submitted .result-spread:has(.result-heading){grid-template-rows:max-content auto}
+  .find-submitted .result-heading{display:block;grid-column:1;min-width:0;margin:0 7px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:650 clamp(25px,2.3vw,36px)/1.35 var(--ink-serif)}
+  .find-submitted .result-heading~.result-aside{grid-area:1/2/3/3}
+  .find-submitted .result-heading+.find-results{grid-column:1}
+}
+.find-results[data-mode=folio]:not(.fixed-columns){grid-template-columns:repeat(4,minmax(0,1fr))}
+.find-results[data-mode=dense]{--cover-floor:108px;gap:16px 13px}
+.find-results[data-mode=dense] .find-info{margin-top:5px}
+.find-results:is([data-mode=folio],[data-mode=dense]) .find-work :is(.find-by,.find-label){display:none}
+.find-results[data-mode=folio] .find-work{padding:7px 7px 10px;outline:1px solid transparent;outline-offset:1px;border-radius:4px}
+.find-results[data-mode=folio] .find-work.find-highlighted{outline-color:var(--ui-accent);background:var(--ui-hover)}
+.find-results[data-mode=folio] .find-work button.find-title{font:540 clamp(15px,1.16vw,19px)/1.5 var(--font-ui)}
+.find-results[data-mode=folio]{gap:clamp(14px,2vh,26px) clamp(10px,1.45vw,30px)}
+.find-results[data-mode=folio] .find-work .find-info{margin-top:8px}
+@container discovery (max-width:1060px){
+ .find-results[data-mode=folio]:not(.fixed-columns){grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container discovery (max-width:805px){
+ .find-results[data-mode=folio]:not(.fixed-columns){grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+/* 有结果时把来源、筛选与视图放回搜索行。更多页码或放大字号时保留换行空间。 */
+@container discovery (min-width:1080px){
+  .find-scroll.find-submitted{display:grid;align-content:start;grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr) auto;column-gap:clamp(12px,1.6cqw,34px)}
+  .find-submitted>*{grid-column:1/-1;min-width:0}
+  .find-submitted .find-search{grid-area:1/1;min-width:0;flex-wrap:wrap;align-items:center}
+  .find-submitted .find-search .field-search{min-width:175px}
+  .find-submitted .find-tools{display:contents}
+  .find-submitted .find-tools-end{grid-area:1/2;max-width:41cqw;justify-content:flex-end;align-self:center}
+  .find-submitted .find-status{grid-column:1/-1;min-width:0;padding:9px 0 12px}
+  .find-submitted>.taste{order:2;margin-top:22px;border-top:1px solid var(--ui-line)}
+}

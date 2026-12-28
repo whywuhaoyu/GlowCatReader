@@ -336,3 +336,41 @@
   color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 10%,transparent);
 }
 .book-reader.reader-night .book-selection-actions button.book-quick-quote:hover:not(:disabled){background:var(--ui-hover)}
+
+.book-reader.book-immersive .book-reader-main>.book-reader-left.book-notes-right{
+ top:var(--top-tools-height);bottom:var(--bottom-tools-height);right:0;max-height:none;
+ border:0;border-radius:0;border-left:1px solid var(--reader-edge);box-shadow:none;
+ background:color-mix(in srgb,var(--reader-display) 94%,var(--reader-tools));color:var(--reader-tools)
+}
+.book-reader .book-reader-left.book-notes-right .book-nav-caption{font:550 calc(19px * var(--font-scale,1))/1.4 var(--ink-serif);color:var(--reader-tools)}
+.book-reader .book-reader-left.book-notes-right .book-side-list{padding-inline:13px}
+.book-reader .book-reader-left.book-notes-right .book-side-input{background:transparent;min-height:31px;font-size:13px;border:0;border-bottom:1px solid var(--reader-edge);border-radius:0;box-shadow:none;color:var(--reader-tools)}
+.book-reader .book-reader-left.book-notes-right .book-side-list>.book-note-entry{padding:11px 13px;border-radius:4px;background:var(--reader-display);border:0;color:var(--reader-tools);box-shadow:none}
+.book-reader .book-reader-left.book-notes-right .book-side-list>.book-note-entry>button:first-child strong{
+ color:var(--reader-tools);padding:0;border:0;font:500 calc(16px * var(--font-scale,1))/1.7 var(--ink-serif);-webkit-line-clamp:5
+}
+.book-reader .book-reader-left.book-notes-right .book-side-list>.book-note-entry>button:first-child small{color:var(--reader-tools);margin-top:5px;font-size:14px}
+.book-reader .book-reader-left.book-notes-right .book-side-list>.book-note-entry .book-note-source{color:var(--reader-calm);font-size:12px;margin-top:7px}
+.book-reader .book-reader-left.book-notes-right .book-side-list>.book-note-entry>button:not(:first-child){color:var(--reader-calm)}
+.book-reader .book-reader-left.book-notes-right :is(.book-side-heading,.book-side-empty,.book-nav-close){color:var(--reader-calm)}
+.book-reader .journey-tabs,.book-reader .journey-actions{display:flex;align-items:center;gap:6px;padding:5px 12px}
+.book-reader .journey-actions{padding-inline:0}
+.book-reader .journey-tabs button,.book-reader .journey-actions button{border:1px solid var(--ui-line);flex:1;padding:6px;line-height:1.5;border-radius:4px;color:var(--ui-ink);background:transparent}
+.book-reader .journey-tabs button[aria-pressed=true],.book-reader .journey-actions button:enabled:hover{color:var(--ui-accent);background:var(--ui-hover)}
+.book-reader .journey-list>small{display:block;margin:7px 0 12px;color:var(--ui-muted);line-height:1.65}
+
+.book-reader.notes-quiet .book-reader-identity>.book-tool:not(:first-child),
+.book-reader.notes-quiet .book-quick-nav .book-tool:not([aria-label="目录"],[aria-label="书签"],.book-finish-trigger),
+.book-reader.notes-quiet .book-window-tools>button:not([aria-label="排版"]){display:none}
+.book-reader.notes-quiet .book-quick-nav{margin-left:auto}
+.book-reader.notes-quiet .book-reader-left.book-notes-right .book-side-list>.book-note-entry:not(:hover,:focus-within) :is(.book-note-source,button:not(:first-child)){opacity:0}
+.book-reader.notes-quiet .book-reader-left.book-notes-right .book-side-list>.book-note-entry{padding-block:13px;margin-block:8px}
+.book-reader .book-chapter-text::highlight(book-notes){background:color-mix(in srgb,var(--reader-action) 14%,var(--reader-paper));text-decoration:none}
+.book-reader.notes-quiet .book-reader-main>.book-reader-left.book-notes-right{background:color-mix(in srgb,var(--reader-display) 95.5%,var(--reader-tools))}
+.book-reader .book-reader-left.book-notes-right .book-nav-search{right:40px;top:10px;position:absolute}
+
+.book-reader.notes-quiet .book-page-actions :is(.book-progress-slider,.book-next-teaser,.book-page-count,.book-chapter-arrow,.book-location-button,.book-footer-save){display:none}
+.book-reader.notes-quiet .book-page-actions .book-progress-controls{order:-1;justify-content:flex-start;margin-inline:10px auto;flex:1}
+.book-reader.notes-quiet .book-page-actions :is(.book-nav-arrow,.book-progress-percent){display:flex;gap:3px;align-items:center;justify-content:center;min-width:max-content;width:auto;padding-inline:6px!important;white-space:nowrap;color:var(--reader-tools);font-size:calc(15px * var(--font-scale,1))}
+.book-reader.notes-quiet .book-page-actions{gap:20px}
+.book-reader.notes-quiet .book-page-actions .book-progress-percent{font-weight:500}

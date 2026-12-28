@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import {computed,nextTick,ref,watch} from 'vue'
-import {Search,X,Command} from 'lucide-vue-next'
+import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
+import {Search,X,Command,PanelsTopLeft,Library,BookOpen,Image,Layers,Database,Lock,Compass,Feather,Info,ChevronLeft} from 'lucide-vue-next'
 import type {Book} from '../book_types'
 import type {CenterEntry} from '../source_center'
+import StudyChoices from './StudyChoices.vue'
+import {study,extendStudy} from '../study'
 import {appearance,changeAppearance} from '../appearance'
 import {flushPreferences,preferenceWarning} from '../preferences_sync'
 import CoverPreferences from './CoverPreferences.vue'
@@ -10,22 +12,27 @@ import ReadingDefaults from './ReadingDefaults.vue'
 import ContentPreferences from './ContentPreferences.vue'
 
 const pages=[
-  {id:'appearance',name:'外观',terms:'主题 颜色 字号 密度 动效 封面 工坊 书脊 纸纹 导航栏 图标 深色 浅色 跟随系统 暖纸 窗口外观'},
-  {id:'reading',name:'阅读',terms:'字体 排版 纸色 行距 版心 缩进 翻页 段距 漫画 方向 布局'},
-  {id:'content',name:'书源与内容',terms:'来源 组合 默认 更新 追更 分级 成人 隐私 搜索 历史 联网 本地'},
-  {id:'data',name:'数据与备份',terms:'书库 位置 回收站 文件 数据 存储 恢复 迁移'},
-  {id:'models',name:'助手',terms:'模型 AI 写作 阅读 助手 外部 服务 隐私'},
-  {id:'about',name:'关于',terms:'版本 快捷键 帮助 声明 更新 盲读 阅读尺 换书 预览 手机传书 仿真书架 胡桃书墙 白橡展台 海上夜航 架内查找'}
+  {id:'appearance',icon:PanelsTopLeft,name:'软件外观',terms:'主题 颜色 字号 密度 动效 纸纹 导航栏 图标 深色 暗墨 浅色 纸白 跟随系统 暖纸 窗口外观'},
+  {id:'study',icon:Library,name:'书房与书架',terms:'记住上次视图 减少动态效果 私人 配色 主题 风格 胡桃 白橡 海上夜航 旧书店 现代 海岸 进度书签 装饰 书房名称 管理页'},
+  {id:'covers',icon:Layers,name:'封面与装帧',terms:'默认封面 自动搭配 图案 纹理 工坊 书脊 纸纹'},
+  {id:'reading',icon:BookOpen,name:'小说阅读',terms:'正文 字体 排版 纸色 行距 版心 缩进 翻页 段距 字号 主题'},
+  {id:'comic',icon:Image,name:'漫画阅读',terms:'方向 布局 双页 从右到左 画面 缩放 单页 条漫 连续'},
+  {id:'content',icon:Compass,name:'来源与网络',terms:'书源 内容 组合 默认 更新 追更 搜索 联网 本地 仅本地阅读'},
+  {id:'privacy',icon:Lock,name:'隐私与记录',terms:'本次无痕阅读 阅读记录 分级 成人 屏蔽 遮挡 显示 隐藏 保存发现搜索历史 封面'},
+  {id:'data',icon:Database,name:'数据与备份',terms:'书库 位置 回收站 文件 数据 存储 恢复 迁移'},
+  {id:'models',icon:Feather,name:'阅读与写作助手',terms:'模型 AI 写作 阅读 助手 外部 服务 隐私'},
+  {id:'about',icon:Info,name:'关于光猫阅读',terms:'版本 快捷键 帮助 声明 更新 盲读 阅读尺 换书 预览 手机传书 仿真书架 架内查找'}
 ] as const
 export type SettingsTab=typeof pages[number]['id']
 const props=defineProps<{section:SettingsTab;busy:boolean;generation:string;books:Book[]}>()
 const emit=defineEmits<{
-  change:[section:SettingsTab];sources:[entry:CenterEntry];busy:[value:boolean];trash:[family:'novel'|'comic']
+  back:[];change:[section:SettingsTab];sources:[entry:CenterEntry];busy:[value:boolean];trash:[family:'novel'|'comic']
 }>()
 const theme=defineModel<string>('theme',{required:true})
 const canvas=ref<HTMLElement>(),query=ref(''),status=ref('')
 const papers={light:'纸白',paper:'柔和暖纸',dark:'暗墨深色'}
 const themes={...papers,system:'跟随系统'}
+const side=ref<'novel'|'comic'>(study.value.last)
 const sizes=[{n:.94,label:'小'},{n:1,label:'标准'},{n:1.08,label:'较大'},{n:1.16,label:'大'}]
 const styleOptions=[
   {key:'density',label:'文字密度',help:'设置书架、来源和列表的留白。',values:[['normal','舒展'],['compact','紧凑']]},
@@ -33,7 +40,8 @@ const styleOptions=[
   {key:'texture',label:'封面装帧',help:'选择合成书封的书脊和纸面效果，保留原图。',values:[['print','显示纸纹'],['flat','平面']]},
   {key:'motion',label:'界面动效',help:'控制窗口内的过渡与动画。',values:[['system','跟随系统'],['reduce','减少动效']]}
 ] as const
-const matches=computed(()=>pages.filter(p=>(p.name+p.terms).toLowerCase().includes(query.value.trim().toLowerCase())))
+const term=computed(()=>query.value.trim().toLowerCase().replace(/\s/g,''))
+const matches=computed(()=>pages.filter(p=>(p.name+p.terms).toLowerCase().replace(/\s/g,'').includes(term.value)))
 const visible=computed(()=>query.value.trim()?matches.value:pages)
 const shortcuts=[
   ['搜索藏书和来源','Ctrl K'],['最近、书架、漫画、写作、发现','Ctrl 1 – 5'],
@@ -42,9 +50,38 @@ const shortcuts=[
   ['固定阅读尺或跟随鼠标','Shift F8'],['上下移动阅读尺','Alt ↑ / ↓'],
   ['临时隐藏私密内容','Ctrl Shift H'],['返回上一页','Alt ←'],['退出弹窗或清除当前搜索','Esc']
 ]
+let jumpWatch:MutationObserver|undefined,timeout=0,pending=''
+function cancelJump(){
+  jumpWatch?.disconnect();clearTimeout(timeout);pending=''
+}
+onBeforeUnmount(cancelJump)
+async function locate(){
+  await nextTick()
+  const body=canvas.value
+  if(!body||!pending)return
+  const attempt=()=>{
+    const matches=(s:string|null)=>s?.toLowerCase().replace(/\s/g,'').includes(pending)
+    const group=Array.from(body.querySelectorAll<HTMLElement>('label,button,[aria-label],h2,h3,summary')).find(node=>
+      node.getClientRects().length&&(matches(node.textContent)||matches(node.getAttribute('aria-label'))))
+    if(!group)return false
+    const row=group.closest<HTMLElement>('.pref-row,fieldset,.font-option,section')
+    const target=group.matches('input,button,select,summary')?group:(group.querySelector<HTMLElement>('button,input,select')||
+      row?.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled)')||group)
+    target.scrollIntoView({block:'center',inline:'nearest'})
+    target.focus({preventScroll:true})
+    cancelJump()
+    return true
+  }
+  if(attempt())return
+  jumpWatch=new MutationObserver(()=>attempt())
+  jumpWatch.observe(body,{childList:true,subtree:true})
+  timeout=window.setTimeout(cancelJump,3000)
+}
 function switchPage(id:SettingsTab){
-  query.value=''
-  emit('change',id)
+  if(props.busy)return
+  cancelJump();pending=term.value;query.value=''
+  if(id===props.section){canvas.value?.scrollTo(0,0);void locate()}
+  else emit('change',id)
 }
 let saveId=0
 async function saveStyle(patch?:Partial<typeof appearance.value>){
@@ -57,29 +94,41 @@ async function saveStyle(patch?:Partial<typeof appearance.value>){
     if(id===saveId)status.value='已保存'
   }catch{if(id===saveId)status.value='尚未同步'}
 }
-watch(()=>props.section,()=>{status.value='';canvas.value?.scrollTo(0,0)},{flush:'post'})
-watch(theme,()=>void saveStyle())
+watch(()=>props.section,()=>{status.value='';canvas.value?.scrollTo(0,0);void locate()},{flush:'post'})
+watch(theme,()=>{if(study.value.extend)extendStudy(false);void saveStyle()})
 </script>
 
 <template>
   <main class="ui panel preferences">
-    <header class="pref-heading">
-      <div><h1>偏好设置</h1><small role="status" :class="{problem:!!preferenceWarning}">{{preferenceWarning?'尚未同步':status}}</small></div>
+    <aside class="pref-index">
+      <button class="pref-return" :disabled="busy" @click="emit('back')"><ChevronLeft/>返回</button>
       <div class="field-search" role="search">
         <Search/><input type="search" v-model="query" placeholder="搜索设置" aria-label="查找设置"
           @keydown.enter.prevent="matches[0]&&switchPage(matches[0].id)" @keydown.esc.stop="query=''">
         <button v-if="query" class="compact" aria-label="清空搜索" @click="query=''"><X/></button>
       </div>
-    </header>
-    <nav class="top-tabs" aria-label="设置分区">
-      <button v-for="item in visible" :key="item.id" :disabled="busy" :aria-current="section===item.id?'page':undefined" @click="switchPage(item.id)">
-        {{item.name}}
-      </button>
-      <span v-if="!visible.length">没找到这项设置，试试“封面”或“分级”。</span>
-    </nav>
+      <nav aria-label="设置分区">
+        <button v-for="item in visible" :key="item.id" :disabled="busy" :aria-current="section===item.id?'page':undefined" @click="switchPage(item.id)">
+          <component :is="item.icon"/>{{item.name}}
+        </button>
+        <span v-if="!visible.length">没有匹配的设置</span>
+      </nav>
+    </aside>
     <div ref="canvas" class="preference-scroll">
       <div class="preference-content">
-        <template v-if="section==='appearance'">
+        <header class="pref-heading">
+          <h1>{{pages.find(p=>p.id===section)?.name}}</h1>
+          <div v-if="section==='study'" class="choice-switch" role="group" aria-label="书房类型">
+            <button v-for="f in (['novel','comic'] as const)" :key="f" :aria-pressed="side===f" @click="side=f">{{f==='comic'?'漫画':'小说'}}</button>
+          </div>
+          <small role="status" :class="{problem:!!preferenceWarning}">{{preferenceWarning?'尚未同步':status}}</small>
+        </header>
+        <template v-if="section==='study'">
+          <section class="pref-study">
+            <StudyChoices :key="side" :family="side" settings @choose="saveStyle()"/>
+          </section>
+        </template>
+        <template v-else-if="section==='appearance'">
           <section class="window-theme">
             <header class="pref-row">
               <h2>窗口外观</h2>
@@ -112,10 +161,10 @@ watch(theme,()=>void saveStyle())
               </div>
             </div>
           </section>
-          <CoverPreferences :books="books" :busy="busy"/>
         </template>
-        <ReadingDefaults v-else-if="section==='reading'" :generation="generation" @status="status=$event" @busy="emit('busy',$event)"/>
-        <ContentPreferences v-else-if="section==='content'" :generation="generation" @sources="emit('sources',$event)" @status="status=$event" @busy="emit('busy',$event)"/>
+        <CoverPreferences v-else-if="section==='covers'" :books="books" :busy="busy"/>
+        <ReadingDefaults v-else-if="section==='reading'||section==='comic'" :key="section" :comic-only="section==='comic'" :generation="generation" @status="status=$event" @busy="emit('busy',$event)"/>
+        <ContentPreferences v-else-if="section==='content'||section==='privacy'" :key="section" :privacy-only="section==='privacy'" :generation="generation" @sources="emit('sources',$event)" @status="status=$event" @busy="emit('busy',$event)"/>
         <template v-else-if="section==='data'">
           <header class="pref-row">
             <div><h2>数据与备份</h2><p>书库包含原文、进度与笔记，备份请保存在可信位置。</p></div>
@@ -131,7 +180,7 @@ watch(theme,()=>void saveStyle())
           <slot name="models"/>
         </template>
         <template v-else>
-          <header class="pref-row"><h2>光猫阅读</h2><span>GlowCat Reader　0.2.6</span></header>
+          <header class="pref-row"><h2>光猫阅读</h2><span>GlowCat Reader　0.2.7</span></header>
           <article class="help">
             <h3>从哪里开始</h3>
             <p>把图书和漫画拖入书架，或用「手机传书」从同一局域网的手机导入。漫画图片文件夹和漫画 PDF 可在「漫画」中导入。在线找书前，先在来源中心选择可信的来源，启用后再去发现。</p>
@@ -143,7 +192,7 @@ watch(theme,()=>void saveStyle())
           </section>
           <article class="help">
             <h3>本次更新</h3>
-            <p>在「书架」或「漫画」顶部点「仿真书架」。在胡桃书墙点书脊看封面，在白橡展台按封面找书，或在海上夜航左右拖动选书。再点当前封面即可阅读，返回时会定位到刚才那一本。</p>
+            <p>在「书架」或「漫画」顶部点「书房」选择布局、房间和配色。左右键选书，空格抽出，回车开读。点「视图」可切回平面书架。封面工坊支持逐本锁定、版式对照与撤销。</p>
             <p>在「最近」点主书封面下方的箭头换书，点中间的序号回到最近一本。点「盲读一页」先读本地 TXT 或 EPUB 的开篇，揭晓书名后再决定要不要打开。</p>
             <p>读小说时打开「阅读尺」，用鼠标指向当前行。点图钉可以固定高度，滚动时让文字从尺下经过。退出本书后自动收起。</p>
             <h3>第三方声明</h3>
@@ -157,20 +206,46 @@ watch(theme,()=>void saveStyle())
 
 <style scoped>
 .ink-window .ui.preferences{
-  display:flex;flex-direction:column;gap:0;--pref-w:968px;padding:0;overflow:hidden
+  display:grid;grid-template-columns:clamp(190px,21.1vw,304px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+  gap:0;--pref-w:1056px;padding:0;overflow:hidden
 }
-.pref-heading,.preferences .top-tabs,.preference-content{
+.preference-content{
   box-sizing:border-box;width:100%;max-width:calc(var(--pref-w) + var(--folio-gutter)*2);margin:0 auto;
   padding-inline:var(--folio-gutter)
 }
 .pref-heading,.pref-heading>div:first-child,.pref-actions,.preferences :deep(.pref-row){display:flex;align-items:center;gap:16px}
 .pref-heading,.preferences :deep(.pref-row){justify-content:space-between}
-.pref-heading{padding-top:clamp(20px,2.7vh,32px);padding-bottom:6px}
+.pref-heading{padding:2px 0 1px;margin:0}
+.pref-index{display:flex;min-height:0;overflow:auto;flex-direction:column;gap:14px;background:color-mix(in srgb,var(--nav-bg) 68%,var(--ui-page));
+  border-right:1px solid var(--ui-line);padding:clamp(12px,2.32vh,26px) clamp(12px,1.8vw,25px)}
+.pref-index nav{display:flex;flex-direction:column;align-items:stretch;gap:3px}
+.ink-window .preferences .pref-index nav button,.ink-window .preferences .pref-index .pref-return{
+  display:flex;justify-content:flex-start;align-items:center;gap:12px;border:0;border-radius:3px;color:var(--ui-ink);
+  font:400 clamp(14px,calc(16px * var(--font-scale,1)),19px)/1.5 var(--font-ui);padding:8px 9px;
+  min-height:clamp(39px,5.6vh,55px);background:none;text-align:left;white-space:normal;flex:none}
+.ink-window .preferences .pref-index nav button:hover,.ink-window .preferences .pref-index .pref-return:hover{background:var(--ui-hover)}
+.ink-window .preferences .pref-index nav button[aria-current]{font-weight:600;color:var(--ui-accent);background:var(--chosen);box-shadow:inset 0 -2px color-mix(in srgb,var(--ui-accent) 55%,transparent)}
+.ink-window .preferences .pref-index button svg{width:19px;height:19px;stroke-width:1.55}
+.ink-window .preferences .pref-index .pref-return{padding-left:0;gap:5px;font-size:17px}
+.ink-window .preferences .pref-index .field-search{display:flex;align-items:center;width:100%;max-width:none;min-width:0;
+  color:var(--ui-muted);padding:0 8px;gap:6px;line-height:1.5;min-height:37px;background:var(--ui-control);border:1px solid var(--ui-line)}
+.ink-window .preferences .pref-index .field-search input{padding:4px 0;min-width:0;width:100%;border:0;background:none}
+.ink-window .preferences .pref-index .field-search:focus-within{outline:2px solid var(--ui-accent)}
+.ink-window .preferences .pref-index .field-search button{padding:1px 3px;min-width:21px}
+.ink-window .preferences .pref-heading h1{font:550 clamp(25px,2.49vw,38px)/1.4 var(--ink-serif);letter-spacing:.03em}
+@media(max-width:900px){
+ .ink-window .preferences .pref-index nav button{font-size:14px;padding-inline:4px;gap:8px}
+ .ink-window .preferences .preference-content{padding-inline:22px}
+}
+@media(max-width:630px){
+ .ink-window .ui.preferences{grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+ .pref-index{display:grid;grid-template-columns:auto minmax(0,1fr);padding:10px;gap:2px 12px}
+ .pref-index nav{grid-column:1/-1;flex-direction:row;overflow-x:auto}
+ .ink-window .preferences .pref-index nav button{white-space:nowrap}
+}
 .pref-heading h1{font:600 calc(23px * var(--font-scale))/1.4 var(--ink-serif)}
 .pref-heading small{font-size:13px;color:var(--ui-accent)}
 .pref-heading .problem,.preferences :deep(.pref-error){color:var(--danger)}
-.preferences .top-tabs{gap:4px clamp(17px,2.1vw,31px);min-height:44px}
-.preferences .top-tabs span{color:var(--ui-muted);font-size:14px}
 .preference-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
 .preference-content{
   display:flex;flex-direction:column;gap:var(--page-gap);padding-block:clamp(19px,3vh,32px) 54px;
@@ -187,6 +262,9 @@ watch(theme,()=>void saveStyle())
 .preferences :deep(.pref-twins){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 30px}
 .pref-heading .field-search{background:color-mix(in srgb,var(--ui-ink) 3%,var(--ui-page));border-color:transparent;border-radius:4px}
 .pref-heading .field-search:focus-within{border-color:var(--ui-focus)}
+.preferences .pref-study{display:grid;gap:20px;margin:0}
+.pref-heading .choice-switch{display:flex;gap:5px;margin-left:auto}.choice-switch button[aria-pressed=true]{color:var(--ui-accent);background:var(--chosen)}
+.pref-study :deep(.study-mini){max-height:112px;width:100%;align-self:center}
 .window-theme{display:grid;gap:18px}
 .window-theme select{min-width:120px}
 .preferences .appearance-choices>.pref-row{padding:15px 0;border-top:1px solid var(--ui-line)}

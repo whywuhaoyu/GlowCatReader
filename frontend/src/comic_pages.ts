@@ -1,5 +1,5 @@
 /** 漫画翻页、跨话和图像尺寸计算。页码从 0 开始。 */
-export type Comic={id:string;source_id?:string;source_name?:string;version?:string;mode?:string|null;rating?:import('./privacy').Rating;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;withdrawn?:number;archived_downloads?:number;new_count:number;current_title:string|null;current_missing?:number|boolean;mixed_source:number;completed:number|null;progress:{chapter_id?:string;page?:number}}
+export type Comic={cover_revision?:string;cover_source?:'page'|'original'|'custom';has_custom?:boolean;has_cover_page?:boolean;cover_previous?:boolean;id:string;source_id?:string;source_name?:string;version?:string;mode?:string|null;rating?:import('./privacy').Rating;title:string;author:string;tags:string;source:string;category:string;group_name:string;favorite:number;trashed:number;status:string;last_read:string;updated_at:string;created_at:string;count:number;read_count:number;downloads:number;withdrawn?:number;archived_downloads?:number;new_count:number;current_title:string|null;current_missing?:number|boolean;mixed_source:number;completed:number|null;progress:{chapter_id?:string;page?:number;half?:'left'|'right'}}
 export const supportsComicUpdates=(mode?:string|null)=>mode==='series'||mode==='webimages'
 export function followsComic(c:Comic){
   return c.source==='network'&&!c.trashed&&!!c.favorite&&supportsComicUpdates(c.mode)
@@ -15,7 +15,7 @@ export function comicSource(c:Comic){
 }
 export function pageLabel(c:Comic){
   const page=c.progress?.page
-  return (c.current_title||c.progress?.chapter_id)&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页':''
+  return (c.current_title||c.progress?.chapter_id)&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页'+(c.progress.half==='left'?' · 左半页':c.progress.half==='right'?' · 右半页':''):''
 }
 export function comicPosition(c:Comic){
   const title=c.current_title||(c.progress?.chapter_id?'上次章节已不在目录':'')
@@ -60,7 +60,7 @@ export type Fit='width'|'height'|'contain'|'actual'
 export const defaults={
   mode:'auto' as Layout,rtl:false,fit:'contain' as Fit,width:100,fixedWidth:900,fixed:false,
   zoom:100,gap:0,brightness:100,rotation:0,trim:false,bg:'#202123',divider:true,
-  soloCover:true,autoHide:true,pin:false,autoFit:true
+  soloCover:true,splitWide:false,filmstrip:true,autoHide:true,pin:false,autoFit:true
 }
 export type Preferences=typeof defaults
 export const clamp=(n:number,min:number,max:number)=>Math.min(max,Math.max(min,n))
@@ -109,9 +109,15 @@ export function spread(chapter:Chapter,current:Page,cover:boolean,isWide:(p:Page
  * @author why
  * @date 2026/12/10
  */
-export function pictureSize(p:Picture|undefined,settings:Preferences,width:number,height:number,layout:Layout){
+export function pictureSize(p:Picture|undefined,settings:Preferences,width:number,height:number,layout:Layout,side?:'left'|'right'){
   const image=p||{width:750,height:1060,left:0,right:0,top:0,bottom:0}
-  const {left,right,top,bottom}=settings.trim?image:{left:0,right:0,top:0,bottom:0}
+  let {left,right,top,bottom}=settings.trim?image:{left:0,right:0,top:0,bottom:0}
+  // 在原图中线处分开。裁白边只影响纸张外沿，避免不对称留白挪动画稿中缝。
+  if(side&&settings.rotation%180===0){
+    const cut=image.width/2
+    if((side==='left')===(settings.rotation%360===0))right=cut
+    else left=cut
+  }
   const w=image.width-left-right,h=image.height-top-bottom
   const rotated=settings.rotation%180!==0
   const boxW=rotated?h:w,boxH=rotated?w:h

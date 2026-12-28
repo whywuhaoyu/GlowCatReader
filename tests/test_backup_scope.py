@@ -148,6 +148,40 @@ class BackupScopeTests(unittest.TestCase):
         self.assertEqual(api.client.get('/api' + second + '/cover').content, shared)
         self.assertIn('第二本书', api.get(second + '/chapters/0')['text'])
 
+    def test_managed_cover_undo_survives_real_snapshot_restore(self):
+        api = self.api
+        book = api.book()
+        path = api.root / '备份封面.png'
+        first, second = [test_online.OnlineTests.png(color) for color in ('green', 'blue')]
+        path.write_bytes(first)
+        api.send(book + '/cover', path=str(path))
+        path.write_bytes(second)
+        latest = api.send(book + '/cover', path=str(path))
+        saved = self.backups.create()
+        api.send(book + '/cover/reset')
+        self.restore(saved['path'])
+        self.assertEqual(api.client.get('/api' + book + '/cover').content, second)
+        api.send(book + '/cover/restore', expected_cover_sha256=latest['cover_sha256'])
+        self.assertEqual(api.client.get('/api' + book + '/cover').content, first)
+
+    def test_cover_backup_detects_corrupt_undo_and_replacement_recovers(self):
+        api = self.api
+        book = api.book()
+        path = api.root / '换封.png'
+        path.write_bytes(test_online.OnlineTests.png('teal'))
+        original = api.send(book + '/cover', path=str(path))
+        path.write_bytes(test_online.OnlineTests.png('blue'))
+        second = api.send(book + '/cover', path=str(path))
+        folder = self.store.directory / 'assets' / 'covers'
+        (folder / (original['cover_sha256'] + '.png')).write_bytes(b'bad')
+        with self.assertRaisesRegex(ValueError, '上一次封面'):
+            self.backups.create()
+        (folder / (second['cover_sha256'] + '.png')).write_bytes(b'bad')
+        path.write_bytes(test_online.OnlineTests.png('red'))
+        api.send(book + '/cover', path=str(path))
+        self.restore(self.backups.create()['path'])
+        self.assertEqual(api.client.get('/api' + book + '/cover').content, path.read_bytes())
+
     def test_labels_match_actual_linked_and_embedded_counts(self):
         api = self.api
         empty = api.send('/comics/export', linked=False)

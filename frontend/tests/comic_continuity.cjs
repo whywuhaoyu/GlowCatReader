@@ -34,7 +34,9 @@ async function run() {
     const go = async () => {
       await page.goto(origin)
       await page.locator('.folio-masthead').getByRole('button', { name: '漫画', exact: true }).click()
-      await page.locator('.cm-top').waitFor()
+      await button('视图').click()
+      await button('切换宫格').click()
+      await page.locator('.cm-main').waitFor()
     }
     const close = async () => {
       await page.mouse.move(600, 5)
@@ -554,10 +556,15 @@ async function run() {
     await close()
 
     const shelf = page.locator('.cm-main')
-    const quick = shelf.getByRole('group', { name: '漫画快捷筛选' })
+    const folder = async label => {
+      const panel = page.locator('#cm-organizer')
+      if (!await panel.isVisible()) await button('漫画分类与分组').click()
+      await panel.getByRole('button', { name: new RegExp('^' + label) }).first().click()
+      if (await panel.isVisible()) await button('漫画分类与分组').click()
+    }
     const covers = shelf.locator('.cm-grid .cm-cover')
     await page.setViewportSize({ width: 1280, height: 1024 })
-    await quick.getByRole('button', { name: '离线' }).click()
+    await folder('离线漫画')
     await page.waitForFunction(() => {
       const row = [...document.querySelectorAll('.cm-grid .cm-cover')].map(el => el.getBoundingClientRect())
       return row.length === 6 && row.every(r => Math.abs(r.top - row[0].top) < 1 && Math.abs(r.width / r.height - .75) < .005)
@@ -565,9 +572,9 @@ async function run() {
     assert(await covers.evaluateAll(items => items.every(el => getComputedStyle(el.querySelector('img')).objectFit === 'contain')))
     await covers.first().press('ArrowRight')
     assert(await covers.nth(1).evaluate(el => el === document.activeElement))
-    await quick.getByRole('button', { name: '收藏' }).click()
+    await folder('我的收藏')
     await shelf.getByText('这里还没有漫画').waitFor()
-    await quick.getByRole('button', { name: '全部' }).click()
+    await folder('全部漫画')
     await page.setViewportSize({ width: 830, height: 580 })
     await page.waitForFunction(() => document.querySelector('.cm-main').scrollHeight > document.querySelector('.cm-main').clientHeight)
 

@@ -97,7 +97,8 @@ async function test(){
       if(path==='/bootstrap')return send({generation,data_root:'C:\\IsolatedSample'})
       if(path==='/preferences/confirm')return send({ok:true})
       if(path==='/preferences')return send({generation,items:{},invalid:[],restored:false})
-      if(['/books','/books/trash','/books/groups','/books/fonts'].includes(path))return send({items:[]})
+      if(['/books','/books/notes','/books/trash','/books/groups','/books/fonts'].includes(path))return send({items:[]})
+      if(path==='/books/index/control'&&body.action==='status')return send({indexed:[],running:false,paused:false,cancelling:false})
       if(path==='/books/settings')return send({settings:{},global_settings:{}})
       if(['/books/categories','/workbench/writing/projects','/source-feeds','/comics/updates'].includes(path))return send([])
       if(path==='/comics')return send({items:previewOnly?[{id:'comic-web',title:'远方的图册',author:'测试',source:'network',
@@ -547,7 +548,8 @@ async function test(){
     // 重试、暂停和继续应始终针对同一章节。
     queueEnabled=true
     await novel('下载管理')
-    await click('章节明细')
+    await page.getByRole('complementary',{name:'下载明细'}).waitFor()
+    assert.match(await page.locator('.transfer-detail h3').innerText(),/样书/)
     const jobs=page.locator('.novel-jobs')
     await click('重试',jobs)
     const row=jobs.locator('article').filter({hasText:'第2章'})
@@ -557,6 +559,7 @@ async function test(){
     assert.deepEqual(actions,[['web-other','ch-1','retry'],['web-other','ch-1','pause'],['web-other','ch-1','resume']])
     queueEnabled=false
     // 两个同名站点不能丢掉版本身份，查看详情后恢复原有样本。
+    book.last_opened_at=other.last_opened_at=new Date().toISOString()
     other.source_name=sources[1].name='甲站'
     await novel('发现小说')
     await keyword.fill('重名副本');await keyword.press('Enter')
@@ -570,6 +573,7 @@ async function test(){
     await page.locator('.ink-byline').getByText(/甲站 · site-/).waitFor()
     await page.locator('.reading-queue').getByText(/甲站 · site-/).waitFor()
     await nav('书架')
+    await click('视图');await click('切换宫格')
     const twin=page.locator('[data-book="web-other"]')
     await twin.locator('.shelf-detail-trigger').click()
     await page.locator('dialog[open]').getByText('甲站 · site-1',{exact:false}).first().waitFor()

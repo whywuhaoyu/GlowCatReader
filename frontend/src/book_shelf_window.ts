@@ -1,6 +1,6 @@
 import {computed,nextTick,ref,watch,type ComputedRef} from 'vue'
 import type {Book} from './book_types'
-import {leadingItem,revealItem,useShelfLayout} from './shelf_layout'
+import {layoutAnchor,revealItem,useShelfLayout} from './shelf_layout'
 
 /** 选择、排序、拖放仍然用整份结果。这里只截取完整的行，前后各多保留两行。 */
 export function useBookShelfWindow(books:ComputedRef<Book[]>){
@@ -70,9 +70,9 @@ export function useBookShelfWindow(books:ComputedRef<Book[]>){
   watch([view,density,across],async()=>{
     const el=gallery.value
     if(!el)return
-    // 以真正露出的第一本书为准。缓冲区和只剩几像素的上一行都不应成为新视图的起点。
+    // 优先保持键盘焦点或仍可见的选中册。
     const focused=el.querySelector<HTMLElement>('[data-book]:focus-visible,[data-book] :focus-visible')
-    const id=focused?.closest<HTMLElement>('[data-book]')?.dataset.book||leadingItem(el)
+    const id=focused?.closest<HTMLElement>('[data-book]')?.dataset.book||layoutAnchor(el)
     if(!id)return
     const ticket=++pending
     await nextTick()

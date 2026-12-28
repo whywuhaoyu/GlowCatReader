@@ -4,7 +4,7 @@
 
 ## 1. 准备干净的源码和环境
 
-首次构建会下载依赖。请在同一个 PowerShell 7 窗口依次执行。下列命令构建当前 `main`。若要复现正式版本，请在克隆后、安装依赖前检出对应标签，例如 `git switch --detach v0.2.6`。
+首次构建会下载依赖。请在同一个 PowerShell 7 窗口依次执行。下列命令构建当前 `main`。若要复现正式版本，请在克隆后、安装依赖前检出对应标签，例如 `git switch --detach v0.2.7`。
 
 ```powershell
 $ErrorActionPreference = 'Stop'

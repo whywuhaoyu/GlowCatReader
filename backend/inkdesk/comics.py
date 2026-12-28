@@ -40,6 +40,15 @@ def create_comic_tables(db):
         payload_sha256 TEXT NOT NULL,PRIMARY KEY(comic_id,generation,request_id)) WITHOUT ROWID""")
     db.execute('''CREATE TABLE IF NOT EXISTS comic_covers(
         comic_id TEXT PRIMARY KEY REFERENCES comics(id), image BLOB NOT NULL)''')
+    # 新表与旧版两列的上传图表分离，切换内页只改引用，上传图仍可取回。
+    db.execute("""CREATE TABLE IF NOT EXISTS comic_cover_state(
+        comic_id TEXT PRIMARY KEY REFERENCES comics(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL, mode TEXT NOT NULL, previous TEXT NOT NULL, previous_image BLOB)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS comic_bookmark_halves(
+        mark_id TEXT PRIMARY KEY REFERENCES comic_bookmarks(id) ON DELETE CASCADE,
+        half TEXT NOT NULL CHECK(half IN ('left','right')))""")
+    if 'visit_half' not in {r[1] for r in db.execute('PRAGMA table_info(comic_chapters)')}:
+        db.execute("ALTER TABLE comic_chapters ADD COLUMN visit_half TEXT")
     # 旧版本按四列写入 comic_visits，图内位置随章节保存以兼容旧版重开和快照恢复。
     if 'visit_offset' not in {r[1] for r in db.execute('PRAGMA table_info(comic_chapters)')}:
         db.execute('ALTER TABLE comic_chapters ADD COLUMN visit_offset REAL NOT NULL DEFAULT 0')
@@ -70,7 +79,8 @@ def validate_comic_archive(db, files):
 
 
 def _bookmarks(db, key):
-    return [dict(r) for r in db.execute("""SELECT b.* FROM comic_bookmarks b
+    return [dict(r) for r in db.execute("""SELECT b.*,p.half FROM comic_bookmarks b
+        LEFT JOIN comic_bookmark_halves p ON p.mark_id=b.id
         JOIN comic_chapters c ON c.id=b.chapter_id WHERE c.comic_id=? ORDER BY c.position,b.page""", (key,))]
 
 
@@ -88,10 +98,65 @@ def _chapter(db, key, chapter_id, page):
     return row
 
 
+_COVER_COLUMNS = """
+    COALESCE(v.revision,'original') AS cover_revision,
+    COALESCE(v.mode,CASE WHEN u.comic_id IS NOT NULL THEN 'custom'
+                         WHEN c.cover_chapter IS NOT NULL THEN 'page' ELSE 'original' END) AS cover_source,
+    u.comic_id IS NOT NULL AS has_custom, c.cover_chapter IS NOT NULL AS has_cover_page,
+    v.comic_id IS NOT NULL AS cover_previous"""
+_COVER_JOINS = """ LEFT JOIN comic_cover_state v ON v.comic_id=c.id
+    LEFT JOIN comic_covers u ON u.comic_id=c.id """
+
+
+def _change_cover(db, key, body, custom):
+    """在一次书库事务中切换来源并记住上一步。绝不从请求接收旧图片、文件路径或任意卷序。"""
+    row = db.execute('SELECT c.cover_chapter,c.cover_page,' + _COVER_COLUMNS +
+                     ' FROM comics c ' + _COVER_JOINS + ' WHERE c.id=? AND c.trashed=0', (key,)).fetchone()
+    if not row:
+        raise ValueError('漫画已移入回收站或不存在')
+    if 'expected_cover_revision' in body and row['cover_revision'] != body['expected_cover_revision']:
+        raise ValueError('漫画封面已变化，请重新打开后再试')
+    before = dict(mode=row['cover_source'], chapter=row['cover_chapter'], page=row['cover_page'])
+    chapter, page = before['chapter'], before['page']
+    # 仅更换上传图时保存旧图字节。来回切换内页不拷贝图片。
+    mode = body.get('cover_action')
+    if custom is not None:
+        mode = 'custom'
+    elif 'cover_chapter' in body:
+        mode, chapter, page = 'page', body['cover_chapter'], body.get('cover_page', 0)
+    elif mode == 'restore':
+        saved = db.execute('SELECT previous,previous_image FROM comic_cover_state WHERE comic_id=?', (key,)).fetchone()
+        if not saved:
+            raise ValueError('没有可恢复的上一步封面')
+        prev = json.loads(saved[0])
+        mode, chapter, page, custom = prev['mode'], prev['chapter'], prev['page'], saved[1]
+    if mode == 'page':
+        entry = _chapter(db, key, chapter, page)
+        if not entry['downloaded'] and (entry['missing'] or json.loads(entry['locator']).get('revised')):
+            raise ValueError('原内页已撤下或页序改变，没有完整离线副本。已保留当前封面。')
+    elif mode == 'custom':
+        if not row['has_custom'] and custom is None:
+            raise ValueError('没有可恢复的上传图片')
+    elif mode != 'original':
+        raise ValueError('请选择有效的漫画封面来源')
+    old_image = None
+    if custom is not None:
+        existing = db.execute('SELECT image FROM comic_covers WHERE comic_id=?', (key,)).fetchone()
+        old_image = existing[0] if existing else None
+    if (mode, chapter, page) == (before['mode'], before['chapter'], before['page']) and (
+            custom is None or old_image == custom):
+        return
+    if custom is not None:
+        db.execute('INSERT OR REPLACE INTO comic_covers(comic_id,image) VALUES(?,?)', (key, custom))
+    db.execute('''INSERT OR REPLACE INTO comic_cover_state(comic_id,revision,mode,previous,previous_image)
+                  VALUES(?,?,?,?,?)''', (key, uid(), mode, dumps(before), old_image))
+    db.execute('UPDATE comics SET cover_chapter=?,cover_page=?,updated_at=? WHERE id=?', (chapter, page, now(), key))
+
+
 def _shelf(db, store):
     from .comic_network import merge_ratings
     # 封面和统计信息放在一次查询中，列表不传输图片和整部漫画的页面索引。
-    rows = db.execute("""SELECT c.id,c.title,c.author,c.category,c.group_name,c.tags,c.source,s.source_id,json_extract(s.item,'$.rating') AS rating,
+    rows = db.execute("SELECT " + _COVER_COLUMNS + """,c.id,c.title,c.author,c.category,c.group_name,c.tags,c.source,s.source_id,json_extract(s.item,'$.rating') AS rating,
         json_extract(s.item,'$.mode') AS mode,
         c.favorite,c.trashed,c.completed,c.status,c.last_read,c.created_at,c.updated_at,c.seconds,c.progress,
         COALESCE(SUM(NOT h.missing),0) AS count,COALESCE(SUM(h.is_read AND NOT h.missing),0) AS read_count,
@@ -100,7 +165,7 @@ def _shelf(db, store):
         MAX(CASE WHEN h.id=json_extract(c.progress,'$.chapter_id') THEN h.title END) AS current_title,
         MAX(CASE WHEN h.id=json_extract(c.progress,'$.chapter_id') THEN h.missing ELSE 0 END) AS current_missing,
         MAX(CASE WHEN c.source!='network' AND json_extract(h.locator,'$.kind')!=c.source THEN 1 ELSE 0 END) AS mixed_source
-        FROM comics c LEFT JOIN comic_subscriptions s ON s.comic_id=c.id
+        FROM comics c """ + _COVER_JOINS + """ LEFT JOIN comic_subscriptions s ON s.comic_id=c.id
         LEFT JOIN comic_chapters h ON c.id=h.comic_id GROUP BY c.id
         ORDER BY c.last_read DESC,c.created_at DESC""")
     items = merge_ratings(db,[dict(row) for row in rows])
@@ -146,6 +211,11 @@ def register_comics(app, store, backups):
         with store.transaction() as db:
             return _shelf(db, store)
 
+    @app.post('/api/comics/health')
+    def health(body: dict):
+        from .library_health import comic_health
+        return comic_health(store, body.get('id'), _generation(body))
+
     @app.get('/api/comics/detail/{key}')
     def detail(key: str):
         with store.transaction() as db:
@@ -154,6 +224,8 @@ def register_comics(app, store, backups):
                 raise ValueError('漫画已移入回收站或不存在')
             item = dict(row)
             item.pop('source_key')
+            item.update(dict(db.execute('SELECT ' + _COVER_COLUMNS + ' FROM comics c ' + _COVER_JOINS +
+                                        ' WHERE c.id=?', (key,)).fetchone()))
             if item['source'] == 'network':
                 from . import source_policy
                 sub = db.execute('''SELECT c.data,s.item FROM comic_subscriptions s
@@ -178,7 +250,7 @@ def register_comics(app, store, backups):
             if item['status'] == 'done' and any(not ch['missing'] and not ch['is_read'] for ch in item['chapters']):
                 item['status'] = 'reading'
             item['bookmarks'] = _bookmarks(db, key)
-            item['history'] = [dict(r) for r in db.execute("""SELECT v.*,h.visit_offset AS offset
+            item['history'] = [dict(r) for r in db.execute("""SELECT v.*,h.visit_offset AS offset,h.visit_half AS half
                 FROM comic_visits v JOIN comic_chapters h ON h.id=v.chapter_id AND h.comic_id=v.comic_id
                 WHERE v.comic_id=? ORDER BY v.last_read DESC""", (key,))]
             if item['source'] != 'network':
@@ -223,12 +295,21 @@ def register_comics(app, store, backups):
     def cover(key: str):
         with store.read() as db:
             require_display(db, key, cover=True)
-            custom = db.execute('SELECT image FROM comic_covers WHERE comic_id=?', (key,)).fetchone()
+            state = db.execute('SELECT ' + _COVER_COLUMNS + ' FROM comics c ' + _COVER_JOINS +
+                               ' WHERE c.id=?', (key,)).fetchone()
+            if not state:
+                raise ValueError('漫画已不存在')
+            mode = state['cover_source']
+            custom = (db.execute('SELECT image FROM comic_covers WHERE comic_id=?', (key,)).fetchone()
+                      if mode in (None, 'custom') else None)
             if custom:
                 return Response(custom[0], media_type='image/jpeg', headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
-            row = db.execute("""SELECT h.id,h.locator,c.cover_page,c.updated_at,h.fingerprint
+            row = db.execute("""SELECT h.id,h.locator,
+                CASE WHEN ? THEN c.cover_page ELSE 0 END, c.updated_at,h.fingerprint
                 FROM comics c JOIN comic_chapters h ON h.comic_id=c.id WHERE c.id=?
-                ORDER BY (c.cover_chapter=h.id AND (h.missing=0 OR h.downloaded=1)) DESC,h.missing,h.position LIMIT 1""", (key,)).fetchone()
+                AND (h.downloaded=1 OR (h.missing=0 AND NOT coalesce(json_extract(h.locator,'$.revised'),0)))
+                AND (? OR (h.id=c.cover_chapter AND c.cover_page BETWEEN 0 AND h.page_count-1))
+                ORDER BY h.missing,h.position LIMIT 1""", (mode == 'page', key, mode != 'page')).fetchone()
             if not row:
                 raise ValueError('尚无封面')
             identity = (store.directory, key, row[0], row[2], row[3], row[4], hashlib.sha256(row[1].encode()).digest())
@@ -325,7 +406,10 @@ def register_comics(app, store, backups):
         for field in ('favorite', 'trashed'):
             if field in body:
                 changes[field] = int(bool(body[field]))
-        with store.transaction(_generation(body) if 'cover_chapter' in body else body.get('generation')) as db:
+        cover_changes = sum((custom is not None, 'cover_chapter' in body, 'cover_action' in body))
+        if cover_changes > 1:
+            raise ValueError('请一次选择一种漫画封面来源')
+        with store.transaction(_generation(body) if cover_changes else body.get('generation')) as db:
             for key in set(ids):
                 for field in ('category', 'group_name'):
                     if field not in changes:
@@ -337,20 +421,13 @@ def register_comics(app, store, backups):
                         raise ValueError('漫画分类或分组名称不能超过 200 个字符')
                     if old and len(old[0] or '') > 200 and 'title' not in changes:
                         raise ValueError('原分类或分组超过 200 个字符，无法安全撤销。请先在漫画资料中修改名称，本次未移动。')
-                if 'cover_chapter' in body:
-                    _chapter(db, key, body['cover_chapter'], body.get('cover_page', 0))
-                    db.execute('DELETE FROM comic_covers WHERE comic_id=?', (key,))
-                    changes.update(cover_chapter=body['cover_chapter'], cover_page=body.get('cover_page', 0))
-                if custom:
-                    db.execute('INSERT OR REPLACE INTO comic_covers VALUES(?,?)', (key, custom))
-                    changes['updated_at'] = now()
+                if cover_changes:
+                    _change_cover(db, key, body, custom)
                 if 'status' in changes and changes['status'] != 'reading':
                     done = int(changes['status'] == 'done')
                     db.execute('UPDATE comic_chapters SET is_read=?,is_new=CASE WHEN ? THEN 0 ELSE is_new END WHERE comic_id=? AND missing=0',
                                (done, done, key))
                 if changes:
-                    if 'cover_chapter' in changes:
-                        changes['updated_at'] = now()
                     fields = ','.join(f'{k}=?' for k in changes)
                     if not db.execute(f'UPDATE comics SET {fields} WHERE id=?', (*changes.values(), key)).rowcount:
                         raise ValueError('漫画已不存在')
@@ -441,10 +518,12 @@ def register_comics(app, store, backups):
                 return {'ok': True}
             row = _chapter(db, key, chapter, index)
             position = dict(chapter_id=chapter, page=index, offset=max(0, min(1, float(body.get('offset', 0)))))
+            if body.get('half') in ('left', 'right'):
+                position['half'] = body['half']
             stamp = now()
             finished = body.get('finished') is True
-            db.execute('UPDATE comic_chapters SET is_new=0,is_read=MAX(is_read,?),visit_offset=? WHERE id=?',
-                       (int(finished), position['offset'], chapter))
+            db.execute('UPDATE comic_chapters SET is_new=0,is_read=MAX(is_read,?),visit_offset=?,visit_half=? WHERE id=?',
+                       (int(finished), position['offset'], position.get('half'), chapter))
             # 重读时保留逐话标记。只有新读完最后一话或补齐最后一条未读记录才自动完成。
             complete = finished and not row['missing'] and not db.execute("""SELECT 1 FROM comic_chapters WHERE comic_id=? AND missing=0
                 AND (is_read=0 OR (? AND position>?)) LIMIT 1""", (key, row['is_read'], row['position'])).fetchone()
@@ -456,6 +535,10 @@ def register_comics(app, store, backups):
             if not updated.rowcount:
                 raise ValueError('漫画已移入回收站或不存在，请重新打开漫画')
             db.execute('INSERT OR REPLACE INTO comic_visits VALUES(?,?,?,?)', (key, chapter, index, stamp))
+            seconds = max(0, int(body.get('seconds', 0)))
+            if seconds:
+                from .reading_journal import record_comic
+                record_comic(db, key, stamp, seconds, body.get('active_seconds'))
             db.execute('INSERT INTO comic_progress_receipts VALUES(?,?,?,?)', (key, generation, request_id, digest))
         return {'ok': True}
 
@@ -475,6 +558,15 @@ def register_comics(app, store, backups):
                 db.execute("""INSERT INTO comic_bookmarks VALUES(?,?,?,?,?,?) ON CONFLICT(chapter_id,page)
                     DO UPDATE SET offset=excluded.offset,note=excluded.note""",
                     (uid(), chapter, index, body.get('offset', 0), str(body.get('note', '')), now()))
+                # 旧客户端、笔记中心只改备注时原来的半页仍然有效。
+                if 'half' in body:
+                    mark_id = db.execute("SELECT id FROM comic_bookmarks WHERE chapter_id=? AND page=?",
+                                         (chapter, index)).fetchone()[0]
+                    if body['half'] in ('left', 'right'):
+                        db.execute("INSERT OR REPLACE INTO comic_bookmark_halves VALUES(?,?)",
+                                   (mark_id, body['half']))
+                    else:
+                        db.execute("DELETE FROM comic_bookmark_halves WHERE mark_id=?", (mark_id,))
             return {'bookmarks': _bookmarks(db, key)}
 
     @app.get('/api/comics/storage')

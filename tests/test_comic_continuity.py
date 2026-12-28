@@ -50,6 +50,48 @@ class ComicContinuityTests(unittest.TestCase):
     def detail(self):
         return self.client.get('/api/comics/detail/' + self.key).json()
 
+    def test_switching_to_an_inner_page_preserves_the_uploaded_cover_and_position(self):
+        chapter = self.load()
+        original = self.detail()
+        image = b64encode((self.folder / '001.png').read_bytes()).decode()
+        url = '/api/comics/cover/' + self.key
+        self.send('edit', ids=[self.key], custom_cover=image)
+        uploaded = self.client.get(url).content
+        stamp = self.detail()['cover_revision']
+        self.send('edit', ids=[self.key], cover_chapter=chapter, cover_page=1,
+                  expected_cover_revision=stamp)
+        page = self.client.get(url).content
+        self.assertNotEqual(uploaded, page)
+        self.assertTrue(self.detail()['has_custom'])
+        self.assertFalse(self.post('edit', ids=[self.key], cover_action='restore',
+                                   expected_cover_revision=stamp).is_success)
+        self.assertFalse(self.post('edit', ids=[self.key], cover_action='restore',
+                                   generation='old').is_success)
+        self.assertEqual(self.detail()['cover_source'], 'page')
+        revision = self.detail()['cover_revision']
+        self.send('edit', ids=[self.key], cover_chapter=chapter, cover_page=1)
+        self.assertEqual(self.detail()['cover_revision'], revision)
+        self.send('edit', ids=[self.key], cover_action='restore')
+        self.assertEqual(self.client.get(url).content, uploaded)
+        self.send('edit', ids=[self.key], cover_action='restore')
+        self.assertEqual(self.client.get(url).content, page)
+        self.send('edit', ids=[self.key], cover_action='custom')
+        self.assertEqual(self.client.get(url).content, uploaded)
+        self.assertTrue(self.detail()['has_cover_page'])
+        self.assertEqual(self.detail()['progress'], original['progress'])
+        self.assertEqual(self.detail()['history'], original['history'])
+
+    def test_failed_cover_restore_keeps_upload_when_old_page_is_missing(self):
+        chapter = self.load()
+        self.send('edit', ids=[self.key], cover_chapter=chapter, cover_page=1)
+        self.send('edit', ids=[self.key], custom_cover=b64encode((self.folder / '001.png').read_bytes()).decode())
+        stamp = self.detail()['cover_revision']
+        with self.store.transaction() as db:
+            db.execute('UPDATE comic_chapters SET missing=1 WHERE id=?', (chapter,))
+        self.assertFalse(self.post('edit', ids=[self.key], cover_action='restore').is_success)
+        self.assertEqual(self.detail()['cover_source'], 'custom')
+        self.assertEqual(self.detail()['cover_revision'], stamp)
+
     def test_same_progress_receipt_does_not_duplicate_time_or_rewind(self):
         first = self.load()
         self.folder = self.root / '第2话'
@@ -309,7 +351,7 @@ class NetworkContinuityTests(unittest.TestCase):
         self.assertEqual(api.post('/comics/downloads', id=self.key, chapters=[self.first])['count'],0)
         self.assertIsNone(self.network._claim_download())
         self.assertFalse(api.client.post('/api/comics/downloads/action', json=dict(
-            chapter_id=self.first,status='waiting')).is_success)
+            generation=api.generation,chapter_id=self.first,status='waiting')).is_success)
         api.requests.assert_not_called()
 
     def test_online_album_reordering_preserves_the_old_position_and_requires_a_fresh_selection(self):
@@ -424,18 +466,18 @@ class NetworkContinuityTests(unittest.TestCase):
         self.start()
         api = self.api
         api.post('/comics/downloads', id=self.key, chapters=[self.first])
-        api.post('/comics/downloads/action',chapter_id=self.first,status='paused')
+        api.save('/comics/downloads/action',chapter_id=self.first,status='paused')
         api.requests.reset_mock()
         for prefs in (dict(localOnly=True),dict(work=dict(rating='adult'))):
             self.prefs(**prefs)
-            result = api.client.post('/api/comics/downloads/action',json=dict(chapter_id=self.first,status='waiting'))
+            result = api.client.post('/api/comics/downloads/action',json=dict(generation=api.generation,chapter_id=self.first,status='waiting'))
             self.assertEqual(result.status_code, 400)
             task = api.get('/comics/downloads')[0]
             self.assertEqual(task['status'],'paused')
             self.assertFalse(task['can_retry'])
         self.prefs()
         self.assertTrue(api.get('/comics/downloads')[0]['can_retry'])
-        api.post('/comics/downloads/action',chapter_id=self.first,status='waiting')
+        api.save('/comics/downloads/action',chapter_id=self.first,status='waiting')
         self.assertEqual(api.get('/comics/downloads')[0]['status'],'waiting')
         api.requests.assert_not_called()
 
@@ -456,7 +498,7 @@ class NetworkContinuityTests(unittest.TestCase):
         api.requests.assert_not_called()
         self.assertIn('第 1 页',task['error'])
         self.assertIn('异常',api.get('/comics/storage/offline')['items'][0]['entries'][0]['reason'])
-        body = dict(chapter_id=self.first,status='waiting')
+        body = dict(generation=api.generation,chapter_id=self.first,status='waiting')
         self.assertEqual(api.client.post('/api/comics/downloads/action',json=body).status_code,400)
         # 模拟用户自行保留隔离样例。产品不移动、替换或删除异常文件。
         held = path.with_suffix('.retained')
@@ -496,7 +538,7 @@ class NetworkContinuityTests(unittest.TestCase):
             nonlocal received
             if url.endswith('/pb.png'):
                 received += 1
-                api.post('/comics/downloads/action',chapter_id=self.first,status='paused')
+                api.save('/comics/downloads/action',chapter_id=self.first,status='paused')
             return api.fetch(src,url,*args,**kwargs)
 
         api.requests.side_effect = pause_at_second
@@ -507,7 +549,13 @@ class NetworkContinuityTests(unittest.TestCase):
         self.assertEqual((row['done'],row['status']), (1,'paused'))
         saved = api.post('/backups')
         preview = api.post('/restore/preview',path=saved['path'])
+        prior = api.generation
         api.generation = api.save('/restore/commit',path=saved['path'],fingerprint=preview['fingerprint'])['generation']
+        for old_request in ({}, {'generation': prior}, {'generation': ''}):
+            for target in ({'chapter_id': self.first}, {'chapter_ids': [self.first]}):
+                stale = api.client.post('/api/comics/downloads/action', json={**old_request, **target, 'status': 'cancelled'})
+                self.assertEqual(stale.status_code, 400)
+                self.assertEqual(api.get('/comics/downloads')[0]['status'], 'paused')
         old = self.store.directory/'comic-downloads'/self.first/'0.page'
         self.assertEqual(old.read_bytes(),api.site['/pa.png'])
         api.site['/a'] = '<section><img src="/pb.png"><img src="/pa.png"></section>'
@@ -684,11 +732,11 @@ class NetworkContinuityTests(unittest.TestCase):
         self.start()
         api = self.api
         api.post('/comics/downloads',id=self.key,chapters=[self.first])
-        api.post('/comics/downloads/action',chapter_id=self.first,status='cancelled')
+        api.save('/comics/downloads/action',chapter_id=self.first,status='cancelled')
         api.save('/comics/sources/rules/change',ids=[self.sid],enabled=False)
         item = api.get('/comics/downloads')[0]
         self.assertFalse(item['can_retry'])
         self.assertFalse(api.client.post('/api/comics/downloads/action',json=dict(
-            chapter_id=self.first,status='waiting')).is_success)
+            generation=api.generation,chapter_id=self.first,status='waiting')).is_success)
         self.assertEqual(api.get('/comics/downloads')[0]['status'],'cancelled')
         self.assertEqual(self.detail()['favorite'],1)

@@ -3,6 +3,7 @@ import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {cycleDialogFocus} from '../shelf_layout'
 import {supportsComicUpdates} from '../comic_pages'
 import ResultPager from './ResultPager.vue'
+import DownloadLedger,{type Transfer} from './DownloadLedger.vue'
 import {canShow,coverMode,inPrivate,privacy,privacyVersion,type Rating} from '../privacy'
 import {BookOpen,ChevronDown,Download,FolderOpen,Pause,Play,RefreshCw,X} from 'lucide-vue-next'
 import {api,native} from '../api'
@@ -93,7 +94,7 @@ const volumeResults=computed(()=>volumes.value.filter(t=>!filter.value||t.status
 const available=computed(()=>props.comic?.chapters.filter((c:any)=>!c.downloaded&&!c.missing)||[])
 const tasksShown=computed(()=>tasks.value.filter(t=>!filter.value||t.status===filter.value))
 const free=ref<number|null>(null),used=ref(0)
-const collapsed=ref(new Set<string>()),latestFirst=ref(false),pollError=ref('')
+const latestFirst=ref(false),pollError=ref('')
 watch([filterResults,inPrivate,privacyVersion],()=>{
   chapterPages.value={};page.value=volumePage.value=1
   proofDialog.value?.close();proof.value=undefined
@@ -123,8 +124,8 @@ const groups=computed(()=>{
     const tasks=map.get(row.comic_id)||[]
     tasks.push(row);map.set(row.comic_id,tasks)
   }
-  return Array.from(map,([id,items])=>({id,items:items.sort((a,b)=>a.position-b.position),title:items[0].series,
-    complete:Math.max(0,(collection.value.get(id)?.downloads??0)-(collection.value.get(id)?.archived_downloads??0)),
+  return Array.from(map,([id,items])=>({id,items:items.sort((a,b)=>Number(b.status==='failed')-Number(a.status==='failed')||a.position-b.position),title:items[0].series,
+    complete:collection.value.has(id)?Math.max(0,(collection.value.get(id)?.downloads??0)-(collection.value.get(id)?.archived_downloads??0)):items.filter(t=>t.status==='done'&&!t.missing).length,
     archived:collection.value.get(id)?.archived_downloads||0,total:collection.value.get(id)?.count??items.length}))
 })
 const date=(s:string)=>s?new Date(s).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'尚未检查'
@@ -327,15 +328,27 @@ async function setDir(reset=false){
   location.value=dir.path;free.value=dir.free;used.value=dir.used
   message.value='新任务将写入所选目录，原有文件保持原位置。'
 }
-function action(t:any,status:string){run(async()=>{await get('downloads/action',{chapter_id:t.chapter_id,status});await poll()})}
-function batch(status:'pause'|'paused'|'failed'){
-  const keys=tasksShown.value.filter(t=>status==='pause'?['running','waiting'].includes(t.status):t.status===status&&t.can_retry!==0&&t.can_retry!==false).map(t=>t.chapter_id)
+function action(t:any,status:string){run(async()=>{await get('downloads/action',{chapter_id:t.chapter_id,status,generation:props.generation});await poll()})}
+function batch(status:'pause'|'paused'|'failed',bookId?:string){
+  if(status!=='pause'&&privacy.value.localOnly)return
+  const keys=tasksShown.value.filter(t=>!bookId||t.comic_id===bookId).filter(t=>status==='pause'?['running','waiting'].includes(t.status):t.status===status&&t.can_retry!==0&&t.can_retry!==false).map(t=>t.chapter_id)
   if(!keys.length)return
   run(async()=>{
-    await get('downloads/action',{chapter_ids:keys,status:status==='pause'?'paused':'waiting',from_status:status==='pause'?undefined:status})
+    await get('downloads/action',{generation:props.generation,chapter_ids:keys,status:status==='pause'?'paused':'waiting',from_status:status==='pause'?undefined:status})
     await poll()
   })
 }
+const groupPage=computed(()=>listPage(groups.value,page.value,pageSize.value))
+const transfers=computed<Transfer[]>(()=>groupPage.value.map(({id,items,title,complete,archived,total})=>{
+  const row=items[0],failed=items.filter(t=>t.status==='failed').length
+  const active=items.some(t=>['running','waiting'].includes(t.status))
+  const paused=items.some(t=>t.status==='paused')
+  const canResume=(status:string)=>items.some(t=>t.status===status&&t.can_retry!==0&&t.can_retry!==false)
+  return {id,book:{id,title,author:'',format:'漫画',source_id:row.source_id,rating:row.rating,source_name:row.source_name,cover_url:null},
+    done:complete,total,label:failed?failed+' 话失败':active?activity.value?.paused?'队列暂停':'正在下载':paused?'已暂停':complete===total&&total?'已完成':'下载明细',
+    warning:!!failed,pause:active,resume:canResume('paused'),retry:canResume('failed'),
+    note:[items.length+' 个任务',archived&&'撤下后保留 '+archived+' 话'].filter(Boolean).join(' · ')}
+}))
 function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==='all'||kind==='unread'&&!c.is_read||kind==='new'&&c.is_new).map((c:any)=>c.id)}
 </script>
 
@@ -459,14 +472,13 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
     <div v-if="tasksShown.length" class="cn-actions cn-batch">
       <small>当前结果 · {{groups.length}} 部，{{tasksShown.length}} 话</small>
       <button :disabled="busy||!tasksShown.some(t=>['waiting','running'].includes(t.status))" @click="batch('pause')">批量暂停</button>
-      <button :disabled="busy||!tasksShown.some(t=>t.status==='paused')" @click="batch('paused')">继续已暂停</button>
-      <button :disabled="busy||!tasksShown.some(t=>t.status==='failed')" @click="batch('failed')">重试失败任务</button>
+      <button :disabled="busy||privacy.localOnly||!tasksShown.some(t=>t.status==='paused'&&t.can_retry!==0&&t.can_retry!==false)" @click="batch('paused')">继续已暂停</button>
+      <button :disabled="busy||privacy.localOnly||!tasksShown.some(t=>t.status==='failed'&&t.can_retry!==0&&t.can_retry!==false)" @click="batch('failed')">重试失败任务</button>
     </div>
-    <section v-for="group in listPage(groups,page,pageSize)" :key="group.id" class="cn-group">
-      <button class="cn-summary" :aria-expanded="!collapsed.has(group.id)" @click="collapsed.has(group.id)?collapsed.delete(group.id):collapsed.add(group.id)">
-        <span><ChevronDown/>{{group.title}}</span><small>{{!group.total?'已无在线章节':group.complete===group.total?'全部已下载':'已下载 '+group.complete+' / '+group.total+' 话'}}<template v-if="group.archived"> · 撤下后保留 {{group.archived}} 话</template> · {{group.items.length}} 个任务</small>
-      </button>
-      <template v-if="!collapsed.has(group.id)">
+    <DownloadLedger v-if="groupPage.length" family="comic" :entries="transfers" :busy="busy||!!pollError"
+      @action="(id,action)=>batch(action==='retry'?'failed':action==='resume'?'paused':'pause',id)" @detail="emit('open',$event)" v-slot="{id}">
+     <template v-for="group in groupPage" :key="group.id">
+      <section v-if="group.id===id" class="cn-group">
     <article v-for="t in listPage(group.items,chapterPages[group.id]||1,24)" :key="t.chapter_id" class="cn-row">
       <div class="cn-title"><strong>{{t.title}}</strong>
         <small :class="{'cn-warning':t.status==='failed'}">{{activity?.paused&&t.status==='waiting'?'队列暂停':labels[t.status]}} · {{t.done}} / {{t.page_count}} 页 · {{size(t.size)}} {{t.speed?size(t.speed)+'/s':''}}</small>
@@ -481,8 +493,9 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
         <button v-if="t.status!=='cancelled'" :disabled="busy" @click="action(t,'cancelled')">取消</button></template>
     </article>
         <ResultPager v-if="group.items.length>24" :total="group.items.length" :size="24" :page="chapterPages[group.id]||1" label="分话明细" fixed @page="chapterPages[group.id]=$event"/>
-      </template>
-    </section>
+      </section>
+     </template>
+    </DownloadLedger>
     <ResultPager v-if="groups.length>12" :total="groups.length" :size="pageSize" :page="page" label="漫画任务分页" @page="turn" @size="pageSize=$event;turn(1)"/>
     <div v-if="loaded&&!pollError&&!tasksShown.length&&!volumeResults.length" class="ui blank">
       <Download aria-hidden="true"/>
@@ -630,11 +643,11 @@ dialog.cn-overlay::backdrop{background:rgb(0 0 0 / 28%)}
 .cn-actions+.cn-feedback{margin:12px 0}
 .cn-actions{gap:7px}
 .cn-batch{margin:8px 0 14px}
-.cn-group{margin:10px 0}
-.cn-group .cn-summary{width:100%;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;text-align:left;padding:10px 12px;background:var(--ui-surface);overflow-wrap:anywhere}
-.cn-summary span{display:flex;align-items:center;gap:6px;font-weight:600;min-width:0}
-.cn-summary[aria-expanded=false] svg{transform:rotate(-90deg)}
-.cn-group .cn-row{padding:12px 18px}
+.cn-group{min-width:0}
+.cn-group .cn-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:11px 0}
+.cn-group .cn-row>.cn-title{flex:1 1 142px;line-height:1.6}
+.cn-group .cn-row>button{padding:5px 8px;font-size:13px}
+.cn-group .cn-row strong{font-weight:500}
 .cn-actions button[aria-pressed="true"]{background:var(--ui-surface);color:var(--ui-accent);border-color:var(--ui-accent)}
 .cn-row{padding:15px 4px;border-bottom:1px solid var(--ui-line)}
 .cn-title{display:grid;gap:4px}

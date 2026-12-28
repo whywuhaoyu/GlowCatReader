@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
-import {ArrowLeft, ArrowLeftRight, ArrowUpDown, Shield, BookOpen, Cloud, Check, CheckSquare, ChevronLeft, ChevronRight, Crosshair, Download, FolderSearch, Heart, Pencil, RefreshCw, Search, Square, Trash2, X} from 'lucide-vue-next'
+import {Palette,ArrowLeft, ArrowLeftRight, ArrowUpDown, Shield, BookOpen, Cloud, Check, CheckSquare, ChevronLeft, ChevronRight, Crosshair, Download, FolderSearch, Heart, Pencil, RefreshCw, Search, Square, Trash2, X} from 'lucide-vue-next'
 import Cover from './Cover.vue'
+import {asComicCover,usePicture,savedChoice} from '../cover_design'
 import {coverMode} from '../privacy'
 import {api} from '../api'
 import {canReadPage,canReadChapter,chapterMatcher,chapterNotice,comicCompletion,comicPosition,type Chapter as ReaderChapter,type Comic} from '../comic_pages'
@@ -10,7 +11,7 @@ import ComicNetwork from './ComicNetwork.vue'
 
 type Chapter=ReaderChapter&{position:number;is_new:boolean;source:string}
 const props=defineProps<{comic:any;generation:string;compareFrom?:Comic;fromHome?:boolean;canRemove?:boolean}>()
-const emit=defineEmits<{back:[];original:[id:string];downloads:[];switchSource:[];privacy:[];read:[chapter?:string,page?:number,offset?:number];edit:[];remove:[];rescan:[];relink:[];refresh:[];notice:[text:string]}>()
+const emit=defineEmits<{workshop:[];back:[];original:[id:string];downloads:[];switchSource:[];privacy:[];read:[chapter?:string,page?:number,offset?:number,half?:'left'|'right'];edit:[];remove:[];rescan:[];relink:[];refresh:[];notice:[text:string]}>()
 const tabs=['章节目录','书签','阅读记录','文件信息']
 const chapterList=computed<Chapter[]>(()=>props.comic.chapters||[])
 // 来源保留的历史条目仍可查阅书签，但不计入现行目录、更新和完成进度。
@@ -48,7 +49,9 @@ const selecting=ref(false),selected=ref(new Set<string>()),busy=ref(false),cover
 const chapterSearch=ref<HTMLInputElement>(),backButton=ref<HTMLButtonElement>()
 const chaptersElement=ref<HTMLElement>(),coverDialog=ref<HTMLDialogElement>(),previewCover=ref(false)
 const coverReady=ref(false)
-const coverUrl=computed(()=>'/api/comics/cover/'+encodeURIComponent(props.comic.id)+'?v='+encodeURIComponent(props.comic.updated_at||''))
+const bound=computed(()=>asComicCover(props.comic,!coverError.value&&!props.comic.requires_relink))
+const originalPicture=computed(()=>usePicture(bound.value,savedChoice(bound.value)))
+const coverUrl=computed(()=>asComicCover(props.comic).cover_url!)
 const coverVisibility=computed(()=>coverMode(props.comic,'comic'))
 watch(coverVisibility,value=>{if(value!=='show')coverDialog.value?.close()})
 watch([coverUrl,coverVisibility,()=>props.comic.requires_relink],()=>{coverReady.value=coverError.value=false})
@@ -298,6 +301,7 @@ onMounted(()=>{
         <button v-if="offline" @click="emit('rescan')"><RefreshCw/>补充章节</button>
         <button v-if="hasLinks" @click="emit('relink')"><FolderSearch/>重新定位</button>
         <button v-if="!offline" :disabled="busy" title="保留原版本，选择另一图源" @click="emit('switchSource')"><ArrowLeftRight/>换源</button>
+        <button v-if="coverVisibility==='show'" :disabled="busy" aria-label="封面工坊" title="封面工坊" @click="emit('workshop')"><Palette/><span class="cd-tool-label">封面工坊</span></button>
         <button @click="emit('edit')"><Pencil/>编辑资料</button>
         <button :disabled="busy" title="本作的内容分级与隐私设置" aria-label="隐私设置" @click="emit('privacy')"><Shield/><span class="cd-tool-label">隐私</span></button>
         <button v-if="canRemove" class="cd-remove" :disabled="busy" aria-label="移出漫画" title="移入回收站，可恢复" @click="emit('remove')"><Trash2/>移出漫画</button>
@@ -306,13 +310,13 @@ onMounted(()=>{
     <div class="cd-content">
     <aside class="cd-hero" aria-label="作品与阅读进度">
       <div class="cd-dossier">
-        <button v-if="coverVisibility==='show'&&!coverError&&!comic.requires_relink" class="cd-cover"
+        <button v-if="coverVisibility==='show'&&originalPicture" class="cd-cover"
           :class="{'cd-waiting':!coverReady}" :aria-busy="!coverReady" :disabled="!coverReady"
           aria-label="预览封面" :title="coverReady?'放大封面':'正在读取原封面'" @click="previewCover=true;coverDialog?.showModal()">
           <Cover v-if="!coverReady" :book="{...comic,format:'漫画',cover_url:null}"/>
           <img :key="coverUrl" :src="coverUrl" :alt="comic.title+' 封面'" @load="coverReady=true" @error="coverError=true"/>
         </button>
-        <Cover v-else class="cd-cover" :book="{...comic,format:'漫画',cover_url:!coverError&&!comic.requires_relink?coverUrl:null}"/>
+        <Cover v-else class="cd-cover" :book="bound"/>
         <dialog ref="coverDialog" class="cd-cover-dialog" aria-label="漫画封面预览" @click.self="coverDialog?.close()" @close="previewCover=false">
           <img v-if="previewCover&&coverVisibility==='show'" :src="coverUrl" :alt="comic.title+' 封面'"/>
           <button @click="coverDialog?.close()">关闭预览</button>
@@ -462,11 +466,11 @@ onMounted(()=>{
     <div v-else-if="active==='书签'||active==='阅读记录'" class="cd-body">
       <div v-if="!(active==='书签'?comic.bookmarks:comic.history)?.length" class="cd-empty">还没有{{active}}</div>
       <button v-for="item in (active==='书签'?comic.bookmarks:comic.history)" :key="item.id||item.chapter_id" class="cd-record"
-        :disabled="!canReadPage(chapterIndex.get(item.chapter_id)?.chapter,item.page)" @click="emit('read',item.chapter_id,item.page,item.offset||0)">
+        :disabled="!canReadPage(chapterIndex.get(item.chapter_id)?.chapter,item.page)" @click="emit('read',item.chapter_id,item.page,item.offset||0,item.half)">
         <span>{{chapterIndex.get(item.chapter_id)?.chapter.title}} · 第 {{item.page+1}} 页
           <small v-if="chapterNotice(chapterIndex.get(item.chapter_id)?.chapter)" class="cd-archived">{{chapterNotice(chapterIndex.get(item.chapter_id)?.chapter)}}</small>
           <small v-if="item.note">{{item.note}}</small></span>
-        <small>{{item.offset?'图内 '+Math.round(item.offset*100)+'% · ':''}}{{date(item.created_at||item.last_read)}}</small><ChevronRight/>
+        <small>{{item.half==='left'?'左半页 · ':item.half==='right'?'右半页 · ':''}}{{item.offset?'图内 '+Math.round(item.offset*100)+'% · ':''}}{{date(item.created_at||item.last_read)}}</small><ChevronRight/>
       </button>
     </div>
     <div v-else class="cd-body cd-files">

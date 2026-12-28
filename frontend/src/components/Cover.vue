@@ -1,77 +1,32 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
-import {bindingFor,coverSeed,savedChoice,usePicture,type CoverBook,type CoverChoice,type Series} from '../cover_design'
+import {coastalPrint} from '../coastal_print'
+import {bindingFor,savedChoice,usePicture,type CoverBook,type CoverChoice,type Series} from '../cover_design'
+import {editionFor,editionArt} from '../edition_art'
 import CoverPrint from './CoverPrint.vue'
 import {coverMode} from '../privacy'
 const props=defineProps<{book:CoverBook;preview?:CoverChoice;mix?:Series[]}>()
 const visibility=computed(()=>coverMode(props.book,props.book.format==='漫画'?'comic':'novel'))
 const choice=computed(()=>props.preview??savedChoice(props.book))
 const design=computed(()=>bindingFor(props.book,choice.value,props.mix))
+const printed=computed(()=>visibility.value==='show'&&choice.value.edition&&choice.value.edition>1
+  ?editionArt(editionFor(props.book,choice.value)):'')
 const broken=ref(false)
-const picture=computed(()=>visibility.value!=='hide'&&usePicture(props.book,choice.value)?props.book.cover_url:null)
+const hasPhoto=computed(()=>choice.value.photo&&choice.value.insteadOf===props.book.cover_sha256&&visibility.value==='show')
+const picture=computed(()=>visibility.value!=='hide'&&(hasPhoto.value||usePicture(props.book,choice.value))?props.book.cover_url:null)
+const photoStyle=computed(()=>({
+  '--crop-x':(choice.value.focusX??50)+'%','--crop-y':(choice.value.focusY??50)+'%',
+  '--light':(choice.value.exposure??100)+'%','--zoom':(choice.value.zoom??100)/100,
+  '--tint':choice.value.ink||(choice.value.edition===7?'#fff3dc':'#f7f4ec'),
+  '--mount':choice.value.paper||(choice.value.edition===7?'#142c41':'#212724')
+}))
 watch(picture,()=>{broken.value=false})
 // 题名决定图案，署名与来源参与选色。同名书更容易分辨，排序、换页不改变封面。
 const title=computed(()=>design.value.title)
-const seed=computed(()=>coverSeed(title.value))
-const motifs=['beacon','plum','ridge','window','wave','woods','snow','moon','train','lotus','letter'] as const
-const kind=computed(()=>{
-  const t=title.value
-  if(/灯塔|港/.test(t))return 'beacon'
-  if(/列车|火车|车站|铁道/.test(t))return 'train'
-  if(/夜|月|星辰/.test(t))return 'moon'
-  if(/雪|霜|冰原/.test(t))return 'snow'
-  if(/冬|梅/.test(t))return 'plum'
-  if(/花|莲|荷塘/.test(t))return 'lotus'
-  if(/山河|山水|峰|岭/.test(t))return 'ridge'
-  if(/窗|小猫/.test(t))return 'window'
-  if(/笺|书信|邮|信札|来信/.test(t))return 'letter'
-  if(/江|水|潮|河|浪|海|帆|航/.test(t))return 'wave'
-  if(/林|树|秋/.test(t))return 'woods'
-  return motifs[seed.value%motifs.length]
-})
-// 纸、墨、套色、点色。同名书保留同一幅画，按署名和来源确定印色。
-const plates={
-  beacon:['#f2ead7','#142f2d','#567970','#eab676'],
-  wave:['#f8eed9','#793426','#c36646','#dfa56a'],
-  ridge:['#efe9d9','#233d37','#728a78','#af523b'],
-  moon:['#273b58','#faeacc','#7694ab','#0c1c31'],
-  woods:['#f5ead4','#263730','#966248','#df996b'],
-  letter:['#e9ecde','#234b41','#6e8e79','#b26140'],
-  snow:['#c6d3d8','#263e55','#718da0','#bf5d40'],
-  plum:['#f6d5a8','#462e27','#ad4431','#d6884b'],
-  lotus:['#e5e8dc','#294c40','#83997d','#b75f54'],
-  train:['#f2e7ce','#503230','#b87559','#cf5a3d'],
-  window:['#cbcfbc','#253f3c','#865443','#bf6545']
-}
-// 稀疏的线刻封面和字版穿插在插画之间。书架、首页与详情使用同一装帧，不影响原封面。
-const printSeed=computed(()=>coverSeed([props.book.author,props.book.source_name,props.book.format,props.book.format==='txt'||props.book.format==='epub'||props.book.format==='pdf'?props.book.sha256:'',choice.value.variant].filter(Boolean).join(' · '),seed.value))
-const jacket=computed(()=>{
-  if(kind.value==='beacon'&&title.value.length<=9&&!choice.value.variant)return 'light'
-  if(title.value.length>14)return ['framed','type','etched'][printSeed.value%3]
-  return ['etched','type','framed','illustrated','illustrated'][printSeed.value%5]
-})
-const stock=[
-  ['#205949','#fcf6e8','#d5e5cf','#efb38d'],['#f0ede4','#26362f','#798274','#a14833'],
-  ['#974631','#fff6dd','#ebc19e','#ffe6c0'],['#303432','#f6efde','#bfd1bb','#ec9d7f'],
-  ['#e7d1bd','#533528','#976044','#ac4c2f'],['#e2e8df','#203f38','#5c857b','#af4f34'],
-  ['#263d50','#f5ecd9','#b4cfdb','#e1a26f'],['#f8f5ef','#30362d','#888d7a','#ad4932']
-]
-// 灯塔线稿采用深色布面，保留海岸书房的松绿色主调。不同版本和来源仍能分开辨认。
-const beaconInks=[stock[6],stock[0],stock[3],stock[2],stock[5],stock[0],stock[4],stock[0]]
-const colors=computed(()=>{
-  if(choice.value.tone)return design.value.palette
-  if(jacket.value==='light')return beaconInks[(design.value.seed>>>15)%beaconInks.length]
-  if(jacket.value!=='illustrated')return stock[(printSeed.value>>>9)%stock.length]
-  const b=props.book
-  const tone=coverSeed([b.author,b.source_name].filter(Boolean).join(' · '),seed.value)
-  if(b.format==='txt'&&(tone>>>16)%4!==1)return plates[kind.value]
-  if(b.format==='web'&&(tone>>>16)%2===0)return plates[kind.value]
-  if(kind.value==='moon')return ['#28494c','#fff0cc','#8caa9e','#102b2d']
-  if(kind.value==='wave'&&b.format==='epub')return plates.wave
-  const variants={beacon:'ridge',wave:'letter',ridge:'beacon',train:'woods',woods:'train',
-    snow:'letter',plum:'train',lotus:'plum',letter:'snow',window:'lotus'} as const
-  return plates[variants[kind.value]]
-})
+const paper=computed(()=>coastalPrint(props.book,choice.value,design.value))
+const kind=computed(()=>paper.value.kind)
+const jacket=computed(()=>paper.value.jacket)
+const colors=computed(()=>paper.value.colors)
 const chars=computed(()=>[...title.value])
 const vertical=computed(()=>kind.value!=='woods'&&/^\p{Script=Han}{1,10}$/u.test(title.value))
 const columns=computed(()=>chars.value.length>5?2:1)
@@ -93,7 +48,13 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
         <path d="M-8-7v-7l5 4q3-1 6 0l5-4v7" opacity=".82"/>
       </g>
     </svg>
+    <span v-else-if="picture&&!broken&&hasPhoto" class="edition-photo" :class="'crop-'+((choice.print||0)%6)"
+      :data-edition="choice.edition" :style="photoStyle">
+      <span class="crop-window"><img loading="lazy" decoding="async" :src="picture" alt="" draggable="false" @error="broken=true"/></span>
+      <b>{{title}}</b><small>{{author}}</small><strong v-if="choice.edition===7&&choice.volume">{{choice.volume}}</strong>
+    </span>
     <img v-else-if="picture&&!broken" :key="picture" loading="lazy" decoding="async" :src="picture" alt="" draggable="false" @error="broken=true">
+    <span class="edition-front" v-else-if="printed" :data-edition="choice.edition" v-html="printed"/>
     <CoverPrint v-else-if="design.series!=='coast'" :design="design" :author="author"/>
     <svg v-else viewBox="0 0 172 248" preserveAspectRatio="xMidYMid slice" class="diagram"
       :style="{'--paper':colors[0],'--ink':colors[1],'--wash':colors[2],'--spot':colors[3]}">
@@ -266,6 +227,7 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
 </template>
 
 <style scoped>
+.ink-book-cover>.edition-front,.ink-book-cover>.edition-front :deep(svg.edition-drawing){display:block;width:100%;height:100%;overflow:hidden}
 .ink-book-cover {
   width:100%;aspect-ratio:172/248;display:block;flex:none;position:relative;overflow:hidden;
   border-radius:2px 4px 4px 2px;background:var(--ui-surface);box-shadow:0 1px 2px #17261d1a,1px 5px 12px #17261d15
@@ -277,7 +239,21 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
 .ink-book-cover>:is(svg,img){position:absolute;inset:0;width:100%;height:100%}
 /* 非标准封面保留书名与作者，空出的边缘沿用当前窗口的中性色。 */
 .ink-book-cover>img{pointer-events:none;object-fit:contain;background:var(--ui-surface)}
-.ink-book-cover.generated{container-type:inline-size}
+.ink-book-cover.generated,.ink-book-cover:has(.edition-photo){container-type:inline-size}
+.edition-photo,.crop-window,.edition-photo :is(b,small,strong){position:absolute;display:block;overflow:hidden;inset:0}
+.edition-photo{background:var(--mount);color:var(--tint);text-align:center;font-family:var(--ink-serif)}
+.ink-book-cover .crop-window img{display:block;object-fit:cover;object-position:var(--crop-x) var(--crop-y);width:100%;height:100%;transform-origin:var(--crop-x) var(--crop-y);transform:scale(var(--zoom));filter:brightness(var(--light))}
+.edition-photo :is(b,small,strong){text-overflow:ellipsis;white-space:nowrap;line-height:1.35;font-size:10cqw;inset:76% 0 0;padding:5% 6%;background:var(--mount);letter-spacing:.055em}
+.edition-photo small{font-size:5cqw;inset:90% 6% auto;padding:0}
+.edition-photo strong{font:800 14cqw/1.1 var(--font-ui);inset:4% auto auto 6%;background:#b63d24;color:white;padding:2% 4%}
+.crop-1 .crop-window{top:35%}.crop-1 b{top:8%;bottom:auto}.crop-1 small{top:24%}
+.crop-2 .crop-window{left:24%}.crop-2 b{inset:6% auto 6% 3%;padding:0;writing-mode:vertical-rl}.crop-2 small{inset:auto 0 0 auto;padding:3%}
+.crop-3 .crop-window{inset:5% 6% 24%}.crop-3 .crop-window:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 0 35%,var(--mount) 35% 37%,transparent 37% 73%,var(--mount) 73% 75%,transparent 75%)}
+.crop-4 .crop-window{inset:19% 14% 32%}.crop-4 b{font-size:8cqw;top:69%}.crop-4 small{top:83%}
+.crop-5 b{background:linear-gradient(transparent,#000c);color:white;inset:60% 0 0;padding-top:24%;font-size:13cqw}
+.crop-5 small{background:none;color:white}
+.edition-photo[data-edition="7"] b{font-family:var(--font-ui);font-weight:850}
+.edition-photo[data-edition="7"].crop-0 img{filter:grayscale(1) brightness(var(--light))}
 .ink-book-cover>.cover-hidden{
   color:var(--ui-muted);
   background:

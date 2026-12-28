@@ -13,6 +13,7 @@ import GroupEditor from './GroupEditor.vue'
 import SourceGroups from './SourceGroups.vue'
 import SourceFeeds from './SourceFeeds.vue'
 import SourceHealth from './SourceHealth.vue'
+import SourceRegister from './SourceRegister.vue'
 import RuleImport from './RuleImport.vue'
 import ComicNetwork from './ComicNetwork.vue'
 import ResultPager from './ResultPager.vue'
@@ -357,7 +358,7 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
     <div ref="top" class="center-controls">
       <header class="center-top">
         <button class="compact center-back" aria-label="返回上一页" title="返回上一页　Alt + ←" @click="emit('back')"><ArrowLeft/></button>
-        <h1 class="harbor-primary">来源中心</h1>
+        <h1 class="harbor-primary">来源中心<span v-if="listMode==='list'&&!noCatalog&&section!=='health'"> · 可用性与范围</span></h1>
         <div class="center-tools">
           <div v-if="section!=='feeds'" class="field-search"><Search/><input type="search" v-model="query" :placeholder="section==='groups'?'搜索组合':'搜索名称、域名或题材'" aria-label="搜索来源"></div>
           <button class="compact" aria-label="内容与隐私设置" title="内容与隐私设置" @click="emit('settings')"><Settings2/></button>
@@ -438,6 +439,8 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
           <button v-else-if="section==='health'&&phase!=='all'" @click="phase='all'">查看所有状态</button>
           <button v-else @click="switchTo('browse')">浏览全部</button>
         </div>
+        <SourceRegister v-else-if="listMode==='list'" :shown="shown" :locked="blocked" :runs="runs"
+          @inspect="inspect" @test="planTest([$event])" @toggle="change" @browse="browse"/>
         <div v-else class="source-items" :class="'source-'+listMode">
           <div v-if="listMode==='manage'" class="manage-header">
             <input type="checkbox" aria-label="全选当前页" :checked="pageSelection===shown.length" :indeterminate="!!pageSelection&&pageSelection<shown.length" @change="selectPage">
@@ -484,7 +487,6 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
               <button v-else class="link" @click="inspect(s)">查看详情<ArrowRight v-if="listMode==='grid'"/></button>
               <button v-if="listMode==='manage'" class="source-toggle tile-toggle" role="switch" :aria-checked="s.enabled" :disabled="blocked"
                 :aria-label="(s.enabled?'停用 ':'启用 ')+s.name" :title="s.enabled?'已启用，点击停用':'点击启用'" @click="change(s)"><span/></button>
-              <button v-else-if="listMode==='list'" class="source-toggle" :aria-pressed="s.enabled" :disabled="blocked" :aria-label="(s.enabled?'停用 ':'启用 ')+s.name" @click="change(s)"><Check v-if="s.enabled"/>{{s.enabled?'已启用':'启用'}}</button>
             </div>
           </article>
         </div>

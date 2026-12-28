@@ -5,6 +5,7 @@ from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 from io import BytesIO
 import json
+import os
 import shutil
 from pathlib import Path
 import threading
@@ -130,7 +131,9 @@ def has_album_position(db, key):
         UNION ALL SELECT 1 FROM comic_bookmarks WHERE chapter_id=?
         UNION ALL SELECT 1 FROM comics WHERE id=(SELECT comic_id FROM comic_chapters WHERE id=?)
           AND (json_extract(progress,'$.chapter_id')=? OR cover_chapter=?)
-        LIMIT 1""", (key,key,key,key,key)).fetchone() is not None
+        UNION ALL SELECT 1 FROM comic_cover_state WHERE comic_id=(SELECT comic_id FROM comic_chapters WHERE id=?)
+          AND json_extract(previous,'$.chapter')=?
+        LIMIT 1""", (key,key,key,key,key,key,key)).fetchone() is not None
 
 
 def _keep_previous_album(db, row, chapter):
@@ -257,24 +260,54 @@ def download_files(store):
     return files
 
 
-def archive_store(store, locator):
+class SharedLocation(ValueError):
+    """离线核验不可依赖网络共享或映射盘。"""
+
+
+def is_shared(path):
+    if path.drive.startswith('\\\\'):
+        return True
+    if path.drive and os.name == 'nt':
+        from ctypes import windll
+        return windll.kernel32.GetDriveTypeW(str(path.anchor)) == 4  # DRIVE_REMOTE
+    return False
+
+
+def archive_store(store, locator, *, local_only=False):
     path = Path(locator['path'])
     if (len(path.parts)!=3 or path.parts[0]!='comic-downloads' or path.stem!='archive'
             or path.suffix not in net.ARCHIVES or str(UUID(path.parts[1])) != path.parts[1]):
         raise ValueError('漫画下载地址无效')
+    shared = False
     for directory in _locations(store)[1]:
+        if local_only and is_shared(directory):
+            shared = True
+            continue
         file = directory / path
         if file.resolve() == file and file.is_file():
             return SimpleNamespace(directory=directory)
+    if shared:
+        raise SharedLocation()
     raise ValueError('离线文件缺失，请重新获取')
 
 
-def safe_path(store, chapter_id):
+def safe_path(store, chapter_id, *, local_only=False):
     if str(UUID(chapter_id)) != chapter_id:
         raise ValueError('章节标识无效')
     paths = _locations(store)[1]
-    root = next((folder/'comic-downloads' for folder in paths if (folder/'comic-downloads'/chapter_id).is_dir()),
-                paths[0]/'comic-downloads')
+    root = None
+    shared = False
+    for parent in paths:
+        if local_only and is_shared(parent):
+            shared = True
+            continue
+        if (parent/'comic-downloads'/chapter_id).is_dir():
+            root = parent/'comic-downloads'
+            break
+    if root is None:
+        if shared:
+            raise SharedLocation()
+        root = paths[0]/'comic-downloads'
     folder = root / chapter_id
     if root.resolve() != root or folder.resolve() != folder:
         raise ValueError('下载目录不允许链接到其他位置')
@@ -1429,7 +1462,10 @@ def register_network(app, store):
             if expected not in allowed:
                 raise ValueError('下载状态已变化，请刷新后重试')
             allowed = (expected,)
-        with store.transaction() as db:
+        generation = data.get('generation')
+        if not isinstance(generation, str) or not generation:
+            raise ValueError('请刷新当前书库后操作下载任务')
+        with store.transaction(generation) as db:
             marks = ','.join('?' for _ in allowed)
             if status=='waiting':
                 for key in set(keys):

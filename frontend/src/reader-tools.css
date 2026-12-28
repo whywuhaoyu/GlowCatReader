@@ -181,3 +181,8 @@
 @media (prefers-reduced-motion:reduce) {
   .book-reader :is(.book-resting-title,.book-margin-tools button,.book-resting-position,.book-resting-next) { transition:none; }
 }
+
+.book-reader .book-resting-title span{display:none}
+.book-reader .book-resting-title b{padding-left:0;margin-left:0;border:0;font-size:calc(19px * var(--font-scale,1))}
+.book-reader .book-margin-tools button{font-weight:450;font-size:calc(15px * var(--font-scale,1))}
+@media(max-width:970px){.book-reader .book-margin-tools button{font-size:calc(13px * var(--font-scale,1))}}

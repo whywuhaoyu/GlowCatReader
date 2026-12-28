@@ -46,7 +46,9 @@ def _unreferenced_assets(db, files):
     # documents 本身也是资料入口。保留回收站、写作修订、共享文档及同目录的预览资源。
     documents = {path for path, in db.execute('SELECT path FROM documents')}
     folders = {str(PurePosixPath(path).parent) for path in documents}
-    covers = {path for path, in db.execute("SELECT json_extract(data,'$.cover.path') FROM books")}
+    covers = {path for pair in db.execute(
+        "SELECT json_extract(data,'$.cover.path'),json_extract(data,'$.cover_previous.path') FROM books")
+        for path in pair if path}
     skipped = []
     for path in files:
         if not path.startswith('assets/') or path in documents or path in covers:

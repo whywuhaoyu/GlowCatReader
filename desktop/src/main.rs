@@ -401,6 +401,29 @@ fn open_web_link(url: String) -> Result<(), String> {
 
 // 用户选择导出位置；独占创建文件，重复导出另存编号，不覆盖已有笔记。
 #[tauri::command]
+async fn save_excerpt_image(png: Vec<u8>) -> Result<bool, String> {
+    if png.len() > 12 * 1024 * 1024 || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("摘录卡片不是有效的 PNG 图片或尺寸过大".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(mut path) = rfd::FileDialog::new()
+            .set_title("保存摘录卡片")
+            .add_filter("PNG 图片", &["png"])
+            .set_file_name("光猫阅读-摘录卡.png")
+            .save_file() else {
+                return Ok(false);
+            };
+        path.set_extension("png");
+        local_files::publish_export(&path, |file| {
+            file.write_all(&png)?;
+            file.sync_all()
+        }).map(|_| true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn save_markdown_export(
     filename: String,
     body: String,
@@ -535,7 +558,7 @@ fn main() {
     let app=tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app,_,_|{if let Some(w)=app.get_webview_window("main"){let _=w.unminimize();let _=w.show();let _=w.set_focus();}}))
         .manage(control.clone())
-        .invoke_handler(tauri::generate_handler![pick_file,pick_book_files,pick_book_folder,pick_book_cover,pick_font_file,list_system_fonts,open_web_link,platforms::platform_tab,open_data,storage_info,open_storage_location,save_markdown_export,finish_exit,mark_ready,set_window_palette,pick_comics])
+        .invoke_handler(tauri::generate_handler![pick_file,pick_book_files,pick_book_folder,pick_book_cover,pick_font_file,list_system_fonts,open_web_link,platforms::platform_tab,open_data,storage_info,open_storage_location,save_markdown_export,save_excerpt_image,finish_exit,mark_ready,set_window_palette,pick_comics])
         .setup(move |app|{
             let control=setup_control.clone();
             app.add_capability(include_str!("startup-capability.json"))?;

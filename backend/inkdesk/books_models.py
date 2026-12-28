@@ -12,6 +12,49 @@ class BookIds(Write):
     book_ids: list[str] = Field(min_length=1, max_length=2000)
 
 
+class IndexScope(Write):
+    book_ids: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(min_length=1, max_length=20000)
+
+
+class IndexBuild(IndexScope):
+    rebuild: bool = False
+
+
+class IndexQuery(IndexScope):
+    query: str = Field(min_length=1, max_length=500)
+
+
+class IndexControl(Write):
+    action: Literal['status', 'pause', 'resume', 'cancel', 'clear']
+
+
+class JournalEntry(Write):
+    action: Literal['reread', 'review']
+    entry_id: str = Field(min_length=1, max_length=100)
+    updated_at: str = Field(max_length=100)
+
+
+class Almanac(Write):
+    book_ids: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(default_factory=list, max_length=20000)
+    comic_ids: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(default_factory=list, max_length=20000)
+
+
+class Notebook(Write):
+    kind: Literal['bookmark', 'annotation'] | None = None
+    book_ids: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(default_factory=list, max_length=20000)
+    comic_ids: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(default_factory=list, max_length=20000)
+    query: str = Field(default='', max_length=500)
+    start: int = Field(default=0, ge=0)
+    size: int = Field(default=100, ge=1, le=200)
+
+
+class NoteSelection(Write):
+    book_ids: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(min_length=1, max_length=5000)
+    start: int = Field(default=0, ge=0)
+    size: int = Field(default=40, ge=1, le=100)
+    query: str = Field(default='', max_length=500)
+
+
 class Scan(Contract):
     paths: list[str] = Field(min_length=1, max_length=100)
     max_depth: int = Field(default=1, ge=0, le=10)
@@ -112,11 +155,11 @@ class State(Write):
     zoom: float = Field(default=1, ge=0.25, le=4, allow_inf_nan=False)
     scroll: float = Field(default=0, ge=0, allow_inf_nan=False)
     duration_seconds: int = Field(default=0, ge=0, le=60)
+    # 仅传本次确认的活跃秒，用于离线重放及跨本机零点的日统计，不保存逐秒记录。
+    active_seconds: list[Annotated[int, Field(strict=True, ge=0, le=253402214399)]] | None = Field(default=None, max_length=60)
 
 
 class LocalState(State):
-    # 仅传本次确认的活跃秒，用于离线重放及跨本机零点的日统计，不保存逐秒记录。
-    active_seconds: list[Annotated[int, Field(strict=True, ge=0, le=253402214399)]] | None = Field(default=None, max_length=60)
     # 旧版待确认请求没有基准版本，只允许识别已有回执或由读者核对。
     base_revision: int | None = Field(default=None, ge=0, strict=True)
     # 已绘制 PDF 纸面上的横向中心、纵向起点。旧进度按 scroll 像素恢复。
@@ -170,6 +213,10 @@ class PdfAnchorEdit(Write):
 
 class Font(Write):
     path: str = Field(min_length=1, max_length=32767)
+
+
+class RestoreCover(Write):
+    expected_cover_sha256: str | None = Field(pattern='^[0-9a-f]{64}$')
 
 
 class Cover(Write):

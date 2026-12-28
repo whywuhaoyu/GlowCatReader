@@ -8,8 +8,8 @@ import {entryMap,health} from '../source_center'
 import {type Mode,type Hit,type Card} from '../discovery'
 import {chapterCount,itemId,shelved,sourceFacts,workCover,type Work} from '../discovery_results'
 
-const props=defineProps<{card:Card;mode:Mode;family:Family;library:Map<string,Work>;busy?:boolean;random?:boolean;canIgnore?:boolean;compare?:boolean;switching?:boolean;single?:boolean;picked?:boolean;canRotate?:boolean}>()
-const emit=defineEmits<{detail:[row:Hit];later:[row:Hit];read:[id:string];compare:[];author:[name:string];genre:[name:string];ignore:[row:Hit];another:[]}>()
+const props=defineProps<{card:Card;mode:Mode;inspect?:boolean;highlighted?:boolean;family:Family;library:Map<string,Work>;busy?:boolean;random?:boolean;canIgnore?:boolean;compare?:boolean;switching?:boolean;single?:boolean;picked?:boolean;canRotate?:boolean}>()
+const emit=defineEmits<{select:[row:Hit];detail:[row:Hit];later:[row:Hit];read:[id:string];compare:[];author:[name:string];genre:[name:string];ignore:[row:Hit];another:[]}>()
 const row=computed(()=>props.card.main)
 const comic=props.family==='comic'
 const id=computed(()=>itemId(row.value))
@@ -29,10 +29,10 @@ function open(){menu.value=false;emit('detail',row.value)}
 function focusOut(e:FocusEvent){if(!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node))menu.value=false}
 </script>
 <template>
-  <article class="find-work" :data-layout="mode" :aria-label="row.title" @focusout="focusOut" @keydown.esc="menu=false">
-    <button v-if="mode!=='compact'" class="find-cover" :aria-label="'查看《'+row.title+'》'" :title="details" @click="open">
+  <article class="find-work" :data-layout="mode" :class="{'find-highlighted':highlighted}" :aria-label="row.title" @focusout="focusOut" @keydown.esc="menu=false">
+    <button v-if="mode!=='compact'" class="find-cover" :aria-label="'查看《'+row.title+'》'" :title="details" :aria-pressed="inspect?!!highlighted:undefined" @click="inspect?emit('select',row):open()" @dblclick="inspect&&open()" @keydown.enter.prevent="open">
       <Cover :book="cover"/>
-      <span v-if="label&&mode!=='covers'" class="find-label">{{label}}</span>
+      <span v-if="!inspect&&label&&mode!=='covers'" class="find-label">{{label}}</span>
     </button>
     <div class="find-info">
       <button class="find-title" :title="row.title" @click="open">{{row.title}}</button>

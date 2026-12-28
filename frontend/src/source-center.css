@@ -106,10 +106,9 @@
 .source-row-actions button svg{width:15px;height:15px}
 .source-row-actions button.source-toggle{border:1px solid var(--ui-line);min-width:72px;color:var(--ui-accent)}
 .source-row-actions button.source-toggle[aria-pressed=true]{background:var(--chosen);border-color:transparent;gap:4px}
-.source-list .source-item,.source-manage .source-item{
+.source-manage .source-item{
   padding:14px 0;border-top:1px solid var(--ui-line);grid-template-columns:43px minmax(0,1.5fr) minmax(95px,1fr) minmax(95px,.7fr) auto
 }
-.source-list .source-item:has(.source-check){grid-template-columns:18px 43px minmax(0,1.5fr) minmax(100px,1fr) minmax(95px,.7fr) auto}
 .source-items:not(.source-grid) .source-info{align-self:center;display:grid;justify-content:start}
 .source-center .catalog-summary.batching{min-height:43px;padding:6px 12px;margin:4px 0 9px;background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:4px}
 .catalog-summary.batching label,.catalog-summary .shift-hint{margin-right:auto}
@@ -181,8 +180,6 @@
 :root[data-density=compact] .source-items:not(.source-grid) .source-item{padding-block:6px}
 @container source-width (max-width:930px){
   .source-items:not(.source-grid) .source-item .source-info{display:none}
-  .source-list .source-item{grid-template-columns:43px minmax(0,1.2fr) minmax(80px,.6fr) auto}
-  .source-list .source-item:has(.source-check){grid-template-columns:18px 43px minmax(0,1fr) minmax(85px,.5fr) auto}
   .source-manage{--columns:17px minmax(0,1.6fr) minmax(0,.85fr) minmax(0,1fr) minmax(143px,1.4fr)}
   .source-manage .col-family,.source-manage .col-language{display:none}
   .catalog-summary .shift-hint{display:none}
@@ -191,7 +188,7 @@
   .source-grid{grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr))}
   .source-manage .manage-header{display:none}
   .source-manage .source-item .col-access{grid-column:2}
-  .source-list .source-item,.source-list .source-item:has(.source-check),.source-manage .source-item{grid-template-columns:auto minmax(0,1fr);row-gap:7px}
+  .source-manage .source-item{grid-template-columns:auto minmax(0,1fr);row-gap:7px}
   .source-items:not(.source-grid) .source-item:has(.source-check) .source-symbol{display:none}
   .source-items:not(.source-grid) .source-state{grid-column:2}
   .source-items:not(.source-grid) .source-row-actions{grid-column:2;justify-self:start;flex-wrap:wrap}
@@ -214,3 +211,12 @@
 .catalog-summary .health-phases{margin-left:auto;display:flex;gap:2px}
 .catalog-summary .health-phases button{min-height:27px;padding:3px 9px;font-size:calc(13px * var(--font-scale))}
 .center-status progress{width:clamp(70px,17vw,260px);height:6px;accent-color:var(--ui-accent)}
+
+.source-center .center-top h1 span{font:500 clamp(15px,1.27vw,20px)/1.4 var(--font-ui)}
+.source-center:has(.register) .center-controls{padding-top:clamp(9px,1.8vh,20px)}
+.source-center:has(.register) .center-top{margin-bottom:2px}
+.source-center:has(.register) .center-options{padding-block:8px 3px}
+.source-center:has(.register) .catalog-summary{padding:3px 0 5px}
+@media(max-width:980px){
+ .source-center .center-top h1 span{display:none}
+}

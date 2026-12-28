@@ -101,7 +101,7 @@
 
 /* 两侧栏保留各自滚动位置，宽窗收起时不占版芯。 */
 .writing-columns{
-  --library:clamp(214px,17.5vw,238px);--notes:clamp(288px,22vw,372px);
+  --library:clamp(202px,18vw,280px);--notes:clamp(260px,22vw,366px);
   flex:1;min-height:0;min-width:0;display:grid;position:relative;overflow:hidden;
   grid-template-columns:var(--library) minmax(0,1fr) var(--notes)
 }
@@ -215,7 +215,7 @@
   display:block;width:100%;height:100%;min-height:0;resize:none;overflow-y:auto;overscroll-behavior:contain;
   /* 章末输入时留一行余量。按完整行高分配可见空间，避免顶部残留上一行的笔画。 */
   height:round(down,100%,1lh);border:0;border-radius:0;box-shadow:none;padding:0 8px 1lh 0;outline:none;
-  background:transparent;font:20px/38px var(--ink-serif);letter-spacing:.02em;line-break:strict;tab-size:2;
+  background:transparent;font:var(--writing-size,20px)/1.86 var(--ink-serif);letter-spacing:.02em;line-break:strict;tab-size:2;
   text-rendering:optimizeLegibility;white-space:pre-wrap;overflow-wrap:break-word;caret-color:var(--ui-accent);
   text-indent:0 /* 保留原文段首空白，避免只缩进整章第一行。 */
 }
@@ -256,8 +256,8 @@
 .ink-reference .writing-person>p:first-of-type{color:var(--ui-ink)}
 .writing-person .writing-context{margin-top:12px;padding-top:8px}
 .writing-review .ink-reference-tabs{
-  display:flex;align-items:center;justify-content:space-between;gap:12px;
-  min-height:51px;padding:0 20px;border-bottom:1px solid var(--ui-line);flex:none
+  display:flex;align-items:center;justify-content:space-between;gap:4px;
+  min-height:51px;padding:0 12px;border-bottom:1px solid var(--ui-line);flex:none
 }
 .writing-review .ink-reference-tabs button{
   height:51px;padding:0 5px;box-shadow:none;border:0;border-bottom:2px solid transparent;
@@ -346,7 +346,6 @@
   .writing-title-row #writing-chapter-title{font-size:26px}
   .writing-title-row small{font-size:12px;gap:7px}
   .writing-title-row small::before{width:12px}
-  .writing-manuscript textarea{font-size:20px;line-height:38px}
 }
 @container manuscript (max-width:410px){
   .writing-studio .writing-find input{flex-basis:100%}
@@ -437,3 +436,28 @@
 .writing-dialog .preparation-choice{display:flex;flex-direction:row;align-items:center;gap:8px;width:fit-content;max-width:100%;cursor:pointer;text-align:left}
 .writing-dialog .preparation-choice input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ui-accent)}
 .writing-profile .preparation-undo{flex-wrap:wrap;gap:8px;margin-bottom:12px}
+
+.writing-studio .writing-top{padding:7px clamp(12px,1.7vw,30px);gap:15px}
+.writing-studio .writing-typebar{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 15px;border-bottom:1px solid var(--ui-line);font-variant-numeric:tabular-nums}
+.writing-typebar span{min-width:22px;text-align:center}
+.writing-studio .writing-typebar button{background:none;border:0;min-height:31px;padding:4px 11px}
+.writing-studio .writing-typebar button:is([aria-pressed=true],:enabled:hover){background:var(--chosen);color:var(--ui-accent)}
+.writing-manuscript[data-font=sans] textarea{font-family:var(--font-ui)}
+.writing-manuscript[data-font=kai] textarea{font-family:KaiTi,STKaiti,var(--ink-serif)}
+.writing-studio .writing-notes{display:flex;flex-direction:column;flex:1;padding:clamp(18px,3vh,36px) 22px 0;scrollbar-width:thin}
+.writing-studio .writing-notes>*{flex:none}
+.writing-notes h2{font:600 20px/1.45 var(--ink-serif)}
+.writing-notes section{padding:14px 0 12px}
+.writing-notes section p{font:400 clamp(15px,1.18vw,19px)/1.75 var(--ink-serif)}
+.writing-notes section header{margin:0;color:var(--ui-muted)}
+.writing-notes .writing-cast{display:flex;flex-wrap:wrap;gap:7px}
+.writing-notes .writing-cast button{border:1px solid var(--ui-line);font-size:13px;min-height:30px;border-radius:20px;padding:4px 9px;background:none}
+.writing-notes .writing-cast button:hover{background:var(--ui-hover)}
+.writing-review:has(.writing-notes){background:color-mix(in srgb,var(--ui-accent) 7%,var(--ui-page))}
+.writing-review button.writing-reference-link{align-self:flex-start;min-height:35px;padding:5px 0;background:none;color:var(--ui-accent);box-shadow:none;border:none}
+.writing-notes svg.writing-coast{width:calc(100% + 44px);height:auto;stroke-width:.85;pointer-events:none;display:block;opacity:.72;color:var(--ui-muted);margin:auto -22px 0}
+.writing-title-row:has(.writing-inline-actions .primary:disabled){border-bottom-color:transparent}
+@container(max-width:1060px){
+ .writing-top .writing-tools button span{display:none}
+ .writing-top .writing-tools button{width:36px;justify-content:center}
+}

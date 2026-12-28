@@ -27,7 +27,7 @@ from .books_routes import register_routes as register_book_routes
 
 
 def _local_app(lifespan=None):
-    app = FastAPI(title='光猫阅读本机接口', version='0.2.6', lifespan=lifespan)
+    app = FastAPI(title='光猫阅读本机接口', version='0.2.7', lifespan=lifespan)
     app.state.shutdown = threading.Event()
     app.state.recovering = False
 
@@ -84,7 +84,7 @@ def _local_app(lifespan=None):
 
     @app.get('/api/health', response_model=r.Health)
     def health():
-        return {'app': 'InkDesk', 'version': '0.2.6', 'pid': os.getpid()}
+        return {'app': 'InkDesk', 'version': '0.2.7', 'pid': os.getpid()}
 
     return app
 
@@ -126,6 +126,7 @@ def create_app(root=None, frontend=None):
         online.start()
         yield
         phone.stop()
+        books.index.close()
         online.shutdown()
         comic_network.shutdown()
         ai.stop()
@@ -189,6 +190,14 @@ def create_app(root=None, frontend=None):
                     row = db.execute('SELECT CAST(value AS BLOB) FROM user_preferences WHERE key=?', (key,)).fetchone()
                     if row and read_privacy(row[0]) is None:
                         raise ValueError('书库隐私偏好损坏，请重新加载后核对或重设。')
+                elif key in {'inkdesk.cover.design', 'inkdesk.study.v1', 'inkdesk.desk.v1',
+                             'inkdesk.catalogue.v1', 'inkdesk.notebook.v1'}:
+                    row = db.execute('SELECT CAST(value AS BLOB) FROM user_preferences WHERE key=?', (key,)).fetchone()
+                    if row:
+                        try:
+                            json.loads(row[0])
+                        except (ValueError, TypeError, RecursionError):
+                            raise ValueError('书库偏好无法读取，已保留原记录。') from None
                 if value is None:
                     db.execute('DELETE FROM user_preferences WHERE key=?', (key,))
                 else:

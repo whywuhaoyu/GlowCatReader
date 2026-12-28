@@ -7,13 +7,13 @@
 **在 Windows 上读书、追漫画，也写自己的故事。**
 
 [![Windows CI](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml/badge.svg)](https://github.com/whywuhaoyu/GlowCatReader/actions/workflows/ci.yml)
-[![正式版 v0.2.6](https://img.shields.io/badge/Release-v0.2.6-246354?style=flat-square)](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.6)
+[![正式版 v0.2.7](https://img.shields.io/badge/Release-v0.2.7-246354?style=flat-square)](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.7)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-396794?style=flat-square)](#安装与升级)
 [![MIT 许可](https://img.shields.io/badge/License-MIT-815f36?style=flat-square)](LICENSE)
 
-**[下载安装版](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.6/GlowCatReader-v0.2.6-windows-x64-setup.exe)**　·　**[下载便携版](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.6/GlowCatReader-v0.2.6-windows-x64.zip)**　·　[安装与升级](#安装与升级)
+**[下载安装版](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.7/GlowCatReader-v0.2.7-windows-x64-setup.exe)**　·　**[下载便携版](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.7/GlowCatReader-v0.2.7-windows-x64.zip)**　·　[安装与升级](#安装与升级)
 
-[使用指南](docs/使用说明.md) · [来源速查](docs/内置来源速查.md) · [全部文档](docs/README.md) · [新版变化](docs/releases/v0.2.6.md)
+[使用指南](docs/使用说明.md) · [来源速查](docs/内置来源速查.md) · [全部文档](docs/README.md) · [新版变化](docs/releases/v0.2.7.md)
 
 ![光猫阅读最近页，继续读《雾港来信》第七章，回看最近读过的书和漫画](docs/assets/v024/recent.png)
 
@@ -49,7 +49,7 @@
 
 ### 书名能搜到，能不能直接读或离线看？
 
-v0.2.6 有 **85 个作品来源**，另列 **236 个官网入口**。点来源名称可看到检索范围、阅读方式和离线条件。
+v0.2.7 有 **85 个作品来源**，另列 **236 个官网入口**。点来源名称可看到检索范围、阅读方式和离线条件。
 
 | 类型 | 怎么找 | 在哪里读 | 离线能力 |
 | --- | --- | --- | --- |
@@ -72,15 +72,15 @@ v0.2.6 有 **85 个作品来源**，另列 **236 个官网入口**。点来源�
 
 ## 让书架看起来像自己的
 
-在「书架」或「漫画」点[仿真书架](docs/使用说明.md#仿真书架)。沿着**胡桃书墙**的书脊找书，在**白橡展台**看整排封面，或到**海上夜航**左右拖动选书。按 **Ctrl + F** 可在当前书架查找，读完返回时仍会选中原书。
+在「书架」或「漫画」顶部点[书房](docs/使用说明.md#仿真书架)，可以选海岸人文书房、经典私人藏书馆或现代独立艺术书店。布局、七间书房和七套配色可以自由搭配，小说与漫画分别记忆。方向键选书，空格抽出，回车开读。按 **Ctrl + F** 在当前架上查找。
 
 记得封面就用宫格或纯封面，核对长书名、作者和进度时切到列表或表格。同一本书可以加入多个分组。按 **Ctrl + K** 搜索藏书，也可从书架找回书签、摘录和笔记。
 
-| 我的书架 | 封面工坊 |
+| 平面书架示例（v0.2.4） | 经典装帧示例（v0.2.4） |
 | :---: | :---: |
 | [![同一书架里的十二本虚构图书与各自进度](docs/assets/v024/shelf.png)](docs/assets/v024/shelf.png) | [![为雾港来信挑选装帧系列和颜色](docs/assets/v024/workshop.png)](docs/assets/v024/workshop.png) |
 
-缺少封面时，光猫会用书名、作者和卷号排出书封。30 个装帧系列可以设为默认，也可以只为一本书[比较六款设计](docs/使用说明.md#调整无封面书籍)。已有图片可以保留，批量选款前会提示哪些书受影响。
+缺少封面时，光猫会用书名、作者和卷号排出书封。八类装帧保留了原有的 30 个经典系列。可以[比较候选封面](docs/使用说明.md#调整无封面书籍)、展开书衣、预览上架效果，再决定是否保存。批量换装会保留图片、单独选款和锁定的封面。
 
 ## 从读到写
 
@@ -102,22 +102,22 @@ v0.2.6 有 **85 个作品来源**，另列 **236 个官网入口**。点来源�
 
 | 选择 | 首次使用 | 升级 |
 | --- | --- | --- |
-| [安装版 EXE](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.6/GlowCatReader-v0.2.6-windows-x64-setup.exe) | 运行安装程序，从开始菜单打开「光猫阅读」 | 先备份并退出旧版。核对原安装目录，原位更新会保留 `inkdesk.env` |
-| [便携版 ZIP](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.6/GlowCatReader-v0.2.6-windows-x64.zip) | 完整解压，保留 `backend` 和 `third-party`，运行 `GlowCatReader.exe` | 解压到新目录。使用自定义数据路径时，首次启动前复制原有 `inkdesk.env` |
+| [安装版 EXE](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.7/GlowCatReader-v0.2.7-windows-x64-setup.exe) | 运行安装程序，从开始菜单打开「光猫阅读」 | 先备份并退出旧版。核对原安装目录，原位更新会保留 `inkdesk.env` |
+| [便携版 ZIP](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.7/GlowCatReader-v0.2.7-windows-x64.zip) | 完整解压，保留 `backend` 和 `third-party`，运行 `GlowCatReader.exe` | 解压到新目录。使用自定义数据路径时，首次启动前复制原有 `inkdesk.env` |
 
 **升级前**，在「设置 → 数据与备份」创建备份。引用原位置的漫画请另存原件，或勾选「备份中也包含引用原位置的漫画」。安装包和便携包默认都使用本机书库，避免同时打开同一份数据。
 
 <details>
 <summary>核对下载文件和版本</summary>
 
-当前 Windows 包未签名。从 [v0.2.6 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.6) 下载程序和 [SHA256SUMS.txt](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.6/GlowCatReader-v0.2.6-SHA256SUMS.txt)。在下载目录打开 PowerShell，运行与你下载的文件对应的一行，对照校验文件中同名文件的 SHA-256。
+当前 Windows 包未签名。从 [v0.2.7 发布页](https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.7) 下载程序和 [SHA256SUMS.txt](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.7/GlowCatReader-v0.2.7-SHA256SUMS.txt)。在下载目录打开 PowerShell，运行与你下载的文件对应的一行，对照校验文件中同名文件的 SHA-256。
 
 ```powershell
-Get-FileHash .\GlowCatReader-v0.2.6-windows-x64-setup.exe -Algorithm SHA256
-Get-FileHash .\GlowCatReader-v0.2.6-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\GlowCatReader-v0.2.7-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\GlowCatReader-v0.2.7-windows-x64.zip -Algorithm SHA256
 ```
 
-启动后在「设置 → 关于」查看版本号。逐个安装文件的摘要见[发行清单](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.6/GlowCatReader-v0.2.6-manifest.json)。
+启动后在「设置 → 关于」查看版本号。逐个安装文件的摘要见[发行清单](https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.7/GlowCatReader-v0.2.7-manifest.json)。
 
 </details>
 

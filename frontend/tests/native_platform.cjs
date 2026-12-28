@@ -100,6 +100,7 @@ async function run() {
   await rejectBrokenEdges(app,options)
   await app.mouse.move(480,250)
   await app.mouse.move(480,5)
+  record('切换夜间排版并核对书页阴影')
   await click('排版')
   await click('黑夜')
   const night = {...options,theme:'黑夜'}
@@ -110,9 +111,10 @@ async function run() {
   await checkPageEdge(app,{...night,shadow:true})
   await shadow.uncheck()
   await checkPageEdge(app,night)
+  record('关闭排版并从阅读页返回书房')
   await click('收起排版')
   await app.mouse.move(480,5)
-  await click('返回书架')
+  await click('返回书房')
   await click('发现',app.locator('.folio-masthead'))
   const nav = app.getByRole('navigation',{name:'内容发现'})
   await click('发现小说',nav)
@@ -223,6 +225,8 @@ async function run() {
   }
   record('回到书架后搜索并核对唯一可见的样书')
   await click('书架',app.locator('.folio-masthead'))
+  await click('视图')
+  await click('切换宫格')
   await app.getByLabel('搜索书架',{exact:true}).fill('雾港来信')
   const cards=app.locator('.books-grid [data-book],.shelf-list [data-book]')
   await waitFor(async()=>await cards.count()===1 && await cards.first().isVisible() && (await cards.first().innerText()).includes('雾港来信'))

@@ -6,6 +6,7 @@ import type { ReaderTheme } from '../reader_themes'
 import AppSelect from './AppSelect.vue'
 
 const props=defineProps<{
+  temporarySize:boolean
   settings:ReaderSettings
   scope:'global'|'book'
   busy:boolean
@@ -17,6 +18,7 @@ const props=defineProps<{
   capacity?:number
 }>()
 const emit=defineEmits<{
+  enlarge:[]
   close:[]
   scope:[scope:'book'|'global']
   adjust:[change:Partial<ReaderSettings>]
@@ -45,7 +47,12 @@ function changeScope(scope:'book'|'global'){
   emit('scope',scope)
 }
 
-const lineHeights=[1.5,1.6,1.7,1.9,2.2]
+const formats=[
+ {name:'小说',values:{fontSize:24,lineHeight:1.8,width:880,fontWeight:500,paragraphSpacing:.2,indent:true}},
+ {name:'精读',values:{fontSize:20,lineHeight:1.7,width:700,fontWeight:500,paragraphSpacing:.4,indent:true}},
+ {name:'大字',values:{fontSize:30,lineHeight:1.7,width:880,fontWeight:600,paragraphSpacing:.3,indent:true}},
+] as const
+const lineHeights=[1.5,1.6,1.7,1.8,1.9,2.2]
 const spacings=[{id:'compact',label:'紧凑'},{id:'standard',label:'标准'},{id:'wide',label:'宽松'}] as const
 const weights=[{id:400,label:'常规'},{id:500,label:'中等'},{id:600,label:'半粗'},{id:700,label:'粗体'}] as const
 const panel=ref<HTMLElement>(),body=ref<HTMLElement>()
@@ -148,6 +155,14 @@ watch(()=>props.busy,async busy=>{
           <div class="books-segments" role="group" aria-label="应用范围">
             <button :class="{active:scope==='global'}" :aria-pressed="scope==='global'" @click="changeScope('global')">全部书籍</button>
             <button :class="{active:scope==='book'}" :aria-pressed="scope==='book'" @click="changeScope('book')">仅本书</button>
+          </div>
+        </section>
+        <section class="reader-compose">
+          <div class="book-setting-label"><label>排版预设</label>
+            <button @click="emit('enlarge')" :aria-pressed="temporarySize" title="仅在本次打开时有效" aria-keyshortcuts="F9">{{temporarySize?'恢复字号':'临时放大'}} · F9</button>
+          </div>
+          <div class="books-segments" role="group" aria-label="排版预设">
+            <button v-for="f in formats" :key="f.name" :aria-pressed="Object.entries(f.values).every(([k,v])=>settings[k as keyof ReaderSettings]===v)" @click="emit('adjust',{...f.values,style:'custom'})">{{f.name}}</button>
           </div>
         </section>
         <section class="reader-themes">

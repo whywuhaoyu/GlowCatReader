@@ -266,7 +266,7 @@ async function test() {
     const createdBackup = (await api('/backups')).find(item => !item.preservation)
     assert(createdBackup && createdBackup.label.includes('无原位置引用'))
     await favorites([a])
-    await click('书架')
+    await page.locator('.pref-return').click()
     await toggle(a, true)
     await toggle(b)
     await dataPanel()

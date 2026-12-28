@@ -23,6 +23,8 @@ export const privacy=ref(initial())
 export const shield=ref(false)
 // 沉浸阅读不中断会话，临时遮挡的时间单独排除。
 export const curtainOpen=ref(false)
+// 会话开关不写入书库或设备。切换书库后恢复常规模式。
+export const quietReading=ref(false)
 export const inPrivate=ref(false)
 export const privateSearch=ref(false)
 export const privacyVersion=ref(0)

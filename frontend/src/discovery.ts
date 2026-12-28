@@ -7,9 +7,9 @@ import {defaults,readTaste,type Taste} from './interests'
 import {saveLibraryPreference} from './preferences_sync'
 import {friendlyError,type NovelResult} from './online'
 import {defaultScope,entryMap,recordUse,resolveScope,visibleEntries,type DiscoverEntry,type Entry,type Scope} from './source_center'
-import {privacy,privateSearch,workRating,workPolicy,permitted,type VisibleWork,type Family,type Purpose} from './privacy'
+import {canShow,quietReading,privacy,privateSearch,workRating,workPolicy,permitted,type VisibleWork,type Family,type Purpose} from './privacy'
 
-export const modes={large:'大封面',grid:'标准宫格',list:'标准列表',compact:'紧凑列表',covers:'纯封面'}
+export const modes={folio:'封面与详情',large:'大封面',grid:'标准宫格',dense:'紧凑宫格',list:'标准列表',compact:'紧凑列表',covers:'纯封面'}
 export type Mode=keyof typeof modes
 export const sizes=[12,24,36,48,60]
 export interface Hit extends NovelResult{
@@ -24,7 +24,7 @@ type Display=Record<Family,View>&{favorites:Record<string,string>;ignored:string
 export const emptyFilters=()=>({author:'',genre:'',language:'',status:'',source:'',local:'',length:'',region:'',kind:'',excludeRead:false})
 type History={family:Family;word:string;restricted:boolean}
 export const history=ref<History[]>([])
-const preferences=(family:Family):View=>({...defaults(family),mode:'grid',size:24,columns:0,aggregate:true,hideStore:false,hideTopics:false,hidePick:false})
+const preferences=(family:Family):View=>({...defaults(family),mode:'folio',size:24,columns:0,aggregate:true,hideStore:false,hideTopics:false,hidePick:false})
 const display=():Display=>({novel:preferences('novel'),comic:preferences('comic'),favorites:{},ignored:[]})
 export const views=ref<Display>(display())
 const prefKey='inkdesk.discovery'
@@ -96,7 +96,7 @@ export function protectHistory(family:Family,check:(word:string)=>string){
   pruneHistory(item=>item.family!==family||!check(item.word)||(item.restricted&&check(item.word)==='restricted'&&privacy.value.history))
 }
 function remember(family:Family,word:string,restricted:boolean){
-  if(!word||/https?:\/\/|[?&]\w+=/i.test(word)||privateSearch.value||!privacy.value.saveHistory||restricted&&!privacy.value.history)return
+  if(quietReading.value||!word||/https?:\/\/|[?&]\w+=/i.test(word)||privateSearch.value||!privacy.value.saveHistory||restricted&&!privacy.value.history)return
   const next=[{family,word,restricted},...history.value.filter(h=>h.word!==word||h.family!==family)].slice(0,32)
   saveLibraryPreference(historyKey,next)
   history.value=next
@@ -131,12 +131,12 @@ export function newSession(family:Family){
   const labels=computed(()=>sourceLabels([],visibleEntries.value.filter(s=>s.family===family&&!s.platform)))
   const data=reactive({
     family,word:'',submitted:'',topic:'',scope:defaultScope(),purpose:'discovery' as Purpose,filter:emptyFilters(),
-    order:'arrival',page:1,scroll:0,anchor:'',expanded:'',sub:'browse' as 'browse'|'browseShop'|'random'|'official',
+    order:'arrival',page:1,scroll:0,anchor:'',preview:'',expanded:'',sub:'browse' as 'browse'|'browseShop'|'random'|'official',
     matches:shallowRef<Hit[]>([]),deferred:shallowRef<Hit[]>([]),status:{} as Record<string,Cursor>,
     scopeKeys:[] as string[],pending:[] as string[],remaining:[] as string[],category:'',folderPage:1,folder:[] as Folder[],
     noTrace:false,confidential:false,volumes:false,pool:'online',running:false,searched:false,interrupted:false,warning:'',frozen:false,randomKeys:[] as string[]
   })
-  type Position=Pick<typeof data,'filter'|'order'|'page'|'scroll'|'anchor'|'randomKeys'|'pool'>
+  type Position=Pick<typeof data,'filter'|'order'|'page'|'scroll'|'anchor'|'preview'|'randomKeys'|'pool'>
   const positions=new Map<typeof data.sub,Position>()
   const parents:{state:typeof data;positions:typeof positions;restricted:boolean;hidden:boolean}[]=[]
   const entered=new WeakSet<DiscoverEntry>()
@@ -160,9 +160,9 @@ export function newSession(family:Family){
     }
   }
   function switchTab(tab:typeof data.sub){
-    const {filter,order,page,scroll,anchor,randomKeys,pool}=data
-    positions.set(data.sub,{filter,order,page,scroll,anchor,randomKeys,pool})
-    Object.assign(data,positions.get(tab)||{filter:emptyFilters(),order:'arrival',page:1,scroll:0,anchor:'',randomKeys:[],pool:'online'},{sub:tab})
+    const {filter,order,page,scroll,anchor,preview,randomKeys,pool}=data
+    positions.set(data.sub,{filter,order,page,scroll,anchor,preview,randomKeys,pool})
+    Object.assign(data,positions.get(tab)||{filter:emptyFilters(),order:'arrival',page:1,scroll:0,anchor:'',preview:'',randomKeys:[],pool:'online'},{sub:tab})
   }
   const seen=new Set<string>()
   let version=0,controller:AbortController|undefined
@@ -232,7 +232,7 @@ export function newSession(family:Family){
     seen.clear()
     positions.clear()
     Object.assign(data,{matches:[],deferred:[],status:{},scopeKeys:[],remaining:[],topic:'',submitted:'',filter:emptyFilters(),
-      noTrace:false,confidential:false,searched:false,interrupted:false,page:1,scroll:0,anchor:'',expanded:'',warning:'',frozen:false,randomKeys:[]})
+      noTrace:false,confidential:false,searched:false,interrupted:false,page:1,scroll:0,anchor:'',preview:'',expanded:'',warning:'',frozen:false,randomKeys:[]})
   }
   function reveal(){
     data.matches=[...data.matches,...data.deferred]
@@ -320,7 +320,7 @@ export function newSession(family:Family){
     // 用户选择的来源（包括待继续的批次）全部成功后，才知道混合内容的分级。
     if(pendingHistory&&!data.remaining.length&&data.scopeKeys.every(k=>data.status[k]?.page&&!data.status[k]?.error)){
       pendingHistory=false
-      if(!data.noTrace&&!privateSearch.value&&!hidden){
+      if(!quietReading.value&&!data.noTrace&&!privateSearch.value&&!hidden){
         try{
           remember(family,data.submitted,restricted)
           if(!restricted)recordUse(data.scopeKeys.slice(0,24))
@@ -347,7 +347,7 @@ export function newSession(family:Family){
   async function start(sources:Entry[],purpose:Purpose,automatic=false,policy=''){
     const inherited=data.folder.length>0&&data.noTrace
     reset(data.folder.length>0)
-    data.noTrace=inherited||privateSearch.value||purpose==='private'
+    data.noTrace=inherited||quietReading.value||privateSearch.value||purpose==='private'
     data.purpose=purpose
     data.submitted=data.word.trim().slice(0,160)
     data.searched=true
@@ -376,6 +376,13 @@ export function newSession(family:Family){
   return {data,consume,bindShelf,start,stop,reset,switchTab,queued,remote,more,nextRemote,retry,reveal,reconcile,currentKeys,enterFolder,up}
 }
 export const sessions={novel:newSession('novel'),comic:newSession('comic')}
+// 只接受当前页面确实使用的可见范围，不能凭其他页面的权限把隐藏作品带入普通书架。
+export function fromReadingSection(row:VisibleWork,family:Family,section:string){
+  if(section==='updates'||section==='downloads')return canShow(row,family,'notice')
+  if(section!=='discover')return false
+  const {sub,pool}=sessions[family].data
+  return (sub==='random'||sub==='browseShop'&&pool!=='online'&&pool!=='later')&&canShow(row,family,'random')
+}
 export function clearSessions(){
   for(const family of ['novel','comic'] as const){
     const session=sessions[family]

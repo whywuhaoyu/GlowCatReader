@@ -1,8 +1,9 @@
 /** 装帧只记系列、套色与单书选择。书名、封面图片和原书均沿用书库自己的记录。 */
 import {shallowRef} from 'vue'
+import type {Comic} from './comic_pages'
 import type {Book} from './book_types'
 import type {VisibleWork} from './privacy'
-import {bookSeries} from './book_series'
+import {seriesFor} from './catalogue'
 import {flushPreferences,saveLibraryPreference} from './preferences_sync'
 
 export type CoverBook = VisibleWork & Pick<Book,'title'|'author'|'source_name'|'cover_url'> &
@@ -72,8 +73,19 @@ const printRun:Record<Series,Tone[]>={
   speech:['ochre','jade','blue','rose','bronze'],
   reel:['soot','stone','blue','ochre','jade'],
 }
-export type CoverChoice = {series?:Series;tone?:Tone;variant?:number;insteadOf?:string}
-type CoverDesign = {favorites:Series[];books:Record<string,CoverChoice>}
+export type CoverChoice = {
+  series?:Series;tone?:Tone;variant?:number;insteadOf?:string
+  edition?:number;print?:number;volume?:number;imprint?:string;thickness?:number
+  locked?:boolean;photo?:boolean;zoom?:number;focusX?:number;focusY?:number;exposure?:number
+  font?:'song'|'hei'|'kai';authorFont?:'song'|'hei'|'kai';scale?:number;tracking?:number
+  paper?:string;ink?:string;material?:'cloth'|'paper'|'hide';frame?:boolean
+  belt?:string;memo?:string;ribbon?:boolean;spine?:string
+}
+export type CoverTemplate={name:string;choice:CoverChoice}
+export type WorkshopBook=CoverBook&{id:string;cover_previous?:boolean;has_custom?:boolean;has_cover_page?:boolean;
+  cover_source?:'page'|'original'|'custom';cover_revision?:string}
+type CoverDesign = {favorites:Series[];books:Record<string,CoverChoice>;templates?:CoverTemplate[];
+  recent?:CoverChoice[];previous?:Record<string,CoverChoice|null>;batchIds?:string[]}
 const key='inkdesk.cover.design'
 const defaultDesign=():CoverDesign=>({favorites:[],books:{}})
 export const coverDesign=shallowRef<CoverDesign>(defaultDesign())
@@ -87,48 +99,123 @@ export function hydrateCoverDesign(){
     if(!raw)return
     const item=JSON.parse(raw)
     if(!Array.isArray(item?.favorites)||!item.favorites.every((series:unknown)=>allSeries.includes(series as Series))||
-      !item.books||typeof item.books!=='object'||Array.isArray(item.books)||!Object.values(item.books).every(validChoice)){
+      !item.books||typeof item.books!=='object'||Array.isArray(item.books)||!Object.values(item.books).every(validChoice)||
+      item.templates!==undefined&&!validTemplates(item.templates)||
+      item.previous!==undefined&&(!item.previous||typeof item.previous!=='object'||Array.isArray(item.previous)||
+        !Object.values(item.previous).every(c=>c===null||validChoice(c)))||
+      item.batchIds!==undefined&&(!Array.isArray(item.batchIds)||!item.batchIds.every((id:unknown)=>typeof id==='string'&&Object.hasOwn(item.previous||{},id)))||
+      item.recent!==undefined&&(!Array.isArray(item.recent)||!item.recent.every(validChoice))){
       throw Error()
     }
     coverDesign.value=item
   }catch{coverProblem.value='封面偏好无法读取。已保留原记录，请重新打开书库后再试。'}
 }
-function validChoice(value:unknown):value is CoverChoice{
-  if(!value||typeof value!=='object'||Array.isArray(value))return false
-  const choice=value as CoverChoice
-  return (choice.series===undefined||allSeries.includes(choice.series))&&
-    (choice.tone===undefined||allTones.includes(choice.tone))&&
-    (choice.variant===undefined||Number.isSafeInteger(choice.variant)&&choice.variant>=0)&&
-    (choice.insteadOf===undefined||typeof choice.insteadOf==='string'&&/^[a-f0-9]{64}$/.test(choice.insteadOf))
+const optionalRange=(n:unknown,low:number,high:number)=>n===undefined||typeof n==='number'&&Number.isInteger(n)&&n>=low&&n<=high
+const shortText=(s:unknown,limit:number)=>s===undefined||typeof s==='string'&&s.length<=limit
+const choiceFields=new Set('series tone variant insteadOf edition print volume imprint thickness locked photo zoom focusX focusY exposure font authorFont scale tracking paper ink material frame belt memo ribbon spine'.split(' '))
+export function validChoice(value:unknown):value is CoverChoice{
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!choiceFields.has(k)))return false
+  const c=value as CoverChoice
+  return (c.series===undefined||allSeries.includes(c.series))&&(c.tone===undefined||allTones.includes(c.tone))&&
+    optionalRange(c.variant,0,Number.MAX_SAFE_INTEGER)&&optionalRange(c.edition,1,8)&&
+    optionalRange(c.print,0,c.edition===4?6:5)&&optionalRange(c.volume,1,9999)&&optionalRange(c.thickness,10,46)&&
+    shortText(c.imprint,24)&&shortText(c.belt,28)&&shortText(c.memo,72)&&shortText(c.spine,28)&&
+    [c.locked,c.photo,c.frame,c.ribbon].every(x=>x===undefined||typeof x==='boolean')&&
+    optionalRange(c.zoom,100,300)&&optionalRange(c.focusX,0,100)&&optionalRange(c.focusY,0,100)&&
+    optionalRange(c.exposure,45,165)&&optionalRange(c.scale,70,125)&&optionalRange(c.tracking,0,8)&&
+    [c.font,c.authorFont].every(f=>f===undefined||['song','hei','kai'].includes(f))&&
+    (c.material===undefined||['cloth','paper','hide'].includes(c.material))&&
+    [c.paper,c.ink].every(color=>color===undefined||typeof color==='string'&&/^#[a-f0-9]{6}$/i.test(color))&&
+    (c.insteadOf===undefined||typeof c.insteadOf==='string'&&/^(?:[0-9a-f]{64}|comic:(?:original|[\da-f-]{36}))$/.test(c.insteadOf))
+}
+function validTemplates(list:unknown):list is CoverTemplate[]{
+  return Array.isArray(list)&&list.length<=60&&list.every(row=>typeof row?.name==='string'&&row.name.trim()&&
+    row.name.length<=36&&validChoice(row.choice))&&new Set(list.map(t=>t.name)).size===list.length
 }
 
-/** 只在读者确认后提交，整批共用一次偏好写入。同步中断时保留本机副本和全局重试入口。 */
-export async function commitCovers(change:{favorites:Series[]}|{items:Book[];choice:(book:Book)=>CoverChoice}){
+/** 旧版单书键原样沿用，漫画在独立命名空间记录。模板绝不包含样本身份、卷数、图片引用和私人题字。 */
+export function coverKey(book:CoverBook){
+  return book.id?(book.format==='漫画'?'comic:'+book.id:book.id):''
+}
+export function asComicCover(comic:Comic,available=true):WorkshopBook{
+  const revision=comic.cover_revision||'original'
+  return {...comic,format:'漫画',cover_url:available?'/api/comics/cover/'+encodeURIComponent(comic.id)+'?v='+encodeURIComponent(revision+'-'+comic.updated_at):null,
+    cover_sha256:'comic:'+revision}
+}
+export function styleOnly(input:CoverChoice):CoverChoice{
+  const {locked,insteadOf,volume,imprint,memo,belt,spine,photo,focusX,focusY,zoom,exposure,...style}=input
+  return JSON.parse(JSON.stringify(style))
+}
+export function hasDesign(book:CoverBook){
+  return Object.hasOwn(coverDesign.value.books,coverKey(book))
+}
+export function savedChoice(book:CoverBook):CoverChoice{
+  return hasDesign(book)?coverDesign.value.books[coverKey(book)]:{}
+}
+export function usePicture(book:CoverBook,choice:CoverChoice){
+  return !!book.cover_url&&(!book.cover_sha256||choice.insteadOf!==book.cover_sha256)
+}
+export function changedCover(book:CoverBook){
+  return !!book.cover_sha256&&!!savedChoice(book).insteadOf&&savedChoice(book).insteadOf!==book.cover_sha256
+}
+type Change={favorites:Series[]}|{templates:CoverTemplate[]}|{items:WorkshopBook[];choice?:(book:WorkshopBook)=>CoverChoice;undo?:boolean;batch?:boolean;image?:boolean}
+export async function commitCovers(change:Change){
   if(coverProblem.value)throw new Error(coverProblem.value)
   const next={...coverDesign.value}
   if('favorites' in change)next.favorites=[...new Set(change.favorites)]
-  else{
+  else if('templates' in change){
+    if(!validTemplates(change.templates))throw Error('模板名称重复、样式无效或超过了 60 个模板。')
+    next.templates=change.templates
+  }else{
+    const previous:Record<string,CoverChoice|null>=Object.create(null)
     next.books={...next.books}
+    let style:CoverChoice|undefined
     for(const book of change.items){
-      const choice=change.choice(book)
-      if(choice.series||choice.tone||choice.variant||choice.insteadOf)next.books[book.id]=choice
-      else delete next.books[book.id]
+      const id=coverKey(book)
+      if(!id||['constructor','prototype','__proto__'].includes(id))throw Error('作品标识无效，请重新打开书库。')
+      if(change.undo&&!Object.hasOwn(next.previous||{},id))continue
+      const choice=change.undo?next.previous![id]||{}:JSON.parse(JSON.stringify(change.choice!(book))) as CoverChoice
+      if(!validChoice(choice))throw Error('请检查装帧参数、卷号和文字长度。')
+      if(JSON.stringify(choice)===JSON.stringify(savedChoice(book))&&!(change.image&&next.batchIds?.includes(id)))continue
+      previous[id]=hasDesign(book)?savedChoice(book):null
+      if(Object.keys(choice).length){
+        next.books[id]=choice
+        if(!style&&!change.undo)style=styleOnly(choice)
+      }else delete next.books[id]
     }
+    if(!Object.keys(previous).length)return true
+    // 每次保留一批和最近一笔单本操作。单独调整过的书退出那一批，撤销整批时保留后来的手选款。
+    if(change.batch){
+      next.previous=change.undo?{...next.previous,...previous}:previous
+      if(!change.undo)next.batchIds=Object.keys(previous)
+    }else{
+      const history=next.previous||{}
+      next.batchIds=(next.batchIds||[]).filter(id=>!Object.hasOwn(previous,id))
+      next.previous={...Object.fromEntries(next.batchIds.map(id=>[id,history[id]])),...previous}
+    }
+    if(style&&Object.keys(style).length)next.recent=[style,...(next.recent||[]).filter(c=>JSON.stringify(c)!==JSON.stringify(style))].slice(0,6)
   }
   try{saveLibraryPreference(key,next)}
-  catch{throw new Error('没有保存封面偏好。请检查本机空间，或减少本次选择的书籍后重试。')}
+  catch{throw new Error('没有保存装帧。请检查本机空间，或减少本次选择的作品数量。')}
   coverDesign.value=next
   try{await flushPreferences();return true}
   catch{return false}
 }
 
-export function savedChoice(book:CoverBook):CoverChoice{
-  return book.id&&Object.hasOwn(coverDesign.value.books,book.id)?coverDesign.value.books[book.id]:{}
+/** 原图有可能与先前被装帧遮住的图片相同。手工选图成功后，也要保护它免受旧批次撤销影响。 */
+export async function adoptPicture(items:WorkshopBook[]){
+  const batch=new Set(coverDesign.value.batchIds)
+  const changed=items.filter(b=>!savedChoice(b).locked&&(savedChoice(b).insteadOf||batch.has(coverKey(b))))
+  if(!changed.length)return ''
+  try{
+    const synced=await commitCovers({items:changed,image:true,choice:book=>{
+      const {insteadOf,...style}=savedChoice(book)
+      return style
+    }})
+    return synced?'':'图片已保存，装帧偏好尚未同步。'
+  }catch{return '图片已保存，旧装帧仍可能遮住它。请在工坊切到原图。'}
 }
-export function usePicture(book:CoverBook,choice:CoverChoice){
-  // 只有读者单独确认过的那一张才让位于生成封面。换入另一张图片后，立即展示新图。
-  return !!book.cover_url&&(!book.cover_sha256||choice.insteadOf!==book.cover_sha256)
-}
+
 export function coverSeed(text:string,initial=2166136261){
   let seed=initial
   for(const c of text)seed=Math.imul(seed^c.codePointAt(0)!,16777619)
@@ -187,7 +274,7 @@ function topicSeries(book:CoverBook,title:string):Series[]{
 }
 export function bindingFor(book:CoverBook,choice:CoverChoice=savedChoice(book),mix=coverDesign.value.favorites){
   const title=book.title.trim().replace(/^《(.+)》$/u,'$1')
-  const family=bookSeries(title)
+  const family=seriesFor(book)
   const imprint=[book.author?.trim(),book.format,book.source_name||book.source_id].filter(Boolean).join('|')
   const edition=book.format==='web'||book.format==='漫画'?'':book.sha256||''
   // 丛书按题名和署名选款，单册再按版本选款。同一套内的卷号依次轮换套色。

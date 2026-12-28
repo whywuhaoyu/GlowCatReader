@@ -17,6 +17,19 @@ function viewport(gallery:HTMLElement){
   return {container,top:Math.max(bounds.top,pinned?.getBoundingClientRect().bottom??0),bottom:bounds.bottom}
 }
 
+/** 从实体陈列切回普通视图后，选中的作品若仍在画面内，就让它继续作为下一种布局的起点。 */
+export function layoutAnchor(gallery:HTMLElement){
+  const selected=gallery.querySelector<HTMLElement>('[data-study-focus]')
+  if(selected){
+    const {top,bottom}=viewport(gallery)
+    const rect=selected.getBoundingClientRect()
+    if(Math.min(rect.bottom,bottom)-Math.max(rect.top,top)>=Math.min(54,rect.height/2)){
+      return selected.dataset.book||selected.dataset.comic
+    }
+  }
+  return leadingItem(gallery)
+}
+
 export function leadingItem(gallery:HTMLElement,exceptBook?:string){
   const {container,top,bottom}=viewport(gallery)
   if(container.scrollTop<=1)return
@@ -102,7 +115,7 @@ export function useShelfLayout(section:'shelf'|'comics'){
   }))
   // 书架由 useBookShelfWindow 在新行挂载后恢复位置，避免两个滚动操作相互覆盖。
   if(comics)watch([view,density],async()=>{
-    const id=gallery.value&&leadingItem(gallery.value)
+    const id=gallery.value&&layoutAnchor(gallery.value)
     if(!id)return
     await nextTick()
     if(gallery.value)revealItem(gallery.value,id,'start')

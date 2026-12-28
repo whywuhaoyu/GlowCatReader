@@ -8,7 +8,7 @@ defineEmits<{back:[]; return:[]; browse:[panel:'toc'|'bookmarks'|'search']; sett
 <template>
   <div class="book-resting-tools">
     <button class="book-resting-title" :title="backLabel+' · '+title" :aria-label="backLabel+' · '+title" @click="$emit('back')">
-      <ArrowLeft/><span>{{backLabel}}</span><b>{{title}}</b>
+      <ArrowLeft/><span>{{backLabel}}</span><b>{{title.startsWith('《')?title:'《'+title+'》'}}</b>
     </button>
     <nav class="book-margin-tools" aria-label="页边工具">
       <button v-if="canReturn" class="book-margin-return" :aria-label="searchReturn?'回到查找前':'回到查阅前的位置'"

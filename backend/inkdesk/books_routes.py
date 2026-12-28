@@ -31,6 +31,10 @@ def register_routes(app, books):
     def listing():
         return books.listing()
 
+    @app.post('/api/books/notes')
+    def note_selection(request: m.NoteSelection):
+        return books.notes(request)
+
     @app.get('/api/books/trash')
     def trash():
         return books.listing(removed=True)
@@ -79,6 +83,42 @@ def register_routes(app, books):
     @app.post('/api/books/summary')
     def summary(request: m.BookIds):
         return books.summary(request)
+
+    @app.post('/api/books/index/build')
+    def build_index(request: m.IndexBuild):
+        return books.index.start(request)
+
+    @app.post('/api/books/index/control')
+    def control_index(request: m.IndexControl):
+        return books.index.control(request)
+
+    @app.post('/api/books/index/query')
+    def query_index(request: m.IndexQuery):
+        return books.index.search(request)
+
+    @app.post('/api/books/almanac')
+    def almanac(request: m.Almanac):
+        from .reading_journal import almanac
+        return almanac(books.store, request)
+
+    @app.post('/api/books/{book_id}/journey')
+    def journey(book_id: str, request: m.Write):
+        from .reading_journal import journey
+        return journey(books.store, book_id, request.generation)
+
+    @app.post('/api/books/{book_id}/journey/start')
+    def start_journey(book_id: str, request: m.JournalEntry):
+        from .reading_journal import start
+        return start(books.store, book_id, request)
+
+    @app.post('/api/books/notebook')
+    def notebook(request: m.Notebook):
+        from .book_index import notebook_items
+        return notebook_items(books.store, request)
+
+    @app.post('/api/books/health')
+    def health(request: m.BookIds):
+        return books.health(request)
 
     @app.post('/api/books/metadata/preview')
     def metadata_preview(request: m.BookIds):
@@ -180,6 +220,10 @@ def register_routes(app, books):
         path, media_type = books.cover_file(book_id)
         return FileResponse(path, media_type=media_type, headers={'Cache-Control': 'no-store',
                             'X-Content-Type-Options': 'nosniff'})
+
+    @app.post('/api/books/{book_id}/cover/restore')
+    def restore_cover(book_id: str, request: m.RestoreCover):
+        return books.restore_cover(book_id, request)
 
     @app.post('/api/books/{book_id}/cover/reset')
     def cover_reset(book_id: str, request: m.Write):

@@ -190,8 +190,9 @@ def _record_files(rows):
         data = json.loads(book['data'])
         data['assistant_mode'] = READING_MODE
         book['data'] = dumps(data)
-        cover = data.get('cover')
-        if isinstance(cover, dict) and cover.get('path'):
+        for cover in (data.get('cover'), data.get('cover_previous')):
+            if not isinstance(cover, dict) or not cover.get('path'):
+                continue
             _require(re.fullmatch(r'assets/covers/[\w.-]+\.(?:png|jpe?g|webp)', cover['path']))
             files[cover['path']] = cover['sha256']
     for row in rows.get('categories', []):

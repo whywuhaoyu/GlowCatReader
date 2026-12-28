@@ -62,7 +62,7 @@
 .novels .novel-results-heading{display:flex;gap:12px;align-items:baseline;margin:20px 0 4px}
 .novels .novel-results-heading>:not(.clip){flex:none}
 .novels .novel-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(32px,3.8cqw,68px)}
-.novels .novel-result,.novels .novel-update,.novels .novel-queue{border-bottom:1px solid var(--ui-line)}
+.novels .novel-result,.novels .novel-update{border-bottom:1px solid var(--ui-line)}
 .novels .novel-results.searched{gap:16px 20px;margin-top:14px;align-items:start}
 .novels .searched .novel-result{border:1px solid var(--ui-line);border-radius:4px;padding-inline:20px;background:var(--ui-control)}
 .novels .novel-row{display:flex;align-items:center;gap:20px;padding:20px 0;min-width:0}
@@ -101,18 +101,7 @@
 .novels .novel-update .novel-summary p{font-size:14px}
 .novels .novel-update .novel-byline{margin-bottom:5px}
 .novels .novel-update .online-actions .plain{color:var(--ui-muted)}
-.novels .novel-queue{font-variant-numeric:tabular-nums;--task-ink:var(--ui-accent)}
-.novels .novel-queue.paused{--task-ink:var(--ui-muted)}
-.novels .novel-queue.failed{--task-ink:var(--folio-rust)}
-.novels .novel-queue .novel-row{padding-block:23px}
-.novels .novel-queue .queue-done{display:inline-flex;align-items:center;gap:4px;color:var(--ui-accent);font:500 13px/1.6 var(--font-ui);margin-left:10px}
-.novels .novel-queue .queue-done svg{width:14px;height:14px}
-.novels .novel-queue .queue-issue,.novels .novel-queue .retry{color:var(--folio-rust)}
-.novels .novel-queue .queue-issue{margin-top:8px}
-.novels progress{display:block;width:min(540px,100%);height:4px;margin-top:12px;border:none;appearance:none}
-.novels progress::-webkit-progress-bar{border-radius:4px;background:var(--ui-line)}
-.novels progress::-webkit-progress-value{border-radius:4px;background:var(--task-ink)}
-.novels .novel-jobs{padding:0 0 10px 20px}
+.novels .novel-jobs{padding-bottom:10px}
 .novels .novel-jobs article{display:flex;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--ui-line)}
 .novels .novel-jobs article>div{flex:1;min-width:0;overflow-wrap:anywhere}
 .novels .novel-jobs small{display:block}
@@ -158,8 +147,8 @@
   .novels .novel-source-line{gap:8px;padding:13px 0}
   .novels .novel-source-line button{max-width:195px}
   .novels .novel-source-line .app-select{width:136px}
-  .novels :is(.novel-update,.novel-queue>.novel-row){flex-wrap:wrap;gap:10px 15px}
-  .novels :is(.novel-update,.novel-queue) .online-actions{flex:1 0 100%;max-width:100%;justify-content:flex-start}
+  .novels .novel-update{flex-wrap:wrap;gap:10px 15px}
+  .novels .novel-update .online-actions{flex:1 0 100%;max-width:100%;justify-content:flex-start}
   .novels .novel-update .online-actions{padding-left:87px}
   .novels .novel-welcome{grid-template-columns:minmax(320px,1fr) minmax(0,.85fr);padding-left:25px}
   .novels .novel-welcome .online-actions{gap:6px}
@@ -176,3 +165,12 @@
   .novels .novel-result button.novel-cover{width:72px}
   .novels .searched .novel-result{padding-inline:12px}
 }
+
+.novels .novel-jobs article{font-size:var(--desk-size);gap:8px;flex-wrap:wrap;line-height:1.55}
+.novels .novel-jobs article>div{flex:1 1 102px}
+.novels .novel-jobs :is(button,small){white-space:normal}
+.novels .novel-jobs article>small{white-space:nowrap}
+.novels .novel-jobs article small{font-size:13px}
+.novels .online-head .online-filter{flex-wrap:wrap}
+.novels:has(.transfer) .online-head .online-filter button{padding:7px 8px;font-size:clamp(14px,1.25vw,18px);font-family:var(--ink-serif);border-radius:0;background:none;border-bottom:2px solid transparent}
+.novels:has(.transfer) .online-head .online-filter button[aria-pressed=true]{color:var(--ui-ink);border-bottom-color:currentColor}

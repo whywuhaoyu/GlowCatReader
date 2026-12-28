@@ -1,26 +1,27 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
-import {ArrowRight,BookOpen,Check,ChevronDown,ChevronUp,Download,RefreshCw} from 'lucide-vue-next'
+import {ArrowRight,BookOpen,Download,RefreshCw} from 'lucide-vue-next'
 import {api} from '../api'
 import {sourceLabels} from '../book_shelf'
 import {activePlatform} from '../platforms'
 import {dateLabel,friendlyError,type NetworkBook,type NovelTask} from '../online'
 import {canShow,coverMode,inPrivate,privacy,privacyVersion} from '../privacy'
 import Cover from './Cover.vue'
+import DownloadLedger,{type Transfer} from './DownloadLedger.vue'
 import ResultPager from './ResultPager.vue'
 
 const props=defineProps<{generation:string;section:'updates'|'downloads';catalog:NetworkBook[];inactive?:boolean}>()
 const emit=defineEmits<{detail:[target:string];open:[key:string];sources:[];discover:[];changed:[]}>()
 const savedBooks=ref<NetworkBook[]>([]),savedTasks=ref<NovelTask[]>([])
 const listTitle=ref<HTMLElement>(),pageRoot=ref<HTMLElement>()
-const expanded=ref<string[]>([]),errors=ref<string[]>([]),message=ref('')
+const errors=ref<string[]>([]),message=ref('')
 const running=ref(false),scheduled=ref(false)
 const page=ref(1),pageSize=ref(24),chapterPages=ref<Record<string,number>>({})
 const area=computed(()=>inPrivate.value?'private':'notice')
 const books=computed(()=>savedBooks.value.filter(b=>canShow(b,'novel',area.value)))
 const tasks=computed(()=>savedTasks.value.filter(t=>canShow(t,'novel',area.value)))
-const updateFilters={following:'追更中',fresh:'有新章节',all:'全部网络书籍'}
-const taskFilters={all:'全部任务',active:'进行中',paused:'已暂停',failed:'失败',done:'已完成'}
+const updateFilters={following:'追更中',fresh:'有更新',reading:'正在阅读',caught:'已追平',idle:'未追更',error:'来源异常',all:'全部网络书籍'}
+const taskFilters={all:'全部任务',active:'下载中',done:'已完成',failed:'需要处理',paused:'已暂停'}
 const updateFilter=ref<keyof typeof updateFilters>('following'),taskFilter=ref<keyof typeof taskFilters>('all')
 const labels={waiting:'等待中',running:'下载中',paused:'已暂停',done:'已完成',failed:'失败'}
 const catalogById=computed(()=>new Map(props.catalog.map(b=>[b.id,b])))
@@ -37,8 +38,17 @@ const pollError=ref(''),polled=ref(false),polling=ref(false)
 let pollRequest:AbortController|undefined,failures=0
 const followed=computed(()=>books.value.filter(b=>b.follow))
 const following=computed(()=>{
-  const list=updateFilter.value==='all'?books.value:followed.value
-  return list.filter(b=>updateFilter.value!=='fresh'||b.fresh>0).sort((a,b)=>b.fresh-a.fresh)
+  return books.value.filter(b=>{
+    switch(updateFilter.value){
+      case 'following':return b.follow
+      case 'fresh':return b.follow&&b.fresh>0
+      case 'reading':return b.status==='reading'
+      case 'caught':return b.follow&&!!b.checked&&!b.fresh&&!!b.state?.updated_at&&b.progress>=100&&!b.current_missing&&b.source_enabled&&!b.error
+      case 'idle':return !b.follow
+      case 'error':return !!b.error||!b.source_enabled
+      default:return true
+    }
+  }).sort((a,b)=>b.fresh-a.fresh)
 })
 function matchesTask(t:NovelTask){
   return taskFilter.value==='all'||(taskFilter.value==='active'
@@ -48,8 +58,8 @@ const queues=computed(()=>{
   const out=new Map<string,NovelTask[]>()
   for(const t of tasks.value){const list=out.get(t.book_id)||[];list.push(t);out.set(t.book_id,list)}
   return Array.from(out,([id,list])=>{
-    const visible=list.filter(matchesTask)
-    return {id,list,visible,issue:visible.find(t=>t.status==='failed'&&t.error)?.error,done:count(list,'done'),paused:count(list,'paused'),
+    const visible=list.filter(matchesTask).sort((a,b)=>Number(b.status==='failed')-Number(a.status==='failed'))
+    return {id,list,visible,done:count(list,'done'),paused:count(list,'paused'),
       active:count(list,'waiting')+count(list,'running'),damaged:list.filter(t=>t.damaged).length,
       failed:list.filter(t=>t.status==='failed'&&!t.damaged).length}
   }).sort((a,b)=>Number(!!b.active)-Number(!!a.active)||Number(!!(b.failed||b.damaged))-Number(!!(a.failed||a.damaged))||
@@ -61,6 +71,17 @@ const total=computed(()=>props.section==='updates'?following.value.length:visibl
 const start=computed(()=>(page.value-1)*pageSize.value)
 const updatePage=computed(()=>following.value.slice(start.value,start.value+pageSize.value))
 const downloadPage=computed(()=>visibleQueues.value.slice(start.value,start.value+pageSize.value))
+const transfers=computed<Transfer[]>(()=>downloadPage.value.map(({id,list,visible,done,active,failed,damaged,paused})=>{
+  const first=list[0],book=catalogById.value.get(id)
+  const missed=list.filter(t=>t.status==='failed').length
+  return {id,book:{...book,id,title:first.title,author:book?.author||'',format:'web',source_id:first.source_id,
+    rating:first.rating,source_name:taskSource(first),cover_url:null},done,total:list.length,warning:!!(failed||damaged),
+    label:missed?missed+' 章失败':active?'正在下载':paused?'已暂停':'已完成',
+    note:[active&&active+' 章进行中',paused&&paused+' 章暂停',damaged&&damaged+' 章待修复'].filter(Boolean).join(' · ')||taskSource(first),
+    pause:visible.some(t=>t.status==='waiting'||t.status==='running'),
+    resume:visible.some(t=>t.status==='paused'&&t.can_retry),retry:visible.some(t=>t.status==='failed'&&t.can_retry)}
+}))
+function transferAction(id:string,kind:'pause'|'resume'|'retry'){void run(()=>action(id,kind))}
 function go(n:number){
   page.value=n
   if(pageRoot.value)pageRoot.value.scrollTop=0
@@ -75,7 +96,7 @@ function chapterSlice(id:string,rows:NovelTask[]){
 }
 watch(total,n=>{page.value=Math.min(page.value,Math.max(1,Math.ceil(n/pageSize.value)))})
 watch([taskFilter,updateFilter],()=>{
-  page.value=1;chapterPages.value={};expanded.value=[];message.value='';errors.value=[]
+  page.value=1;chapterPages.value={};message.value='';errors.value=[]
 })
 const hidden=()=>props.inactive||document.hidden||!!activePlatform.value
 const post=(route:string,params:object={})=>api('/online-books/'+route,{generation:props.generation,...params})
@@ -182,7 +203,6 @@ async function action(book_id:string,action:string,chapter_id=''){
   if(!result.changed)message.value='当前没有可操作的章节，请检查书源授权和原站目录。'
   await poll()
 }
-function toggle(group:string){expanded.value=expanded.value.includes(group)?expanded.value.filter(k=>k!==group):[...expanded.value,group]}
 function count(list:NovelTask[],status:string){return list.filter(t=>t.status===status).length}
 function pausePoll(){
   window.clearTimeout(tick);pollRequest?.abort();pollRequest=undefined;polling.value=false
@@ -210,7 +230,7 @@ watch([()=>props.section,()=>props.generation,inPrivate,privacyVersion],async()=
   page.value=1;chapterPages.value={}
   if(pageRoot.value)pageRoot.value.scrollTop=0
   updateFilter.value='following';taskFilter.value='all'
-  errors.value=[];message.value='';expanded.value=[]
+  errors.value=[];message.value=''
   if(props.section==='downloads')await poll()
   else await refresh()
 },{immediate:true,flush:'sync'})
@@ -277,9 +297,9 @@ defineExpose({refresh,sourceNames})
           </div>
         </article>
         <div class="blank" v-if="listReady&&!listError&&!listLoading&&!following.length">
-          <BookOpen/><h2>{{updateFilter==='fresh'?'追更的书暂无新章节':updateFilter==='all'?'还没有网络小说':'还没有追更的书'}}</h2>
+          <BookOpen/><h2>{{books.length?'没有符合条件的网络小说':'还没有网络小说'}}</h2>
           <button v-if="updateFilter==='fresh'&&followed.length" @click="updateFilter='following'">查看追更中的书</button>
-          <button v-else-if="books.length" @click="updateFilter='all'">从网络书籍中选择</button>
+          <button v-else-if="books.length" @click="updateFilter='all'">查看全部网络书籍</button>
           <template v-else><p>把喜欢的网络小说加入书架，就能在这里追更。</p><button class="primary" @click="emit('discover')">去找书<ArrowRight/></button></template>
         </div>
       </template>
@@ -287,39 +307,22 @@ defineExpose({refresh,sourceNames})
       <template v-else>
         <p v-if="pollError" class="online-message online-warning" role="alert">{{pollError}}</p>
         <p v-else-if="!polled" role="status">正在读取下载列表…</p>
-        <section v-for="{id,list,visible,done,active,paused,failed,damaged,issue} in downloadPage" :key="id" class="novel-queue"
-          :class="{failed:failed||damaged,paused:paused&&!active,complete:done===list.length}">
-          <article class="novel-row">
-            <div class="novel-summary">
-              <h3>{{list[0].title}} <span v-if="done===list.length" class="queue-done"><Check/>已完成</span></h3>
-              <div class="novel-flags">
-                <span>{{taskSource(list[0])}}</span><span>已下载 {{done}} / {{list.length}} 章</span>
-                <span v-if="active">{{active}} 章进行中</span><span v-if="paused">{{paused}} 章暂停</span>
-                <strong v-if="failed">{{failed}} 章失败</strong><strong v-if="damaged">{{damaged}} 章待修复</strong>
-              </div>
-              <progress :value="done" :max="list.length" :aria-label="list[0].title+'下载任务进度'" :aria-valuetext="'已下载 '+done+' / '+list.length+' 章'"/>
-              <small class="queue-issue" v-if="issue">{{issue}}<template v-if="!expanded.includes(id)"> · 展开章节明细查看失败项</template></small>
-            </div>
-            <div class="online-actions">
-              <button class="plain" v-if="visible.some(t=>t.status==='waiting'||t.status==='running')" :disabled="running||!!pollError" @click="run(()=>action(id,'pause'))">暂停</button>
-              <button class="online-link" v-if="visible.some(t=>t.status==='paused'&&t.can_retry)" :disabled="running||!!pollError" @click="run(()=>action(id,'resume'))">继续</button>
-              <button class="retry" v-if="visible.some(t=>t.status==='failed'&&t.can_retry)" :disabled="running||!!pollError" @click="run(()=>action(id,'retry'))">重试失败项</button>
-              <button class="plain" @click="emit('detail',id)">查看目录</button>
-              <button class="plain" :aria-expanded="expanded.includes(id)" @click="toggle(id)">{{expanded.includes(id)?'收起':'章节明细'}}<ChevronUp v-if="expanded.includes(id)"/><ChevronDown v-else/></button>
-            </div>
-          </article>
-          <div class="novel-jobs" v-if="expanded.includes(id)">
+        <DownloadLedger v-if="downloadPage.length" family="novel" :entries="transfers" :busy="running||!!pollError"
+          @action="transferAction" @detail="emit('detail',$event)" v-slot="{id:bookId}">
+         <template v-for="{id,visible} in downloadPage" :key="id">
+          <div class="novel-jobs" v-if="id===bookId">
             <article v-for="t in chapterSlice(id,visible)" :key="t.chapter_id">
               <div>{{t.chapter}}<small v-if="t.error&&t.status!=='done'" :class="{'online-warning':t.status==='failed'}">{{t.status==='failed'?'':'上次失败 · '}}{{t.error}}</small>
                 <small v-if="t.damaged&&!t.can_retry">无法重下，可从备份恢复</small>
                 <small v-else-if="!t.can_retry&&(t.status==='failed'||t.status==='paused')">{{t.missing?'原站已移除此章。':'请在书源管理中核对启用状态和离线授权。'}}</small>
               </div>
               <small :class="{'online-warning':t.status==='failed'}">{{t.damaged&&t.status==='failed'?'待修复':labels[t.status]}}</small>
-              <button v-if="t.status!=='done'&&(t.can_retry||t.status==='waiting'||t.status==='running')" :disabled="running||!!pollError" @click="run(()=>action(id,t.status==='paused'?'resume':t.status==='failed'?'retry':'pause',t.chapter_id))">{{t.status==='paused'?'继续':t.status==='failed'?'重试':'暂停'}}</button>
+              <button v-if="t.status!=='done'&&(t.can_retry||t.status==='waiting'||t.status==='running')" :disabled="running||!!pollError||privacy.localOnly&&['failed','paused'].includes(t.status)" @click="run(()=>action(id,t.status==='paused'?'resume':t.status==='failed'?'retry':'pause',t.chapter_id))">{{t.status==='paused'?'继续':t.status==='failed'?'重试':'暂停'}}</button>
             </article>
             <ResultPager v-if="visible.length>24" :page="chapterPage(id,visible.length)" :total="visible.length" :size="24" fixed label="章节明细分页" @page="chapterPages[id]=$event"/>
           </div>
-        </section>
+         </template>
+        </DownloadLedger>
         <div v-if="polled&&!pollError&&!queues.length" class="blank">
           <Download/><h2>暂无下载任务</h2><p>打开支持离线的书，在详情里下载当前章、指定章节、未读章节或整本。</p>
           <button class="primary" @click="emit('discover')">去找书<ArrowRight/></button>

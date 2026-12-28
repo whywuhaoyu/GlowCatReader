@@ -8,7 +8,7 @@ import {defaults,type Preferences} from '../comic_pages'
 import {friendlyError} from '../online'
 import AppSelect from './AppSelect.vue'
 
-const props=defineProps<{generation:string}>()
+const props=defineProps<{generation:string;comicOnly?:boolean}>()
 const emit=defineEmits<{status:[state:string];busy:[value:boolean]}>()
 const book=ref<ReaderSettings>({...defaultReaderSettings}),comic=ref<Preferences>({...defaults})
 const loaded=ref(false),saving=ref(false),error=ref('')
@@ -87,7 +87,7 @@ onMounted(async()=>{
 <template>
   <div v-if="error" class="pref-error" role="alert">{{error}} <button v-if="!loaded" @click="load">重新读取</button></div>
   <div v-if="loaded" class="reading-defaults">
-    <div class="sample-layout">
+    <div v-if="!comicOnly" class="sample-layout">
       <section class="text-settings">
         <header class="pref-row">
           <div><h2>小说正文</h2><p>对沿用默认排版的图书生效。单书设置会保留。</p></div>
@@ -125,8 +125,8 @@ onMounted(async()=>{
         <p class="preview-note">版心 {{book.width}} px　·　当前预览 {{Math.round(scale*100)}}%</p>
       </div>
     </div>
-    <h2>漫画</h2>
-    <fieldset :disabled="saving" class="reading-fields">
+    <h2 v-if="comicOnly">漫画默认排版</h2>
+    <fieldset v-if="comicOnly" :disabled="saving" class="reading-fields">
       <label>阅读方向<select v-model="comic.rtl" @change="save('comic')"><option :value="false">从左到右</option><option :value="true">从右到左</option></select></label>
       <label>画面布局<select v-model="comic.mode" @change="save('comic')">
         <option value="auto">自动适配</option><option value="strip">条漫</option><option value="single">单页</option><option value="spread">双页</option><option value="horizontal">横向连续</option>

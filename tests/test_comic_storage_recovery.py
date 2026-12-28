@@ -129,7 +129,7 @@ class StorageRecovery(unittest.TestCase):
 
         def pause(src,url,*args,**kwargs):
             if url.endswith('/2.png'):
-                self.api.post('/comics/downloads/action',chapter_id=t.first,status='paused')
+                self.api.save('/comics/downloads/action',chapter_id=t.first,status='paused')
             return self.api.fetch(src,url,*args,**kwargs)
 
         self.api.requests.side_effect = pause

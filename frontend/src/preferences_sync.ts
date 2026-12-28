@@ -24,8 +24,10 @@ export function preferenceCacheKey(key:string,generation:string) {
 }
 const libraryKeys = new Set([
   'inkdesk.platforms', 'inkdesk.shelf.markers', 'inkdesk.reading.layouts', writingPosition,
-  'inkdesk.cover.design', 'inkdesk.sources', 'inkdesk.privacy', 'inkdesk.discovery', 'inkdesk.search.history',
+  'inkdesk.cover.design', 'inkdesk.study.v1', 'inkdesk.desk.v1', 'inkdesk.catalogue.v1', 'inkdesk.notebook.v1', 'inkdesk.sources', 'inkdesk.privacy', 'inkdesk.discovery', 'inkdesk.search.history',
 ])
+// 这些内容只能在完整读出后修改。新一代书库重新核对，不能把失败时的空白界面写回。
+const guardedKeys = new Set(['inkdesk.cover.design','inkdesk.study.v1','inkdesk.desk.v1','inkdesk.catalogue.v1','inkdesk.notebook.v1'])
 const deviceKeys = [
   'inkdesk.theme', 'inkdesk.pdf.night', 'inkdesk.appearance',
   'inkdesk.shelf.view', 'inkdesk.shelf.density', 'inkdesk.comics.view', 'inkdesk.comics.density',
@@ -38,6 +40,7 @@ type Batch = {
   generation:string
   pending:Map<string,unknown>
   dirty:Set<string>
+  blocked:Set<string>
   timer?:ReturnType<typeof setTimeout>
   saving?:Promise<void>
 }
@@ -124,12 +127,17 @@ function tooLarge(raw:string){
 }
 
 export function saveLibraryPreference(key:string,value:unknown) {
+  if(active?.blocked.has(key)){
+    preferenceWarning.value='这项书库偏好损坏，已停止保存并保留原记录。'
+    throw new Error(preferenceWarning.value)
+  }
   const raw=JSON.stringify(value)
   if(tooLarge(raw))throw new Error('单项偏好过大，请先精简。')
   localStorage.setItem(key,raw)
   syncPreference(key,value)
 }
 
+export let freshLibrary=false
 export async function hydratePreferencesFromDatabase(generation:string,restoring=false):Promise<string> {
   pausePreferenceSync()
   const remote=await readPreferences(generation)
@@ -149,7 +157,9 @@ export async function hydratePreferencesFromDatabase(generation:string,restoring
   const migrate:Record<string,unknown>={}
   const deferred=new Set<string>()
   const invalid=new Set(remote.invalid)
+  const blocked=new Set([...invalid].filter(key=>guardedKeys.has(key)))
   const firstUpgrade=!owner&&!remote.restored&&!restoring
+  freshLibrary=firstUpgrade&&Object.keys(remote.items).length===0&&!remote.invalid.length
   const localPrivacy=localStorage.getItem(privacyKey)
   if(unknownOwner&&localPrivacy!==null&&localPrivacy!==JSON.stringify(remote.items[privacyKey]))
     throw new PrivacyIssue('cache')
@@ -165,6 +175,15 @@ export async function hydratePreferencesFromDatabase(generation:string,restoring
     const local=localStorage.getItem(cacheKey)
     const present=Object.prototype.hasOwnProperty.call(remote.items,key)
     const value=remote.items[key]
+    if(blocked.has(key)){
+      // 同库允许查看本机副本。旧库缓存绝不用于新书库，也不参与迁移或自动重试。
+      if(!sameLibrary&&local!==null){
+        if(unknownOwner||!owner)preserveLocal(cacheKey,generation)
+        localStorage.removeItem(cacheKey)
+      }
+      if(sameLibrary&&unsaved.has(key))deferred.add(key)
+      continue
+    }
     if(libraryKeys.has(key)){
       // 旧版光标只有同代的本机记录，首次打开时保留它。下次离开编辑器再同步筛选过的数值。
       if(key===writingPosition){
@@ -208,7 +227,7 @@ export async function hydratePreferencesFromDatabase(generation:string,restoring
       }
     }
   }
-  const batch:Batch={generation,pending:new Map(Object.entries(migrate)),dirty:deferred}
+  const batch:Batch={generation,pending:new Map(Object.entries(migrate)),dirty:deferred,blocked}
   for(const key of batch.pending.keys())batch.dirty.add(key)
   active=batch
   try{remember(batch)}catch{warn(batch)}
@@ -223,7 +242,7 @@ export async function hydratePreferencesFromDatabase(generation:string,restoring
 
 export function syncPreference(key:string,value:unknown,generation=active?.generation):void {
   const batch=active
-  if(!batch||batch.generation!==generation)return
+  if(!batch||batch.generation!==generation||batch.blocked.has(key))return
   batch.pending.set(key,value)
   batch.dirty.add(key)
   try{remember(batch)}catch{warn(batch)}

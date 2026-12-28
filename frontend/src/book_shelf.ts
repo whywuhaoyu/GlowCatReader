@@ -5,7 +5,7 @@ import type {Category} from './material_types'
 import type {Book,BookGroup} from './book_types'
 import {searchText} from './search_text'
 import {duplicateSets} from './book_extras'
-import {bookSeries} from './book_series'
+import {seriesFor} from './catalogue'
 import {savedChoice,usePicture} from './cover_design'
 
 // 按书源 ID 去重，同名副本保留可区分的短标识，搜索、筛选和换源共用同一规则。
@@ -155,7 +155,7 @@ export function useShelf(books:Ref<Book[]>,trashBooks:Ref<Book[]>,categories:Ref
   const library=computed(()=>showTrash.value?trashBooks.value:books.value)
   const collator=new Intl.Collator('zh-CN',{numeric:true})
   // 只有按卷序陈列或展开相应筛选时才解析题名。大书架排序期间复用每本书的解析结果。
-  const volumes=computed(()=>new Map(library.value.map(book=>[book.id,bookSeries(book.title)])))
+  const volumes=computed(()=>new Map(library.value.map(book=>[book.id,seriesFor(book)])))
   const seriesOf=(b:Book)=>volumes.value.get(b.id)!
   const names=(values:string[])=>[...new Set(values)].filter(Boolean).sort(collator.compare).map(value=>({value,label:value}))
   const authorOptions=computed(()=>names(library.value.map(b=>b.author.trim()).filter(a=>a!=='作者未知')))

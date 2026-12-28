@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,reactive,ref,watch} from 'vue'
-import {ArrowLeft,Plus,PenLine,BookOpen,Users,List,FileText,Save,Sparkles,Check,X,RefreshCw,Square,ShieldCheck,ChevronRight,ChevronDown,ChevronUp,Undo2,PanelLeft,PanelRight,Download,History,Link,Maximize2,Minimize2,Search} from 'lucide-vue-next'
+import {ArrowLeft,Plus,PenLine,BookOpen,Users,List,FileText,Save,Sparkles,Check,X,RefreshCw,Square,ShieldCheck,ChevronRight,ChevronDown,ChevronUp,Undo2,PanelLeft,PanelRight,Download,History,Link,Type,Maximize2,Minimize2,Search} from 'lucide-vue-next'
 import AppSelect from './AppSelect.vue'
 import WritingPreparationEditor from './WritingPreparationEditor.vue'
 import WritingCharacters from './WritingCharacters.vue'
@@ -30,10 +30,12 @@ const legacyFields=ref<HTMLDetailsElement>(),oldPeople=ref<HTMLTextAreaElement>(
 const currentPlan=computed(()=>profileDraft.chapter_plans.find(item=>item.chapter_id===chapterId.value))
 const busy=ref(false),loading=ref(true),error=ref(''),notice=ref(''),recoveryStatus=ref(''),status=ref<AssistantStatus>()
 const panel=ref<'library'|'assistant'|null>(null),reviewTab=ref<'candidate'|'review'|'memory'>('candidate'),instruction=ref('')
-type ReferenceTab='outline'|'characters'|'history'|'assistant'
-const referenceTab=ref<ReferenceTab>('characters')
-const referenceTabs={characters:'人物',outline:'章纲',history:'历史',assistant:'助手'} as const
-const leftVisible=ref(true),rightVisible=ref(false),focused=ref(false)
+type ReferenceTab='materials'|'outline'|'characters'|'history'|'assistant'
+const referenceTab=ref<ReferenceTab>('materials')
+const referenceTabs={materials:'素材',characters:'人物',outline:'章纲',history:'历史',assistant:'助手'} as const
+const leftVisible=ref(true),rightVisible=ref(true),focused=ref(false)
+const writingFonts={serif:'宋体',sans:'黑体',kai:'楷体'}
+const writingFace=ref<keyof typeof writingFonts>('serif'),writingSize=ref(20),typesetting=ref(false)
 const chapterQuery=ref(''),chapterSearch=ref<HTMLInputElement>()
 const chapterRows=computed(()=>(project.value?.chapters||[]).map((item,index)=>({
   item,key:normalize(item.title.normalize('NFKC')),order:index+1
@@ -111,7 +113,7 @@ watch(chapterQuery,async term=>{
 watch([chapterId,loading,showLibrary],()=>{
   if(!loading.value&&showLibrary.value)void nextTick(revealChapter)
 })
-watch(section,current=>{if(current!=='chapters')focused.value=false})
+watch(section,current=>{typesetting.value=false;if(current!=='chapters')focused.value=false})
 async function openReference(tab:ReferenceTab){
   referenceTab.value=tab
   rightVisible.value=true
@@ -158,13 +160,21 @@ function togglePane(side:'library'|'assistant'){
   else rightVisible.value=inFocus||!rightVisible.value
 }
 function toggleFocus(){
+  typesetting.value=false
   focused.value=!focused.value
   if(focused.value)panel.value=null
   // 不重建 textarea，保留系统撤销栈、选区与输入法状态。
   void nextTick(()=>bodyEditor.value?.focus({preventScroll:true}))
 }
+function undoBody(){
+  const editor=bodyEditor.value
+  if(!editor||editor.readOnly)return
+  editor.focus({preventScroll:true})
+  if(document.activeElement===editor)document.execCommand('undo')
+}
 async function editorShortcut(event:KeyboardEvent){
   if(event.defaultPrevented||event.isComposing||event.keyCode===229||dialog.value||panel.value)return
+  if(typesetting.value&&event.key==='Escape'){event.preventDefault();typesetting.value=false;return}
   const inText=event.target===bodyEditor.value
   const inFind=event.target instanceof HTMLElement&&!!event.target.closest('.writing-find')
   if(findOpen.value&&(inText||inFind)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
@@ -1133,8 +1143,12 @@ defineExpose({flush})
       <h1 :title="project?.title">{{project?.title||'原创写作'}}<span v-if="focused&&chapterNumber"> · 第 {{chapterNumber}} 章</span></h1>
     </div>
     <div class="writing-tools" v-if="project">
+      <template v-if="section==='chapters'&&activeChapter">
+        <button title="撤销正文输入　Ctrl + Z" aria-label="撤销正文输入" :disabled="busy||pendingChapter||draft.body===activeChapter.body" @mousedown.prevent @click="undoBody"><Undo2/><span>撤销</span></button>
+        <button title="写作字体" aria-label="写作字体" :aria-expanded="typesetting" @click="typesetting=!typesetting"><Type/><span>字体</span></button>
+      </template>
       <button ref="libraryToggle" title="章节目录与作品资料" aria-label="切换章节目录" aria-controls="writing-library"
-        :aria-expanded="showLibrary" :disabled="loading||busy" @click="togglePane('library')"><PanelLeft/><span>目录</span></button>
+        :aria-expanded="showLibrary" :disabled="loading||busy" @click="togglePane('library')"><PanelLeft/><span>章节</span></button>
       <button v-if="section==='chapters'&&activeChapter" :title="focused?'退出专注写作  Esc':'专注写作'"
         :aria-label="focused?'退出专注写作':'专注写作'" :aria-pressed="focused" :disabled="loading" @click="toggleFocus">
         <component :is="focused?Minimize2:Maximize2"/><span>{{focused?'退出专注':'专注写作'}}</span>
@@ -1143,9 +1157,16 @@ defineExpose({flush})
         :disabled="busy" @click="writeBody"><PenLine/><span>正文</span></button>
       <button aria-label="导出" title="导出已保存正文" :disabled="busy" @click="openExport"><Download/><span>导出</span></button>
       <button ref="assistantToggle" title="人物、章纲、历史与助手" aria-label="切换写作资料" aria-controls="writing-assistant"
-        :aria-expanded="showReference" :disabled="loading||busy" @click="togglePane('assistant')"><PanelRight/><span>资料</span></button>
+        :aria-expanded="showReference" :disabled="loading||busy" @click="togglePane('assistant')"><PanelRight/><span>素材</span></button>
     </div>
   </header>
+  <div class="writing-typebar" v-if="typesetting&&activeChapter&&section==='chapters'" role="group" aria-label="正文显示设置">
+    <button v-for="(label,key) in writingFonts" :key="key" :aria-pressed="writingFace===key" @click="writingFace=key">{{label}}</button>
+    <button :disabled="writingSize<=16" aria-label="减小正文字号" @click="writingSize--">−</button>
+    <span>{{writingSize}}</span>
+    <button :disabled="writingSize>=32" aria-label="增大正文字号" @click="writingSize++">+</button>
+    <button aria-label="关闭字体设置" @click="typesetting=false"><X/></button>
+  </div>
   <p v-if="error&&!pendingWrite" class="writing-feedback is-error" role="alert">{{error}}</p>
   <p v-if="notice&&!isSaveNotice" class="writing-feedback" role="status">{{notice}}</p>
   <p v-if="pendingWrite&&!busy" class="writing-feedback" role="alert">{{error||'有一条写入结果未确认。'}}<button :disabled="busy" @click="retryPending">核对并重试原请求</button></p>
@@ -1251,7 +1272,7 @@ defineExpose({flush})
               <span>{{findContext.before}}<mark>{{findContext.hit}}</mark>{{findContext.after}}</span>
             </button>
           </div>
-          <div class="writing-manuscript">
+          <div class="writing-manuscript" :data-font="writingFace" :style="{'--writing-size':writingSize+'px'}">
             <textarea ref="bodyEditor" :key="activeChapter.id" v-model="draft.body" aria-label="本章正文"
               :readonly="busy||pendingChapter"
               maxlength="1000000" placeholder="从这里开始写作…" spellcheck="false"/>
@@ -1280,7 +1301,36 @@ defineExpose({flush})
         <nav class="ink-reference-tabs" aria-label="写作资料">
           <button v-for="(title,id) in referenceTabs" :key="id" :aria-pressed="referenceTab===id" :disabled="busy" @click="openReference(id)">{{title}}</button>
         </nav>
-        <div v-if="referenceTab==='outline'" class="ink-reference">
+        <div v-if="referenceTab==='materials'" class="ink-reference writing-notes">
+          <h2>素材与便笺</h2>
+          <section v-if="activeChapter">
+            <header><b>本章构思</b><button :disabled="busy" @click="switchSection(section==='plan'?'chapters':'plan')">{{section==='plan'?'返回正文':'编辑'}}</button></header>
+            <p v-if="currentPlan?.events">{{currentPlan.events}}</p>
+            <p v-else-if="profileDraft.goal">{{profileDraft.goal}}</p>
+            <p v-else class="writing-muted">写下这一章要发生的事。</p>
+            <p v-if="currentPlan?.hook">{{currentPlan.hook}}</p>
+          </section>
+          <section v-if="profileDraft.setting">
+            <header><b>世界与设定</b><button :disabled="busy" @click="switchSection('setting')">编辑</button></header>
+            <p>{{profileDraft.setting}}</p>
+          </section>
+          <section v-if="confirmedHere.some(f=>!f.stale)">
+            <header><b>本章便笺</b><button :disabled="busy" @click="switchSection('facts')">全部资料</button></header>
+            <p v-for="f in confirmedHere.filter(f=>!f.stale).slice(0,5)" :key="f.id">· {{f.text}}</p>
+          </section>
+          <div class="writing-cast" v-if="relatedCards.length">
+            <button v-for="card in relatedCards" :key="card.id" :disabled="busy" @click="openReference('characters')">#{{card.name}}</button>
+          </div>
+          <button class="writing-reference-link" :disabled="busy" @click="switchSection('references')">阅读参考 <span v-if="project.references.length">{{project.references.length}}</span><ChevronRight/></button>
+          <svg class="writing-coast" viewBox="0 0 248 185" aria-hidden="true" fill="none" stroke="currentColor" stroke-width=".95" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M0 72h105m-25-5h48m36 4h84M0 78h54m113 3h44m-37-5h24M58 82l27-1m-49 5h26m23 3h10"/>
+            <path d="M153 70l3-42h8l4 41m-13-41h10m-10-3h10v3h-10zM157 25v-7h6v7m-8-7l5-5 5 5zM160 13v-3m-2 59v-6h3v6m-2-28v3m1 7v3m1-34v4m2 18l1 22m-9-25h10m-11 3h11"/>
+            <path d="M248 56l-13-3-12 4-4-2-16 8-7-3-9 2-5 5-18 2-15 2-4 3-12 1-19 6-5 5-19 4-8 5-17 1-10 3-14-1-9 5-32 2m62 73l42-27 9-13 29-8 11-13 24-3 20-8 31-2 20-7"/>
+            <path d="M243 72l-47 2-12 5-26 2-3 4-25 3-19 7-3 6-15 2-11 6-22 1-3 4-38 6m217-33-30 2-14 4-15 5-27 4-16 5-16 1-11 9-16 4M17 156c4-14 30-13 36-24s-8-12-21-13m-32 29c32-18 41-20 17-25l-9-1m22 53c2-13 35-18 33-31s36-18 31-22"/>
+            <path d="M182 67l14-5 4 2m-65 15 27-5 4-3m-61 24 14-6m-77 43 6-5m22-31 8 1m-54 12 10-2h23m73-4 10-2 9-5 25-3m2 17 23-11 12-1m-121 44 13-7 14-9m-59 14 9-12m-17-39h10m43-20h18m-53 6h8M86 45q5-2 7 1t6-2m5-4q4-2 6 1l5-3"/>
+          </svg>
+        </div>
+        <div v-else-if="referenceTab==='outline'" class="ink-reference">
           <section v-if="activeChapter">
             <header><b>本章提纲</b><button :disabled="busy" @click="switchSection(section==='plan'?'chapters':'plan')">{{section==='plan'?'返回正文':'编辑'}}</button></header>
             <p v-if="currentPlan?.events">{{currentPlan.events}}</p>
