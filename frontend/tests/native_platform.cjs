@@ -60,7 +60,7 @@ async function run() {
   const click = (name,scope) => button(name,scope).click()
 
   if (config.requestedScale===1 && config.systemScale===1) {
-    record('跨过 1020 像素边界，键盘搜索、取消并恢复焦点')
+    record('从 1021 像素缩至 950 像素，键盘搜索、取消并恢复焦点')
     const originalWidth = await app.evaluate(()=>innerWidth)
     const setWidth = async clientWidth=>{
       await probe('resize',{clientWidth})
@@ -73,6 +73,7 @@ async function run() {
     assert(await openLibrary.evaluate(node=>node===document.activeElement))
     await openLibrary.press('Enter')
     await setWidth(1020)
+    await setWidth(950)
     const search=app.getByRole('combobox',{name:'搜索藏书'})
     await search.waitFor()
     assert(await search.evaluate(el=>el===document.activeElement))
@@ -81,7 +82,11 @@ async function run() {
     await app.keyboard.press('Escape')
     await app.waitForFunction(()=>document.activeElement===document.querySelector('.folio-masthead .quick-search'))
     await setWidth(1021)
-    await app.locator('.folio-masthead .folio-nameplate b').waitFor()
+    record('恢复窗口宽度后核对书房标志并保留搜索焦点')
+    const logo = app.locator('.folio-masthead .folio-nameplate img')
+    await logo.waitFor()
+    assert(await logo.evaluate(img=>img.complete && img.naturalWidth>0))
+    assert(await openLibrary.evaluate(node=>node===document.activeElement))
     await setWidth(originalWidth)
   }
 
