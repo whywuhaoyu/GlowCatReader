@@ -5,11 +5,12 @@ const props=defineProps<{room:number}>()
 const lines=computed(()=>props.room===0?headland(350,40):'')
 const ink=['#3d3c36','#ecdebb','#b29c72','#305050','#e6dcc3','#90614b','#163733','#d5c8af','#25384b','#bd9a65']
 const rows=computed(()=>props.room===3?1:2)
-const amount=computed(()=>[5,18,3,5,8,4,11][props.room])
+const amount=computed(()=>[5,18,3,5,8,4,7][props.room])
 </script>
 <template>
   <span class="room-thumb" :class="'mini-'+room" aria-hidden="true">
     <span v-if="lines||room===3" class="thumb-scene" v-html="lines"/>
+    <span v-if="room===5||room===6" class="mini-feature"/>
     <span class="mini-row" v-for="r in rows" :key="r">
       <i v-for="i in amount" :key="i" :style="{'--co':ink[(i*(r===1?7:3)+r+room)%ink.length],
         '--size':(69+(i*17+room+r*4)%25)+'%'}"/>
@@ -27,27 +28,25 @@ const amount=computed(()=>[5,18,3,5,8,4,11][props.room])
  position:relative;box-shadow:1px 1px 3px #210e0766;transform-origin:center bottom}
 .mini-row i:before{content:"";position:absolute;inset:10% 16% 11%;border-block:1px solid #f2d78a82}
 .mini-row i:after{content:"";position:absolute;inset:24% 32% 47%;background:repeating-linear-gradient(#eee5c784 0 7%,transparent 8% 21%)}
-.mini-4,.mini-6{background:linear-gradient(90deg,#120b0796,#140b0566,#0d0805b5),var(--grain) center/315px auto;padding:5.7% 7% 4%;
+.mini-4{background:linear-gradient(90deg,#120b0796,#140b0566,#0d0805b5),var(--grain) center/315px auto;padding:5.7% 7% 4%;
  border:3px solid #493424;box-shadow:inset 0 0 20px 5px #130d09d6}
-.mini-1 .mini-row,.mini-4 .mini-row,.mini-6 .mini-row{justify-content:center;align-items:end;margin-bottom:5%;gap:.5%;width:100%}
-.mini-1 .mini-row i:nth-child(5n),.mini-4 .mini-row i,.mini-6 .mini-row i{width:4.2%}
+.mini-1 .mini-row,.mini-4 .mini-row{justify-content:center;align-items:end;margin-bottom:5%;gap:.5%;width:100%}
+.mini-1 .mini-row i:nth-child(5n),.mini-4 .mini-row i{width:4.2%}
 .mini-1 .mini-row i:nth-child(7n){transform:rotate(9deg);margin-right:6%}
 .mini-1 .mini-row i:nth-child(4n){width:3.6%}
-.mini-1 .mini-row:after,.mini-2 .mini-row:after,.mini-4 .mini-row:after,.mini-6 .mini-row:after{content:"";width:116%;height:11%;position:absolute;top:100%;background:linear-gradient(#efdbc658,#26150833),var(--grain) center/316px auto;box-shadow:0 5px 7px #271a0e75}
+.mini-2 .mini-row:after,.mini-4 .mini-row:after{content:"";width:116%;height:11%;position:absolute;top:100%;background:linear-gradient(#efdbc658,#26150833),var(--grain) center/316px auto;box-shadow:0 5px 7px #271a0e75}
 .mini-0 .mini-row i{width:12%;height:84%;background:linear-gradient(90deg,#25190933 0 2%,transparent 6%),linear-gradient(160deg,#faf8ed 0 51%,var(--co) 52%,#efece1)}
 .mini-0 .mini-row i:after{background:#42433e;width:6%;left:71%;top:8%;height:34%}
 .mini-0{padding:16% 3% 5%;background:#f6f4eb;gap:7%}
 .mini-0 .thumb-scene{left:1%;width:98%;top:4%;height:17%;background:#eaece3}
 .mini-0 .mini-row i:nth-child(2n){background:linear-gradient(90deg,#ffffff2c,transparent 12%),var(--co)}
-.mini-1{background:linear-gradient(90deg,#120b0796,#140b0566,#0d0805b5),var(--grain) center/315px auto;box-shadow:inset 0 0 20px 5px #130d09d6;padding:5.2% 5.9% 2%;border:3px solid #64402f}
-.mini-1 .mini-row{margin-bottom:1.5%;gap:.2%;box-shadow:inset 0 1px 18px #0007}
-.mini-1 .mini-row:before{content:"";position:absolute;inset:-4% -4% -5%;background:radial-gradient(ellipse at 50% 8%,#ffc7828c,transparent 73%),linear-gradient(90deg,#0a0807ba,transparent 12% 87%,#05040498)}
+.mini-1{background:linear-gradient(107deg,#2111070a,#180c0c3b),url('../walnut-case.jpg') center/100% 100%}
+.mini-1 .mini-row{position:absolute;inset-inline:5%;bottom:51%;width:auto;height:39%;margin:0;gap:.2%}
+.mini-1 .mini-row+.mini-row{bottom:6.8%}
 .mini-1 .mini-row i{width:4.9%;background:linear-gradient(90deg,#0d08077f,#f7eacd45 18%,#41200d22 55%,#0f090997),var(--co)}
 .mini-1 .mini-row i:nth-child(7n){margin-right:4%;transform:rotate(8deg)}
 .mini-1 .mini-row i:nth-child(4n){background-color:#714633}
 .mini-1 .mini-row:nth-child(2) i:nth-child(6n+1){width:6%;background-color:#373837}
-.mini-1 .mini-row:after{top:99%;height:10%;z-index:1;box-shadow:0 5px 6px #21140888,inset 0 1px #fdcc8877;background:linear-gradient(#754d38aa,#8d594166 59%,#281409bf),var(--grain) center/335px}
-.mini-1:after{background:radial-gradient(ellipse at 51% 50%,transparent 29%,#100a0652 81%,#0d080666);box-shadow:inset 2px -3px 7px #2b180eab,inset -2px 2px 8px #eea66d35}
 .mini-2{--grain:url('../grain-oak.jpg');gap:7.5%;padding:7% 12% 9% 11%;
  background:linear-gradient(116deg,#74543555,transparent 37% 42%,#fffffff2 43% 53%,transparent 54% 82%,#f9f7f398 83% 91%,#bca17f77 92%),#e9e4da}
 .mini-2 .mini-row{justify-content:center;gap:5%}
@@ -71,11 +70,34 @@ const amount=computed(()=>[5,18,3,5,8,4,11][props.room])
 .mini-3 .mini-row i:nth-child(2n){background-color:#192840}
 .mini-3 .mini-row i:nth-child(3){background-color:#3d4758}
 .mini-3 .mini-row:after{content:'';position:absolute;top:100%;right:-11%;height:34%;width:250%;background:linear-gradient(#0709144b,#090907bf),url('../grain-nut.jpg') center/cover;box-shadow:0 -2px 8px #000b}
-.mini-4{--grain:url('../grain-elm.jpg');border-color:#754933;box-shadow:inset 0 0 28px #512e14aa;background:#d8ccac}
-.mini-4 .mini-row i{background:#1c344f;width:8%}.mini-4 .mini-row i:nth-child(5){margin-left:20%}
+.mini-4{--grain:url('../grain-elm.jpg');border:1.5cqw solid #896349;box-shadow:inset 0 0 15px #512e1491;
+ background:repeating-linear-gradient(to right,#b18c67 0 1px,transparent 1px 9%),linear-gradient(#f3ebd8,#f8edda)}
+.mini-4:before{content:'';position:absolute;inset:0 0 0 38%;width:2%;background:var(--grain) center/120px;box-shadow:2px 0 4px #24150670,31cqw 0 #956d47,32cqw 0 5px #2415065c}
+.mini-4 .mini-row{gap:1%;justify-content:flex-start;margin-bottom:2%}
+.mini-4 .mini-row i{width:8%;margin-inline-start:1%;background:linear-gradient(90deg,#120e0959,#faffff2b 15%,#11172026 80%,#221a1242),#1c344f}
+.mini-4 .mini-row i:nth-child(4),.mini-4 .mini-row i:nth-child(7){margin-inline-start:12%;transform:rotate(-10deg)}
+.mini-4 .mini-row i:nth-child(3n+2){background-color:#ddd5be}
 .mini-4 .mini-row i:after{inset:8% 24% 42%;background:#ece3c5}
-.mini-5{background:#f4f3f1;gap:5%;padding:5%}.mini-5 .mini-row{border-bottom:4px solid #c5c2ba}
-.mini-5 .mini-row i{width:16%;height:95%;background:linear-gradient(135deg,#141a1e 50%,var(--co) 50%)}
-.mini-6{--grain:url('../grain-pine.jpg');border-color:#9c663c;background:linear-gradient(135deg,#a564324b,#fed5909c 42%,#57371c52 45%),var(--grain) center/265px}
-.mini-6 .mini-row i{transform:rotate(-6deg);width:7%}
+.mini-4 .mini-row:last-child i:nth-child(4){width:16%;transform:none;height:106%;margin-inline-start:17%;background:#386767}
+.mini-4 .mini-row:last-child i:nth-child(5),.mini-4 .mini-row:last-child i:nth-child(6){display:none}
+.mini-5{background:linear-gradient(132deg,#a9a8a4,#efeeea 36% 62%,#c1bfb6);display:block}
+.mini-5 .mini-row{position:absolute;width:60%;left:3%;height:45%;top:14%;gap:2%}
+.mini-5 .mini-row:last-child{left:70%;width:28%;height:40%;top:35%}
+.mini-5 .mini-row:after,.mini-5 .mini-feature:after{content:'';position:absolute;inset:100% -2% -100%;background:linear-gradient(108deg,#b2aea7,#efebe4);border-top:1.5cqw solid #fff;box-shadow:0 -1px 3px #3335}
+.mini-5 .mini-row i{width:23%;height:95%;background:url('../sea-wall.jpg') center/cover}
+.mini-5 .mini-row i:nth-child(even){background:linear-gradient(140deg,#24242c 42%,var(--co) 43% 65%,#e9e4db 66%)}
+.mini-5 .mini-row i:after{display:none}
+.mini-5 .mini-row:last-child i{height:var(--size);background:linear-gradient(90deg,#0003,transparent 46%),#243040}
+.mini-5 .mini-row:last-child i:first-child{background-color:#bd3423}
+.mini-5 .mini-feature{position:absolute;z-index:1;top:21%;left:38%;width:23%;height:49%;background:linear-gradient(90deg,#11312d 4%,#365853 7%,#184340 11%);box-shadow:-2px 4px 7px #15131180}
+.mini-5 .mini-feature:before{content:'';position:absolute;inset:10% 15% 58% 74%;background:repeating-linear-gradient(#dfd3b0 0 18%,transparent 19% 25%)}
+.mini-5 .mini-feature:after{inset:100% -25% -88%;border-top-width:3cqw}
+.mini-6{--grain:url('../grain-pine.jpg');background:linear-gradient(135deg,#844b2c30,#d49c5352 42%,#4d2c1866),url('../bookshop-pine.jpg') center/cover}
+.mini-6 .mini-row{position:absolute;left:-3%;top:40%;height:44%;width:44%;transform:skewY(-22deg);padding-inline:1%;
+ background:linear-gradient(90deg,#3217087d,#4b2a1955),var(--grain) center/cover;box-shadow:3px 7px 8px #2914009e}
+.mini-6 .mini-row:last-child{left:42%;top:13%}
+.mini-6 .mini-row i{width:13%;height:94%;background:linear-gradient(90deg,#150e0754,transparent 13% 72%,#150e074b),var(--co);border-top:4.5cqw solid #e9deba;transform:skewX(5deg)}
+.mini-6 .mini-row:after{content:'';position:absolute;inset:72% -2% -4%;background:linear-gradient(#b4804347,#6d412849),var(--grain) center/cover;box-shadow:0 -1px #ffdcad}
+.mini-6 .mini-feature{position:absolute;top:63%;left:60%;width:24%;height:27%;transform:rotate(-25deg) skew(12deg);background:#21524d;border-block:1px solid #9a845a;box-shadow:0 2px #e6ceac,1px 4px 7px #28160bc4}
+.mini-6 .mini-feature:after{content:'';position:absolute;inset:18% 16% 43% 74%;background:#d8cea8}
 </style>

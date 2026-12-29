@@ -123,6 +123,11 @@ async function test() {
       await click('视图')
       await click('切换' + name)
     }
+    const deskLook = () => page.evaluate(() => {
+      const root = document.documentElement.dataset
+      const rail = document.querySelector('.desk-rail')
+      return [root.study, root.room, root.theme, rail.offsetWidth, getComputedStyle(rail.querySelector('button')).fontSize]
+    })
     const chooseRoom = async name => {
       await click('书房')
       await click(name)
@@ -158,6 +163,84 @@ async function test() {
       await page.keyboard.press('ArrowRight')
       await page.keyboard.press('Escape')
       await room.locator('.room-pivot').waitFor({state:'detached'})
+      // 铜猫承托在横放书的封面上，取出书时一同让位，放回后不应再悬空。
+      await chooseRoom('胡桃木私人藏书馆')
+      const cat = room.locator('.reader-statuette.on-book')
+      const support = room.locator('.room-book.resting-volume')
+      await cat.waitFor()
+      const contact = async () => {
+        const face = await support.locator('.front').boundingBox()
+        const base = await cat.boundingBox()
+        assert(face && base && face.height > 6)
+        assert(base.x >= face.x && base.x + base.width <= face.x + face.width)
+        assert(Math.abs(base.y + base.height - face.y - face.height / 2) < 2)
+      }
+      await contact()
+      const shelfCount = await room.locator('.room-book').count()
+      await page.setViewportSize({ width: 554, height: 387 })
+      await page.waitForFunction(() => document.querySelector('.room-scene')?.offsetHeight < 296)
+      await contact()
+      assert.equal(await room.locator('.room-book').count(), shelfCount)
+      assert(await page.locator('.study-bar button:visible').evaluateAll(buttons =>
+        buttons.length > 0 && buttons.every(button => button.innerText.trim() ||
+          [...button.querySelectorAll('svg')].some(icon => icon.getBoundingClientRect().width > 0))
+      ), '小窗书房工具栏不能同时隐藏文字和图标')
+      await page.setViewportSize({ width: 1280, height: 720 })
+      await page.waitForFunction(() => document.querySelector('.room-scene')?.offsetHeight > 296)
+      await support.click()
+      await room.locator('.room-pivot:focus .front').waitFor()
+      assert(!(await cat.isVisible()))
+      await page.keyboard.press('Escape')
+      await room.locator('.room-pivot').waitFor({ state: 'detached' })
+      await contact()
+
+      // 箱内书脊、横摞的下层页口和封面各自命中真实书籍，抽出后返回同一本。
+      await chooseRoom('午后旧书店')
+      await room.locator('.bin-volume').first().waitFor()
+      const books = room.locator('.room-book')
+      const ids = await books.evaluateAll(nodes => nodes.map(n => n.dataset.work))
+      assert.equal(new Set(ids).size, before.length)
+      // 高窗将横摞移到桌前。切回横窗后，各书的操作位置仍应命中自身。
+      for (const viewport of [{ width: 652, height: 658 }, { width: 554, height: 387 }, { width: 1280, height: 720 }]) {
+        await page.setViewportSize(viewport)
+        await page.waitForFunction(expected => {
+          const targets = [...document.querySelectorAll('.study-room .room-book')]
+          return targets.length === expected && targets.every(book => {
+            const r = book.getBoundingClientRect()
+            return book.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          })
+        }, ids.length)
+      }
+      // 木箱只给书脊加投影，不能把工坊选定的装帧换成另一种纸纹。
+      assert(await room.locator('.bin-volume .bound-volume').evaluateAll(volumes =>
+        volumes.length > 0 && volumes.every(volume => {
+          const surfaces = [...volume.querySelectorAll('.bf')].map(side => {
+            const skin = getComputedStyle(side, '::before')
+            return [skin.backgroundImage, skin.backgroundSize, skin.mixBlendMode, skin.opacity].join('|')
+          })
+          return surfaces.length === 3 && new Set(surfaces).size === 1
+        })
+      ), '箱内正封、书脊和封底须沿用同一材质')
+      const panels = room.locator('.bin-front,.bin-side')
+      assert.equal(await panels.count(), 4)
+      assert(await panels.evaluateAll(nodes => nodes.every(panel => {
+        const r = panel.getBoundingClientRect()
+        return !document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.room-book')
+      })), '木板下的书不应响应点击')
+      for (const book of [room.locator('.bin-volume').first(), room.locator('.laid-volume.wrapped').first()]) {
+        const id = await book.getAttribute('data-work')
+        const r = await book.boundingBox()
+        await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2)
+        await room.locator('.room-pivot:focus .front').waitFor()
+        assert.equal(await current.getAttribute('data-work'), id)
+        await page.keyboard.press('Escape')
+        await room.locator('.room-pivot').waitFor({ state: 'detached' })
+        assert.equal(await room.locator('.room-book:focus').getAttribute('data-work'), id)
+      }
+      await current.press('Home')
+      await current.press('ArrowRight')
+      await current.press('ArrowRight')
+      assert.equal(await title.innerText(), selected)
       for (const [mode, id] of [['白橡木自然书房', 2], ['海上夜航', 3]]) {
         await chooseRoom(mode)
         await room.locator('.room-scene.space' + id).waitFor()
@@ -214,6 +297,17 @@ async function test() {
       await changeView('宫格')
       await room.waitFor({ state: 'detached' })
       await page.waitForFunction(id => document.activeElement?.closest('[data-book]')?.dataset.book === id, id)
+      // 切回宫格仍应沿用配色，单换配色不更换书房或视图。
+      const night = await deskLook()
+      assert.deepEqual(night.slice(0, 3), ['3', '3', 'dark'])
+      await click('书房')
+      const choices = page.locator('.study-room-picker:popover-open')
+      await choices.getByRole('button', { name: '白橡与雾蓝' }).click()
+      assert.deepEqual((await deskLook()).slice(0, 3), ['2', '3', 'light'])
+      await choices.getByRole('button', { name: '随书房' }).click()
+      await choices.getByRole('button', { name: '完成' }).click()
+      assert.deepEqual(await deskLook(), night)
+      assert(!await room.isVisible())
       assert.deepEqual(await librarySnapshot(), before)
     }
 
@@ -259,6 +353,13 @@ async function test() {
     assert(await page.getByText('书名超出 1 个字').isVisible())
     await editTitle.fill('🌊'.repeat(200))
     assert(await button('保存书籍').isEnabled())
+    const fileTitle = 'paper.example@《旅行者札记》（1-20）精校版 作者：知白'
+    await editTitle.fill(fileTitle)
+    assert.equal(await editTitle.inputValue(), fileTitle)
+    const printedTitle = page.locator('.books-cover-preview .ink-cover-title')
+    assert.equal(await printedTitle.textContent(), '旅行者札记')
+    await editTitle.fill('《怀念春天》与《秋日》')
+    assert.equal(await printedTitle.textContent(), '《怀念春天》与《秋日》')
     await editTitle.fill(draftTitle)
     await editTitle.press('Control+3')
     assert.equal(await editTitle.inputValue(), draftTitle)
@@ -633,7 +734,11 @@ async function test() {
     await changeView('宫格')
     assert.equal(await columnCount(), 5)
 
+    // 在正常离开书架的节点核对配色和导航，保留“定位上本书”的独立验收流程。
+    const listLook = await deskLook()
     await click('最近')
+    await page.locator('.ink-lead .desk-art').waitFor()
+    assert.deepEqual(await deskLook(), listLook)
     await button(/^归岸/).waitFor()
     await reload()
     await click('继续阅读')
@@ -653,6 +758,10 @@ async function test() {
     await click('最近')
     await button('继续看漫画').waitFor()
     assert.equal(await lead.locator('h1').innerText(), '归岸')
+    const widePage = lead.locator('.comic-mat + img')
+    await widePage.waitFor()
+    assert.equal(await lead.locator('.comic-mat b').textContent(), '归岸')
+    assert(await widePage.evaluate(img => img.naturalWidth > img.naturalHeight && getComputedStyle(img).objectFit === 'contain'))
     assert.match(await lead.innerText(), /第 1 页/)
     assert.equal(await page.getByRole('button', { name: /^归岸/ }).count(), 1)
     await reload()

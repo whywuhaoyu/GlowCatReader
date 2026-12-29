@@ -4,7 +4,9 @@ import {CalendarDays,ArrowRight,Pin,PinOff,Smartphone,Plus,Quote,X,ChevronLeft,C
 import {api} from '../api'
 import BoundVolume from './BoundVolume.vue'
 import DeskPrint from './DeskPrint.vue'
-import {desk,deskCover,deskKey,mayExcerpt,saveDesk,toggleFixed} from '../desk'
+import {study,studyFor} from '../study'
+import {printedTitle} from '../cover_design'
+import {desk,deskCover,deskKey,mayExcerpt,previewLines,saveDesk,toggleFixed} from '../desk'
 import type {Book,BookNote,ChapterContent,ReadingTarget} from '../book_types'
 import {bookProgressText,localEditionLabels,readShelfFlags,recentTime,sourceLabels} from '../book_shelf'
 import {quietReading} from '../privacy'
@@ -13,6 +15,8 @@ import type {ProjectSummary} from '../writing'
 import RecentCover from './RecentCover.vue'
 import ReadingAlmanac from './ReadingAlmanac.vue'
 const showHistory=ref(false)
+const room=computed(()=>study.value.extend?studyFor(study.value.last).room:undefined)
+const engraved=computed(()=>room.value===undefined||[0,1,4,6].includes(room.value))
 import emptyPrint from '../harbor-cat.svg?inline'
 
 const props=defineProps<{books:Book[];comics:Comic[];projects:ProjectSummary[];canImport:boolean;incomplete:boolean;generation:string}>()
@@ -103,6 +107,7 @@ const focusSet=computed(()=>{
   return list
 })
 const lead=computed(()=>focusSet.value.find(e=>e.key===selected.value)||focusSet.value[0])
+const leadTitle=computed(()=>lead.value?printedTitle(deskCover(lead.value.item)):'')
 const leadIndex=computed(()=>focusSet.value.indexOf(lead.value))
 function turnLead(step:number){
   const list=focusSet.value
@@ -255,8 +260,7 @@ watch(book,async(b,_,onCleanup)=>{
   if(text.title!==b.title)chapter.value=text.title
   // 只取保存位置之前的文字，章首、插图和无进度的书不补任何未读内容。
   const end=Math.min(text.text.length,Math.max(0,b.state.offset))
-  const lines=text.text.slice(Math.max(0,end-256),end).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g,'')
-    .split(/[\r\n]+/).map(x=>x.trim()).filter(x=>x&&x!==text.title).join('　')
+  const lines=previewLines(text.text.slice(Math.max(0,end-320),end).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g,''),text.title)
   const chars=Array.from(lines)
   if(chars.length<8)return
   const tail=chars.slice(-53).join('')
@@ -269,7 +273,8 @@ watch(book,async(b,_,onCleanup)=>{
 <template>
   <div v-if="!lead&&!projects.length" class="first-book" :class="{dragged}" @dragenter.prevent="drag" @dragover.prevent="drag"
     @dragleave="leave" @drop.prevent="drop" @pointermove="dragged=false" @focusin="dragged=false">
-    <img :src="emptyPrint" alt="" class="empty-print" width="510" height="166" draggable="false">
+    <div v-if="room!==undefined" class="desk-art empty-art" aria-hidden="true"><DeskPrint v-if="engraved"/></div>
+    <img v-else :src="emptyPrint" alt="" class="empty-print" width="510" height="166" draggable="false">
     <div class="welcome-copy">
       <h1>{{dragged?'松开以导入书籍':incomplete?'从本机导入书籍':'从第一本书开始'}}</h1>
       <p>书库保存在这台电脑上。拖入 TXT、EPUB 或 PDF，<br>也可以导入漫画，或挑选自己信任的在线来源。</p>
@@ -286,7 +291,7 @@ watch(book,async(b,_,onCleanup)=>{
     <article v-if="lead" ref="spread" class="ink-lead" aria-label="最近的书" @keydown="leadKey"
       :class="{'one-book':!strips.length&&!projects.length}">
       <div class="lead-binding" ref="art">
-        <DeskPrint/>
+        <div class="desk-art" aria-hidden="true"><DeskPrint v-if="engraved"/></div>
         <button class="lead-cover" :aria-label="lead.item.title" @click="open(lead)">
           <BoundVolume :key="lead.key" :book="deskCover(lead.item)" :height="height" :width="height*.185" :turn="32" :tilt="-3"/>
         </button>
@@ -307,7 +312,7 @@ watch(book,async(b,_,onCleanup)=>{
             :title="fixed?'取消固定':desk.fixed.length<4?'固定在书桌':'已固定四本，请先取消一本'"
             :disabled="!fixed&&desk.fixed.length>=4" @click="toggleFixed(lead.item)"><PinOff v-if="fixed"/><Pin v-else/></button>
         </header>
-        <h1 aria-live="polite" :title="lead.item.title" :class="{'long-name':Array.from(lead.item.title).length>13}">{{lead.item.title}}</h1>
+        <h1 aria-live="polite" :title="lead.item.title" :class="{'long-name':Array.from(leadTitle).length>13}">{{leadTitle}}</h1>
         <button class="plain ink-byline" :data-inspect="lead.key" :title="lead.credit+' · 查看详情'" @click="emit('inspect',lead.kind,lead.item.id)"><span class="clip">{{lead.credit}}</span><Info/></button>
         <div class="lead-place">
           <span class="clip" :title="place">{{place}}</span>
@@ -342,15 +347,14 @@ watch(book,async(b,_,onCleanup)=>{
     </article>
 
     <div class="desk-actions">
-      <h2 v-if="strips.length">{{strips[0].title}}</h2>
       <button v-if="lead" class="plain desk-journal" aria-label="阅读回顾" title="阅读回顾" @click="showHistory=true"><CalendarDays/><span>阅读回顾</span></button>
       <button class="plain desk-notebook" @click="emit('notebook')"><Quote/>笔记中心</button>
       <button class="plain desk-phone" :disabled="!canImport" title="手机传书" @click="emit('phone')"><Smartphone/><span>手机传书</span></button>
       <button class="plain desk-import" :disabled="!canImport" title="导入书籍" @click="emit('import','file')"><Plus/>导入</button>
     </div>
-    <section v-for="(row,index) in strips"  :key="row.key" class="home-shelf" :class="{'reading-queue':row.key==='recent'}">
+    <section v-for="row in strips"  :key="row.key" class="home-shelf" :class="{'reading-queue':row.key==='recent'}">
       <header>
-        <h2 v-if="index">{{row.title}}</h2>
+        <h2>{{row.title}}</h2>
         <div class="shelf-turns">
           <button class="compact" aria-label="向前浏览" @click="turnRow($event,-1)"><ChevronLeft/></button>
           <button class="compact" aria-label="向后浏览" @click="turnRow($event,1)"><ChevronRight/></button>

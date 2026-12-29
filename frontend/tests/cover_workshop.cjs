@@ -81,6 +81,22 @@ async function test() {
       assert.equal(await cover().getAttribute('data-series'), series)
       return series
     }
+    // 首屏先收到漫画、后收到本地书，不能让较早返回的封面临时占据「继续阅读」。
+    let resume
+    const pending = new Promise(resolve => { resume = resolve })
+    await page.route(origin + '/api/books', async route => {
+      await pending
+      await route.continue()
+    }, { times: 1 })
+    try {
+      await page.goto(origin)
+      await page.locator('.list-status').filter({ hasText: '正在读取本地书列表…' }).waitFor()
+      assert.equal(await page.locator('.ink-lead h1').count(), 0, '列表仍在合并时抢先展示了另一本书')
+    } finally {
+      resume()
+    }
+    await page.locator('.list-status').waitFor({ state: 'hidden' })
+    assert.equal(await page.locator('.ink-lead h1').innerText(), lead.title)
     const initial = await start()
     assert(initial)
     await single()
@@ -117,6 +133,76 @@ async function test() {
     await save('取消')
     assert.equal(await preferences(), undefined)
     assert.equal(await cover().getAttribute('data-series'), initial)
+
+    // 展开书衣时使用同一张跨页照片，保留单独的正封校样，切换视角不落盘。
+    await single()
+    const mode = work().getByLabel('装帧模式', { exact: true })
+    await mode.selectOption('3')
+    await tap('展开')
+    await work().locator('.flat-jacket .endpaper').waitFor()
+    const spread = work().locator('.flat-jacket')
+    const loose = work().locator('.loose-proof')
+    const texture = await spread.evaluate(sheet => {
+      const paper = sheet.querySelector('.endpaper')
+      const proof = sheet.parentElement.querySelector('.loose-proof')
+      return {
+        fiber: getComputedStyle(paper, '::before').backgroundImage,
+        cloth: getComputedStyle(sheet.querySelector('.ink-book-cover'), '::before').backgroundImage,
+        attached: sheet.querySelector('.edition-drawing').textContent,
+        proof: proof.querySelector('.edition-drawing').textContent
+      }
+    })
+    assert.notEqual(texture.fiber, 'none')
+    assert.notEqual(texture.cloth, 'none')
+    assert.notEqual(texture.fiber, texture.cloth)
+    assert.equal(texture.proof, texture.attached)
+    assert(texture.proof.includes(lead.title))
+    await tap('精调书衣')
+    await mode.selectOption('4')
+    await work().locator('.flat-jacket image').last().waitFor()
+    const [front, back] = await work().locator('.flat-jacket image').evaluateAll(images =>
+      images.map(image => ({ source: image.getAttribute('href'), start: Number(image.getAttribute('x')) })))
+    assert(front.source && front.source === back.source && front.start === 0 && back.start < 0)
+    assert.equal(await loose.locator('image').getAttribute('href'), front.source)
+    const [coverBox, backBox] = await spread.evaluate(sheet =>
+      [sheet.querySelector('.ink-book-cover'), sheet.lastElementChild].map(el => {
+        const r = el.getBoundingClientRect()
+        return [r.top, r.width, r.height]
+      }))
+    assert(Math.abs(coverBox[1] / coverBox[2] - .694) < .005)
+    assert(coverBox.every((value, i) => Math.abs(value - backBox[i]) < 1))
+    const binding = work().locator('details').filter({ hasText: '工艺与装订' }).first()
+    if (!await binding.evaluate(element => element.open)) await binding.locator('summary').first().click()
+    const material = binding.locator('select').first()
+    const surface = target => target.evaluate(el => getComputedStyle(el, '::before').backgroundImage)
+    const finishes = new Set([await surface(loose)])
+    for (const value of ['cloth', 'hide']) {
+      await material.selectOption(value)
+      const finish = await surface(loose)
+      assert.notEqual(finish, 'none')
+      assert.equal(await surface(spread.locator('.ink-book-cover')), finish)
+      assert.equal(await surface(spread.locator(':scope > span:last-child')), finish)
+      finishes.add(finish)
+    }
+    assert.equal(finishes.size, 3, '摄影纸、亚麻和皮纹应使用不同材质')
+    const leather = await surface(loose)
+    await tap('立体')
+    for (const face of ['front', 'spine', 'back']) {
+      assert.equal(await surface(work().locator('.proof-turn .' + face)), leather)
+    }
+    const sample = work().locator('.proof-turn')
+    await sample.locator('.edge.side').waitFor()
+    const bounds = await sample.evaluate(stage => {
+      const area = stage.getBoundingClientRect()
+      return [...stage.querySelectorAll('.bf, .edge')].every(face => {
+        const box = face.getBoundingClientRect()
+        return box.top >= area.top && box.bottom <= area.bottom && box.left >= area.left && box.right <= area.right
+      })
+    })
+    assert(bounds, '摄影画册超出预览区')
+    await tap('正封')
+    await save('取消')
+    assert.equal(await preferences(), undefined)
 
     // 本机写入失败时留在工坊保留草稿，恢复后可以直接重试。
     await single()

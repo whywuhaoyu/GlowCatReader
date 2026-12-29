@@ -1,6 +1,6 @@
 # 光猫阅读使用与开发文档
 
-[项目首页](../README.md) · [下载与安装](../README.md#安装与升级) · [v0.2.7 更新说明](releases/v0.2.7.md) · [历次更新](../CHANGELOG.md)
+[项目首页](../README.md) · [下载与安装](../README.md#安装与升级) · [v0.2.8 更新说明](releases/v0.2.8.md) · [历次更新](../CHANGELOG.md)
 
 ## 从手边的内容开始
 

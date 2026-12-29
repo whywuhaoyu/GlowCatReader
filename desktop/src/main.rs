@@ -571,7 +571,8 @@ fn main() {
             }).unwrap_or((1360.,840.));
             let allowed_port=control.port;
             let window=WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into()))
-                .title("光猫阅读").decorations(true).visible(false).inner_size(width,height).min_inner_size(830_f64.min(width),580_f64.min(height))
+                .title("光猫阅读").decorations(true).visible(false)
+                .background_color(tauri::webview::Color(246,243,234,255)).inner_size(width,height).min_inner_size(830_f64.min(width),580_f64.min(height))
                 // 书架和设置页共用 HTML5 拖放。外部文件路径由 WebView2 的文件对象提供。
                 .disable_drag_drop_handler()
                 .data_directory(control.root.join("runtime").join("webview"))
@@ -584,7 +585,9 @@ fn main() {
                     }
                 })
                 .build()?;
-            window_palette::apply(&window, [255; 3]); // 与启动页的白底一致。
+            // 在书库偏好可用前，启动画面和原生标题栏使用同一组日夜纸色。
+            let paper=if matches!(window.theme(),Ok(tauri::Theme::Dark)){[17,34,36]}else{[246,243,234]};
+            window_palette::apply(&window, paper);
             book_drop::attach(&window,allowed_port);
             if let Some(m)=monitor {
                 let area=m.work_area();let outer=window.outer_size()?;

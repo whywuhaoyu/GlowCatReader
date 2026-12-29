@@ -29,13 +29,29 @@ export type Study=ReturnType<typeof roomDetails>&{
   style:Direction;room:number;palette?:number;layout:Arrangement;physical:boolean;spacing:'roomy'|'normal'|'dense'
   decorate:boolean;trace:boolean;remember:boolean;selected:string;sort:string;name:string
 }
-type StudySettings={novel:Study;comic:Study;extend:boolean;last:Family}
+// 共享的只是陈列和材质。当前书、排序、书架名称、平面视图和手动摆放仍各自保存。
+function roomLook({selected,sort,physical,poses,remember,name,...look}:Study){return {...look,palette:look.palette}}
+type StudySettings={novel:Study;comic:Study;extend?:boolean;last:Family;shared:ReturnType<typeof roomLook>|null}
+export const roomStyles:readonly Direction[]=['A','B','A','A','A','A','A']
+export const roomIdeas=['双排封面','书柜与题录','向光双层','月下展台','格架与函套','阶梯展台','木箱与平铺']
+export function roomMatch(room:number){
+  return {...roomDetails(),style:roomStyles[room],room,palette:undefined,layout:'auto' as const}
+}
 const key='inkdesk.study.v1'
 const defaults=():Study=>({...roomDetails(),poses:false,style:'A',room:0,physical:false,layout:'auto',spacing:'normal',
   decorate:true,trace:true,remember:true,selected:'',sort:'',name:''})
-const initial=():StudySettings=>({novel:defaults(),comic:defaults(),extend:false,last:'novel'})
+const initial=():StudySettings=>({novel:defaults(),comic:defaults(),last:'novel',shared:roomLook(defaults())})
 export const study=ref(initial())
-export const readingRoom=ref(false)
+export function studyFor(family:Family):Study{
+  const source=study.value[family]
+  return study.value.shared?{...source,...study.value.shared}:source
+}
+export function shareStudy(link:boolean,family:Family){
+  const state=study.value
+  state.last=family
+  state.shared=link?roomLook(state[family]):null
+  persist()
+}
 export const studyImmersive=ref(false)
 export const studyIssue=ref('')
 function parse(row:Partial<Study>):Study{
@@ -45,6 +61,7 @@ function parse(row:Partial<Study>):Study{
   if(typeof row.room==='number'&&Number.isInteger(row.room)&&rooms[row.room])result.room=row.room
   if(typeof row.palette==='number'&&Number.isInteger(row.palette)&&roomPalettes[row.palette])result.palette=row.palette
   if(row.layout&&Object.hasOwn(arrangements,row.layout))result.layout=row.layout
+  if(result.style==='C'&&result.layout!=='auto')result.style='A'
   if(row.spacing==='dense'||row.spacing==='roomy')result.spacing=row.spacing
   result.plaque=row.plaque!==false
   result.poses=row.poses===true
@@ -70,7 +87,14 @@ export function hydrateStudy(fresh:boolean){
     const text=localStorage.getItem(key)
     if(text){
       const data=JSON.parse(text)
-      study.value={novel:parse(data.novel),comic:parse(data.comic),extend:data.extend===true,last:data.last==='comic'?'comic':'novel'}
+      const last:Family=data.last==='comic'?'comic':'novel'
+      const shelves={novel:parse(data.novel),comic:parse(data.comic)}
+      // 旧版默认只给实体书架上色。沿用最后选中的搭配，两份独立的原始设置不互相覆盖。
+      const legacy=!Object.hasOwn(data,'shared')
+      const source=shelves[last]
+      const shared=legacy?roomLook(source):data.shared===null?null:roomLook(parse(data.shared))
+      const extend=legacy?(data.extend===true||source.physical||undefined):typeof data.extend==='boolean'?data.extend:undefined
+      study.value={...shelves,last,shared,extend}
     }else{
       // 旧版的场景记录只用来恢复房间，不覆盖原来的视图和列数。
       const previous=localStorage.getItem('inkdesk.shelf.room')
@@ -79,22 +103,36 @@ export function hydrateStudy(fresh:boolean){
         const standard=localStorage.getItem(family==='novel'?'inkdesk.shelf.view':'inkdesk.comics.view')
         study.value[family]={...defaults(),room,style:room===1?'B':'A',physical:fresh&&!standard&&!previous}
       }
+      study.value.shared=roomLook(study.value.novel)
+      study.value.extend=fresh||!!previous||undefined
       if(fresh)persist()
     }
   }catch{studyIssue.value='书房设置无法读取，已保留原记录，本次调整仅在当前窗口生效。'}
 }
 function persist(){
   if(studyIssue.value){preferenceWarning.value=studyIssue.value;return}
-  try{saveLibraryPreference(key,{...study.value,novel:{...study.value.novel},comic:{...study.value.comic}})}
+  try{saveLibraryPreference(key,{...study.value,shared:study.value.shared&&{...study.value.shared},novel:{...study.value.novel},comic:{...study.value.comic}})}
   catch{preferenceWarning.value='书房选择没有保存，请检查本机可用空间。'}
 }
 export function updateStudy(family:Family,patch:Partial<Study>,choose=false){
-  const prior=study.value[family]
-  if(choose)study.value.last=family
-  else if(Object.keys(patch).every(k=>prior[k as keyof Study]===patch[k as keyof Study]))return
-  // 整窗与视图的预设优先按设计构图，保留用户排好的顺序和各册的手动姿态。
-  study.value[family]={...prior,...(patch.room!==undefined||patch.layout!==undefined?{poses:false}:{}),...patch}
-  if(!study.value[family].physical)studyImmersive.value=false
+  const state=study.value,prior=studyFor(family)
+  if(choose){
+    state.last=family
+    // 第一次选书房默认联动。手动选择过软件主题后，只在明确挑选整窗配色时重新联动。
+    if((patch.room!==undefined&&state.extend===undefined)||(patch.room===undefined&&'palette' in patch))state.extend=true
+  }else if(Object.keys(patch).every(k=>prior[k as keyof Study]===patch[k as keyof Study]))return
+  // 主书展台有自己的固定陈列，切换时同步更新两个选择器和视图菜单。
+  if(patch.style==='C')patch={...patch,layout:'auto'}
+  else if(prior.style==='C'&&patch.layout&&patch.layout!=='auto'&&!patch.style)patch={...patch,style:'A'}
+  const arrange=patch.room!==undefined||patch.layout!==undefined
+  const next={...prior,...(arrange?{poses:false}:{}),...patch}
+  if(state.shared){
+    const {physical,selected,sort,remember,poses,name}=next
+    state[family]={...state[family],physical,selected,sort,remember,poses,name}
+    if(Object.keys(patch).some(k=>Object.hasOwn(state.shared!,k)||k==='palette'))state.shared=roomLook(next)
+    if(arrange)state[family==='novel'?'comic':'novel'].poses=false
+  }else state[family]=next
+  if(!next.physical)studyImmersive.value=false
   persist()
 }
 export function extendStudy(value:boolean,family:Family=study.value.last){
@@ -102,20 +140,28 @@ export function extendStudy(value:boolean,family:Family=study.value.last){
   study.value.extend=value
   persist()
 }
-export function useStudyPalette(tab:Ref<string>,immersive:Ref<boolean>){
+export function useStudyPalette(tab:Ref<string>,reading:Ref<boolean>){
   const active=computed(()=>{
-    if(immersive.value)return
-    const family=tab.value==='shelf'?'novel':tab.value==='comics'?'comic':undefined
-    if(family&&readingRoom.value)return study.value[family]
-    if(study.value.extend)return study.value[study.value.last]
+    if(reading.value||!study.value.extend)return
+    return studyFor(tab.value==='shelf'?'novel':tab.value==='comics'?'comic':study.value.last)
   })
-  watch([()=>active.value?.palette??active.value?.room,()=>active.value?.style],([id,style])=>{
+  const palette=computed(()=>active.value?.palette??active.value?.room)
+  watch([palette,()=>active.value?.style,()=>active.value?.room],([id,style,room])=>{
     const root=document.documentElement
-    if(id===undefined){delete root.dataset.study;delete root.dataset.direction;return}
+    if(id===undefined){delete root.dataset.study;delete root.dataset.direction;delete root.dataset.room;return}
     root.dataset.study=String(id)
     root.dataset.direction=style
+    root.dataset.room=String(room)
   },{immediate:true,flush:'sync'})
-  watch([immersive,tab],()=>{studyImmersive.value=false})
+  watch([reading,tab],()=>{
+    studyImmersive.value=false
+    if(!reading.value&&!study.value.shared&&study.value.extend&&(tab.value==='shelf'||tab.value==='comics')){
+      const family=tab.value==='shelf'?'novel':'comic'
+      if(study.value.last!==family)extendStudy(true,family)
+    }
+  })
+  // 给标签、在线卡片和编辑器提供与实际背景一致的明暗基调。
+  return computed(()=>palette.value===undefined?undefined:palette.value===1||palette.value===3?'dark':'light')
 }
 
 export const trailFilters=['随机漫游','久未打开','尚未读过','曾经喜欢','相同主题','套书陈列'] as const
@@ -144,7 +190,6 @@ export function useRoomWorkspace(family:Family,available:Ref<boolean>,narrowed:R
     if(gallery.value)return revealItem(gallery.value,id,'nearest')
   }
   watch(physical,enabled=>{
-    readingRoom.value=enabled
     if(!enabled)studyImmersive.value=false
   },{immediate:true,flush:'sync'})
   if(trail)watch([available,trail],async([enabled,now],[,old])=>{
@@ -177,6 +222,6 @@ export function useRoomWorkspace(family:Family,available:Ref<boolean>,narrowed:R
   watch(narrowed,limited=>{
     if(!limited&&current.value.selected)selected.value=current.value.selected
   })
-  onBeforeUnmount(()=>{readingRoom.value=false;studyImmersive.value=false})
+  onBeforeUnmount(()=>{studyImmersive.value=false})
   return {physical,selected,choose,roomPane,studyBar,reveal}
 }

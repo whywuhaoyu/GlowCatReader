@@ -1,5 +1,5 @@
 /* 官网、小说与漫画共用的内容区，排版继续使用阅读器原有主题。 */
-.ui.online-page,.ui.online-dialog{--online-card:color-mix(in srgb,var(--ui-control) 70%,white);--online-focus:color-mix(in srgb,var(--chosen) 87%,var(--ui-accent));color:var(--ui-ink);font-size:14px}
+.ui.online-page,.ui.online-dialog{--online-card:color-mix(in srgb,var(--ui-control) 70%,white);--online-focus:color-mix(in srgb,var(--chosen) 87%,var(--ui-accent));color:var(--ui-ink);font-size:var(--desk-size)}
 :root[data-theme=dark] :is(.ui.online-page,.ui.online-dialog){--online-card:var(--ui-control);--online-focus:var(--chosen)}
 /* 以站点标识固定字印，搜索、收藏和置顶都不改变颜色。 */
 :is([data-stamp=qidian],[data-stamp=zongheng],[data-stamp=hongxiu],[data-stamp=bili],[data-stamp=jump]){--stamp:#bc554a}
@@ -12,7 +12,7 @@
 .ui.online-page{flex:1;overflow:auto;min-height:0;container-type:inline-size;padding:24px clamp(18px,2.5vw,36px);background:var(--ui-page);scrollbar-gutter:stable}
 .ui .online-head,.ui .online-filter,.ui .online-actions,.novel-nav{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .ui .online-head{margin-bottom:18px}
-.ui .online-head h1{font:600 23px/1.45 var(--ink-serif,'Source Han Serif SC','SimSun',serif);margin:0 4px 0 0}
+.ui .online-head h1{font:600 var(--desk-title)/1.45 var(--ink-serif,'Source Han Serif SC','SimSun',serif);margin:0 4px 0 0}
 .ui .online-head>small{margin-right:auto;color:var(--ui-muted);font-size:14px}
 .ui label.online-query{position:relative;display:flex;align-items:center;min-width:155px;max-width:100%;width:260px}
 .ui .online-query svg{position:absolute;left:12px;width:16px;color:var(--ui-muted)}

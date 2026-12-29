@@ -26,6 +26,9 @@ function spread(tone:Tone):CoverChoice{
   return style.value.edition&&style.value.edition!==1?{...style.value,paper,ink}:{...style.value,tone}
 }
 const face=computed(()=>editionFor(props.book,style.value))
+// 摄影画册竖立展示，露出右侧切口。拖动从当前可见角度起算，避免起手跳到另一侧。
+const album=computed(()=>face.value.c===4&&(pose.value==='立体'||pose.value==='画册旋转'))
+const turn=computed(()=>album.value&&pose.value==='立体'?-32:angle.value)
 const back=computed(()=>editionArt(face.value,'back')),spine=computed(()=>editionArt(face.value,'spine'))
 const stage=ref<HTMLElement>(),width=ref(0),height=ref(0)
 let watcher:ResizeObserver|undefined
@@ -34,7 +37,12 @@ onMounted(()=>{
   watcher.observe(stage.value!)
 })
 onBeforeUnmount(()=>watcher?.disconnect())
-const size=computed(()=>Math.max(60,Math.min(height.value*(pose.value==='立体'?.927:.955),width.value*(pose.value==='立体'?.78:1.12))*zoom.value/100))
+const size=computed(()=>{
+  const oblique=pose.value==='立体'
+  const available=Math.min(height.value*(album.value ? .845 : oblique ? .927 : .955),
+    width.value*(album.value ? .95 : oblique ? .78 : 1.12))
+  return Math.max(60,available*zoom.value/100)
+})
 const previewSet=computed(()=>{
   const index=props.neighbours.findIndex(b=>b.id===props.book.id)
   const rest=(index>=0?[...props.neighbours.slice(index+1,index+12),...props.neighbours.slice(Math.max(0,index-11),index)]:props.collection)
@@ -59,11 +67,11 @@ let drag:{id:number;x:number;angle:number}|undefined
 function move(e:PointerEvent){
   if(!drag||drag.id!==e.pointerId||!e.buttons)return
   angle.value=drag.angle+(e.clientX-drag.x)*.72
-  pose.value='旋转'
+  pose.value=album.value?'画册旋转':'旋转'
 }
 function begin(e:PointerEvent){
   if(e.button!==0||!e.isPrimary)return
-  drag={x:e.clientX,id:e.pointerId,angle:angle.value}
+  drag={x:e.clientX,id:e.pointerId,angle:turn.value}
   ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
 }
 </script>
@@ -79,22 +87,22 @@ function begin(e:PointerEvent){
           <figcaption>固定 {{i+1}}<button :aria-label="'移除候选 '+(i+1)" @click="pinned.splice(i,1)"><X/></button></figcaption>
         </figure>
       </div>
-      <div v-if="!compare&&pose==='展开'" class="binding-tools" aria-hidden="true">
-        <i class="measure"/><i class="folder"/><i class="pencil"/><i class="thread"/>
+      <div v-if="!compare&&pose==='展开'" class="bench-scale" aria-hidden="true">
+        <i v-for="n of 6" :key="n">{{(n-1)*100}}</i>
       </div>
-      <div v-if="!compare&&pose==='展开'" class="flat-jacket" :style="{'--cover-ratio':face.ratio,'--spine-ratio':face.d/260,'--jacket':face.bg,'--type':face.ink}">
-        <span class="flap inner" aria-hidden="true"><b>{{face.imprint||face.title}}</b></span>
-        <span v-html="back"/><span v-html="spine"/><Cover :book="book" :preview="style"/>
-        <span class="flap" aria-hidden="true">
-          <svg class="diagram" viewBox="0 0 95 340" fill="none">
-            <path v-for="i in 23" :key="i" :d="'M-5 '+(205+i*3)+' C50 '+(254+i*4)+' 70 '+(125+i*.2)+' 100 '+(85+i*5)" stroke="currentColor" stroke-width=".42"/>
-          </svg>
-        </span>
+      <div v-if="!compare&&pose==='展开'" class="proof-spread" :data-edition="face.c" :data-material="style.material"
+        :style="{'--cover-ratio':face.ratio,'--spine-ratio':face.d/260,'--jacket':face.bg}">
+        <div class="flat-jacket" :class="{'album-sheet':face.c===4&&!face.v&&!style.photo}">
+          <span class="endpaper" aria-hidden="true"/>
+          <Cover :book="book" :preview="style"/>
+          <span v-html="spine"/><span v-html="back"/>
+        </div>
+        <Cover class="loose-proof" :book="book" :preview="style"/>
       </div>
-      <div v-else-if="!compare&&pose!=='上架看'" class="proof-turn" @pointerdown="begin" @pointermove="move"
+      <div v-else-if="!compare&&pose!=='上架看'" class="proof-turn" :class="{album}" @pointerdown="begin" @pointermove="move"
         @pointercancel="drag=undefined" @lostpointercapture="drag=undefined" @pointerup="drag=undefined">
-        <BoundVolume :book="book" :preview="style" :turn="angle" :height="size"
-          :tilt="pose==='立体'?42:0" :roll="pose==='立体'?-34:0"/>
+        <BoundVolume :book="book" :preview="style" :turn="turn" :height="size"
+          :tilt="album?-18:pose==='立体'?42:0" :roll="pose==='立体'&&!album?-34:0"/>
       </div>
       <div v-if="compare||pose==='上架看'" class="ink-window proof-shelf" :class="{'is-paired':compare}" inert>
         <ShelfRoom :items="previewSet" :initial="book.id" :family="family" :paused="true" :busy="false" :filtered="false"
@@ -131,28 +139,23 @@ function begin(e:PointerEvent){
   --desk-primary:#1b4c41;--desk-reversed:#fff}
 .proof-space.deep{background-color:#202422;background-image:linear-gradient(112deg,#161a1966,#20282700),var(--tex-linen);
   --desk-text:#ede9de;--desk-plate:#222d29f5;--desk-primary:#d7bc91;--desk-reversed:#1a2421}
-.proof-space.opened{
-  background-color:#956038;--desk-plate:#191613ed;--desk-text:#eee6d6;--desk-primary:#bf9363;--desk-reversed:#21130c;
-  background-image:radial-gradient(ellipse at 49% 15%,#ffebbd5e,transparent 69%),
-    linear-gradient(106deg,#241006c2,transparent 31%,#4223133d 63%,#1c0b04cc),
-    repeating-linear-gradient(0deg,#1d0b0347 0 1px,#ffebba33 1px 2px,transparent 3px 173px),
-    url('../grain-nut.jpg'),url('../grain-pine.jpg');
-  background-size:auto,auto,auto,1230px auto,700px auto;background-blend-mode:normal,normal,normal,overlay,normal
+.proof-space.opened{background:#382317;--desk-plate:#191613ed;--desk-text:#eee6d6;--desk-primary:#bf9363;--desk-reversed:#21130c}
+/* 把纸样和工具固定在同一块台面上。尺规占据工作区的边缘，不挡住画面。 */
+.proof-space.opened .proof-stage{
+  isolation:isolate;background:url('../binding-bench.jpg') center/100% 100% no-repeat;
+  box-shadow:inset 0 0 40px #2513044a
 }
-.proof-space.opened.deep{background-image:linear-gradient(150deg,#130c08e0,#33211782),url('../grain-nut.jpg');background-blend-mode:normal,normal}
-.proof-space.opened .proof-stage{box-shadow:inset 0 7px 32px #1f0f079e}
-.binding-tools{position:absolute;inset:0;overflow:hidden;pointer-events:none;filter:drop-shadow(1px 3px 3px #1b0b0580)}
-.binding-tools i{position:absolute}
-.binding-tools .measure{top:-6px;left:9%;width:64%;height:clamp(12px,3cqh,26px);transform:rotate(-.35deg);background:
- repeating-linear-gradient(90deg,#2c2116aa 0 1px,transparent 1px 40px) bottom / 100% 83%,
- repeating-linear-gradient(90deg,#3d302677 0 1px,transparent 1px 4px) bottom / 100% 34%,
- linear-gradient(#968369,#d1bd9c 58%,#c1ac8a);background-repeat:no-repeat;box-shadow:inset 0 -1px #503d2c,0 1px #d6bb9b}
-.binding-tools .folder{width:18%;height:3.1%;right:8%;top:5.5%;border-radius:92% 14% 18% 77%/70% 36% 24% 61%;transform:rotate(-1.6deg);
- background:linear-gradient(#fff3cd,#f3e8cc 35%,#ceb692 82%,#8a6e4f);box-shadow:inset 0 1px 2px #fff3cb,0 2px 0 #5c402ae6}
-.binding-tools .pencil{right:12%;top:10.6%;height:4px;width:13%;background:linear-gradient(#2c241a,#553a29,#140b04);transform:rotate(1deg)}
-.binding-tools .pencil:before{content:'';position:absolute;inset:0 100% 0 auto;width:13px;background:linear-gradient(90deg,#12100a 28%,#ddc49e 29%);clip-path:polygon(0 50%,100% 0,100% 100%)}
-.binding-tools .thread{right:-1.4%;top:6%;width:6%;aspect-ratio:1;transform:rotate(7deg) scaleY(.87);border-radius:50%;background:radial-gradient(circle at 53% 49%,#180c04 16%,#6d4931 23%,#ead3a5 24%,#c7a777 27%,transparent 29%),repeating-radial-gradient(#d7bf99 0 1px,#b9a47d 2px,#d7bb8f 3px);box-shadow:inset 0 -4px 6px #54301b8f,0 8px #ac926a,0 14px #927246,0 18px 6px #27190f98}
-@container (max-height:315px){.binding-tools .pencil,.binding-tools .measure{display:none}}
+.proof-space.opened .proof-stage:after{content:'';position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(101deg,#23160913 13%,transparent 31% 50%,#130b0316 57%,transparent 68% 78%,#25130016)}
+.proof-space.opened.deep .proof-stage:before{content:'';position:absolute;inset:0;background:#1a100991}
+.bench-scale{position:absolute;inset:0 0 auto 0;height:clamp(14px,2.6cqh,22px);display:flex;align-items:flex-start;
+  justify-content:space-between;padding-inline:5.5% 3.5%;background:#29231ecf;color:#d6c9ad;font:10px/1.3 var(--font-ui)}
+.bench-scale:after,.bench-scale:before{content:'';position:absolute;pointer-events:none}
+.bench-scale:after{inset:58% 0 0;background:repeating-linear-gradient(90deg,#b3a387a3 0 1px,transparent 1px .76cqw)}
+.bench-scale:before{left:0;top:100%;height:100cqh;width:clamp(10px,1.2cqw,20px);
+  background:repeating-linear-gradient(#a79479ba 0 1px,transparent 1px .76cqw) right/54% 100% no-repeat,#29231ed6}
+.bench-scale i{font-style:normal;letter-spacing:.1em;text-shadow:0 1px 1px #281707}
+.bench-scale i:nth-child(4){color:#efbc73}
 .proof-space.opened .proof-dock{position:absolute;top:43%;left:1.2%;transform:translateY(-50%);flex-direction:column;gap:3px;margin:0;padding:7px 4px;border-radius:4px;font-size:13px}
 .proof-space.opened .proof-dock button{padding:5px 7px;border-radius:2px}
 .sheet-swatches{display:flex;gap:clamp(12px,2.75cqw,42px);align-items:center;justify-content:center;overflow:auto;min-width:0;
@@ -166,27 +169,97 @@ function begin(e:PointerEvent){
 .sheet-swatches button[aria-pressed=true] i,.sheet-swatches button:hover i{outline:2px solid #e2b772;outline-offset:3px}
 .proof-stage{height:100%;min-height:0;min-width:0;position:relative;container-type:size}
 .proof-turn{position:absolute;inset:0;perspective:1850px;touch-action:none;cursor:grab;filter:drop-shadow(-5px 9px 5px #27190c40) drop-shadow(-16px 28px 17px #28180754)}
+.proof-turn.album{perspective:4200px;filter:drop-shadow(2px 4px 2px #190e0730) drop-shadow(15px 21px 15px #2a1e1048)}
+.proof-turn.album :deep(.edge){
+ filter:grayscale(.82);border:0;box-shadow:inset 0 1px 0 #fff6,inset 0 -1px 0 #120b047a
+}
+.proof-turn.album :deep(.edge.side){
+ background:linear-gradient(90deg,transparent 89%,#1b1b1b 90%),repeating-linear-gradient(90deg,#efede7 0,#dbd9d1 2px,#f4f3ec 3px,#e1dfd7 7px,#cbc9c0 8px,#ebe8e1 10px)
+}
+.proof-turn.album :deep(.edge.top){
+ background:linear-gradient(0deg,transparent 87%,#262528 88%),repeating-linear-gradient(#f8f6ec,#dedbd0 3px,#eeeae1 5px)
+}
+.proof-turn.album :deep(.edge.top:before){background:linear-gradient(0deg,#fff3,#fff5 55%,#ffffff00 80%);box-shadow:inset 0 3px 7px #0906033a}
+.proof-turn.album :deep(.front:after){
+ background:linear-gradient(90deg,#1a1919 0,#353434 2.8%,#11100f 4%,#06040131 4.7%,transparent 7.5%),linear-gradient(130deg,#fff2,transparent 48%,#0001)
+}
+.proof-turn.album :deep(.edge.side:before){background:linear-gradient(90deg,#160e069e,#231c1074 29%,#221e1755 86%,#14120b81),repeating-linear-gradient(91deg,#07071124,transparent 3px 6px)}
 .proof-turn:active{cursor:grabbing}
 .proof-turn:not(:active) .bound-volume{transition:transform .33s cubic-bezier(.2,.72,.3,1)}
-.flat-jacket{
-  --span:calc(2.93 * var(--cover-ratio) + var(--spine-ratio));
-  position:absolute;inset:0 0 0 5%;margin:auto;display:grid;align-items:stretch;
-  height:min(70cqh,calc(85cqw / var(--span)));aspect-ratio:var(--span);
-  grid-template-columns:.44fr 1fr calc(100% * var(--spine-ratio) / var(--span)) 1fr .49fr;
-  filter:drop-shadow(-3px 5px 3px #170e0a55) drop-shadow(-9px 14px 12px #170b0770)
+.proof-spread{
+  --span:calc(3.78 * var(--cover-ratio) + var(--spine-ratio));
+  position:absolute;inset:2% 0 0 4%;margin:auto;aspect-ratio:var(--span);
+  height:min(53cqh,calc(81cqw / var(--span)));
+  display:grid;grid-template-columns:calc(100% * (2.69 * var(--cover-ratio) + var(--spine-ratio)) / var(--span)) 1fr;
+  column-gap:calc(100% * .14 * var(--cover-ratio) / var(--span));grid-template-rows:minmax(0,1fr);
 }
-.flat-jacket span,.flat-jacket :deep(svg),.flat-jacket .ink-book-cover{min-width:0;width:100%;height:100%;display:block;border-radius:0;box-shadow:none}
-.flat-jacket span{position:relative;overflow:hidden}
-.flat-jacket .flap{background:var(--jacket);color:var(--type)}
-.flat-jacket .flap.inner{background:linear-gradient(100deg,#ebdcbc,#f5ead7 60%,#c9ad87 99%);color:#584a37;display:grid;place-items:center}
-.flat-jacket .flap.inner:before{content:'';position:absolute;inset:10% 24%;border-block:1px solid #94764880}
-.flat-jacket :deep(.edition-drawing){background-color:var(--jacket)}
-.flat-jacket:after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(104deg,#fff9df22,transparent 38%,#05060525),var(--tex-linen) center/171px;mix-blend-mode:soft-light;opacity:.6}
-.flat-jacket .flap.inner b{writing-mode:vertical-rl;font:500 clamp(10px,1.6cqh,20px)/1.65 var(--ink-serif);max-height:80%;letter-spacing:.18em;overflow:hidden}
-.flat-jacket .flap svg{opacity:.54}
-.flat-jacket span:after{content:"";position:absolute;inset:0;pointer-events:none;
- background:linear-gradient(90deg,#39201245,transparent 3% 96%,#fffbdf24 99%,#31140733),var(--tex-linen);
- background-size:auto,200px;mix-blend-mode:soft-light;box-shadow:inset 2px 0 3px #0f08032e,inset -1px 0 #ffebcf4d}
+.flat-jacket{
+  position:relative;display:grid;grid-template-columns:.69fr 1fr calc(100% * var(--spine-ratio) / (2.69 * var(--cover-ratio) + var(--spine-ratio))) 1fr;
+  min-width:0;grid-template-rows:minmax(0,1fr);background:var(--jacket);
+  box-shadow:-1px 1px 1px #110b0694,0 3px 3px #1b0b0099,1px 9px 6px #20130573,7px 23px 18px #1d0d0080
+}
+.flat-jacket:before{content:'';position:absolute;left:24%;right:3%;bottom:-6.2%;height:8%;z-index:-1;
+ background:#19090180;filter:blur(11px)}
+.flat-jacket>span,.flat-jacket :deep(svg.edition-drawing),.proof-spread .ink-book-cover{
+ min-width:0;width:100%;height:100%;display:block;border-radius:0;box-shadow:none}
+.flat-jacket>span{position:relative;overflow:hidden}
+/* 衬纸、布面与印相纸分开打光。书衣和单张校样使用同一套印版，压槽只留在装订处。 */
+.flat-jacket .endpaper{
+ border:clamp(2px,.34cqw,6px) solid var(--jacket);border-right:0;border-radius:2px 1px 0 2px;
+ background:linear-gradient(92deg,#41270e1c,transparent 12% 64%,#412f1117 76%,#fffdf56b 79%,#54350914 96%,#3c261a30),
+  linear-gradient(178deg,#f9f6e8,#e9e1cf 63%,#d9ceba);
+ box-shadow:inset 0 0 3px #2d1b0961,inset -3px 0 6px #170d0328
+}
+.flat-jacket .endpaper:before,.flat-jacket>span:after,.flat-jacket:after,.proof-spread .ink-book-cover:before{
+ content:'';position:absolute;inset:0;pointer-events:none
+}
+.flat-jacket .endpaper:before{
+ background:var(--tex-stock) 59% 46%/cover;mix-blend-mode:multiply;opacity:.6
+}
+.flat-jacket .endpaper:after{
+ background:linear-gradient(90deg,#60481e1c,transparent 1%,#fff8 1.4%,transparent 2.6% 74%,#96764b24 77%,#fffcf987 78.1%,#97795418 78.8%,transparent 81%),
+   linear-gradient(180deg,transparent 95%,#765c3814 95.5%,#fff3 96%,transparent 97%);
+ box-shadow:inset 5px 6px 14px #3a28111a
+}
+.proof-space .proof-spread .ink-book-cover:before,.flat-jacket>span:nth-child(n+3):after,
+.flat-jacket.album-sheet>span:last-child:before{
+ background:var(--binding-surface,var(--tex-stock) center/286px);opacity:var(--binding-strength,.36);
+ mix-blend-mode:var(--binding-blend,multiply);z-index:1
+}
+.proof-spread .ink-book-cover:after,.flat-jacket>span:last-child:before{
+ content:'';position:absolute;inset:0;pointer-events:none;z-index:2;
+ background:linear-gradient(90deg,#fff1de28,transparent 2% 95%,#110e0e28 99%,#0106074f);
+ box-shadow:inset 1px 1px 1px #fff2,inset 0 -1px 2px #1d0e0442
+}
+.flat-jacket>span:last-child:before{transform:scaleX(-1)}
+.flat-jacket>span:nth-child(3){
+ z-index:1;box-shadow:-1px 2px 4px #0e0e0a80,1px 1px 4px #0e0e0aa3;transform:scaleY(1.006);border-radius:4%
+}
+.flat-jacket>span:nth-child(3):before{
+ content:'';position:absolute;inset:0;pointer-events:none;
+ background:linear-gradient(90deg,#02060978,#0a101621 7%,#ffffff0a 17%,#fbfbf418 50%,#0001 91%,#0006)
+}
+.flat-jacket:after{
+ background:linear-gradient(101deg,#271c121f,transparent 35%,#060b0f13 48%,#fbf3dc10 59%,transparent 68%,#25170e0d 93%);
+ z-index:2
+}
+.proof-space .album-sheet>span:nth-child(3):before{background:linear-gradient(90deg,#0007,#10100e33 21%,#ffffff09 62%,#0008)}
+/* 只在展开打样时标裁切线，照片本身、保存结果和书架不带标记。 */
+.proof-space .album-sheet>span:is(.ink-book-cover,:last-child):after{
+ opacity:1;mix-blend-mode:normal;--rule:#ad572a42;
+ background:linear-gradient(90deg,transparent 7%,var(--rule) 7% calc(7% + 1px),transparent 0 93%,var(--rule) 93% calc(93% + 1px),transparent 0),
+   linear-gradient(transparent 5%,var(--rule) 5% calc(5% + 1px),transparent 0 95%,var(--rule) 95% calc(95% + 1px),transparent 0)
+}
+.proof-spread .loose-proof{
+ align-self:end;height:95%;
+ box-shadow:-1px 1px #e4d7bf,0 2px 2px #2113065c,2px 7px 7px #24120261,5px 13px 16px #2e160b59
+}
+.proof-spread .loose-proof.ink-book-cover:after{
+ background:linear-gradient(102deg,#fff2db05,#fbf2e620 28%,#ffefde0d 49%,#f9f8f630 63%,#f1ead809 82%,#120b0421);
+ box-shadow:inset 0 0 0 1px #ffffff26,inset 0 -1px 1px #291c0c28
+}
+:root[data-texture=flat] .proof-spread{--tex-stock:none}
+:root[data-texture=flat] .flat-jacket:after,:root[data-texture=flat] .proof-spread .loose-proof:after{background:none}
 @media(max-height:620px){
  .proof-space.opened .proof-dock{gap:1px;padding:3px}
  .proof-space.opened .proof-dock button{min-height:24px;padding:3px 6px}
@@ -196,7 +269,7 @@ function begin(e:PointerEvent){
 @container proof (max-width:680px){
  .proof-space.opened .proof-dock{position:static;transform:none;flex-direction:row;justify-content:center;margin:0;border-radius:0;flex-wrap:wrap}
  .proof-space.opened{grid-template-rows:minmax(0,1fr) auto auto}
- .flat-jacket{inset:0}
+ .proof-spread{inset:1% 0 0 2%;height:min(53cqh,calc(92cqw / var(--span)))}
  .sheet-swatches{gap:5px}
  .sheet-swatches button i b{visibility:hidden}
 }

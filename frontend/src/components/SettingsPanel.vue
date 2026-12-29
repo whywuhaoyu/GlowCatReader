@@ -13,7 +13,7 @@ import ContentPreferences from './ContentPreferences.vue'
 
 const pages=[
   {id:'appearance',icon:PanelsTopLeft,name:'软件外观',terms:'主题 颜色 字号 密度 动效 纸纹 导航栏 图标 深色 暗墨 浅色 纸白 跟随系统 暖纸 窗口外观'},
-  {id:'study',icon:Library,name:'书房与书架',terms:'记住上次视图 减少动态效果 私人 配色 主题 风格 胡桃 白橡 海上夜航 旧书店 现代 海岸 进度书签 装饰 书房名称 管理页'},
+  {id:'study',icon:Library,name:'书房与书架',terms:'陈列 共用 同步 搭配 全局 记住上次视图 减少动态效果 私人 配色 主题 风格 胡桃 白橡 海上夜航 旧书店 现代 海岸 进度书签 装饰 书房名称 管理页'},
   {id:'covers',icon:Layers,name:'封面与装帧',terms:'默认封面 自动搭配 图案 纹理 工坊 书脊 纸纹'},
   {id:'reading',icon:BookOpen,name:'小说阅读',terms:'正文 字体 排版 纸色 行距 版心 缩进 翻页 段距 字号 主题'},
   {id:'comic',icon:Image,name:'漫画阅读',terms:'方向 布局 双页 从右到左 画面 缩放 单页 条漫 连续'},
@@ -95,7 +95,14 @@ async function saveStyle(patch?:Partial<typeof appearance.value>){
   }catch{if(id===saveId)status.value='尚未同步'}
 }
 watch(()=>props.section,()=>{status.value='';canvas.value?.scrollTo(0,0);void locate()},{flush:'post'})
-watch(theme,()=>{if(study.value.extend)extendStudy(false);void saveStyle()})
+const windowTheme=computed({
+  get:()=>study.value.extend?'study':theme.value,
+  set:(value:string)=>{
+    if(value!=='study')theme.value=value
+    extendStudy(value==='study')
+    void saveStyle()
+  }
+})
 </script>
 
 <template>
@@ -132,13 +139,14 @@ watch(theme,()=>{if(study.value.extend)extendStudy(false);void saveStyle()})
           <section class="window-theme">
             <header class="pref-row">
               <h2>窗口外观</h2>
-              <select aria-label="窗口外观" v-model="theme">
+              <select aria-label="窗口外观" v-model="windowTheme">
+                <option value="study">跟随书房</option>
                 <option v-for="(label,key) in themes" :key="key" :value="key">{{label}}</option>
               </select>
             </header>
             <div class="theme-choice" role="radiogroup" aria-label="预览窗口颜色">
               <label v-for="(label,key) in papers" :key="key">
-                <input type="radio" name="window-theme" v-model="theme" :value="key">
+                <input type="radio" name="window-theme" v-model="windowTheme" :value="key">
                 <span :class="['theme-frame',key]" aria-hidden="true">
                   <span>秋深时，书店窗外的梧桐叶落尽了。书页间夹着一张从前的船票，背面用铅笔记着归港的时间。</span>
                   <small>第 14 页</small>
@@ -180,7 +188,7 @@ watch(theme,()=>{if(study.value.extend)extendStudy(false);void saveStyle()})
           <slot name="models"/>
         </template>
         <template v-else>
-          <header class="pref-row"><h2>光猫阅读</h2><span>GlowCat Reader　0.2.7</span></header>
+          <header class="pref-row"><h2>光猫阅读</h2><span>GlowCat Reader　0.2.8</span></header>
           <article class="help">
             <h3>从哪里开始</h3>
             <p>把图书和漫画拖入书架，或用「手机传书」从同一局域网的手机导入。漫画图片文件夹和漫画 PDF 可在「漫画」中导入。在线找书前，先在来源中心选择可信的来源，启用后再去发现。</p>
@@ -192,7 +200,11 @@ watch(theme,()=>{if(study.value.extend)extendStudy(false);void saveStyle()})
           </section>
           <article class="help">
             <h3>本次更新</h3>
-            <p>在「书架」或「漫画」顶部点「书房」选择布局、房间和配色。左右键选书，空格抽出，回车开读。点「视图」可切回平面书架。封面工坊支持逐本锁定、版式对照与撤销。</p>
+            <p>选一间书房就能配好布局、陈列和颜色。打开「全局跟随书房配色」，「最近」等页面也会换色。小说和漫画可以共用搭配，阅读纸色单独保留。</p>
+            <p>午后旧书店可以从露出的书口选中下层书。胡桃木柜调整了光影和铜猫摆放，封面工坊更新了衬纸、皮纹和摄影书衣。</p>
+            <p>从头重读失败后再试，成功时会清除旧错误。想回到原来的章节，可以在「阅读记录」里找「重读前」。</p>
+            <h3>常用操作</h3>
+            <p>在「书架」或「漫画」顶部点「书房」选择房间，再按需要微调。左右键选书，空格抽出，回车开读。点「视图」可切回平面书架。封面工坊支持逐本锁定、版式对照与撤销。</p>
             <p>在「最近」点主书封面下方的箭头换书，点中间的序号回到最近一本。点「盲读一页」先读本地 TXT 或 EPUB 的开篇，揭晓书名后再决定要不要打开。</p>
             <p>读小说时打开「阅读尺」，用鼠标指向当前行。点图钉可以固定高度，滚动时让文字从尺下经过。退出本书后自动收起。</p>
             <h3>第三方声明</h3>
@@ -221,20 +233,20 @@ watch(theme,()=>{if(study.value.extend)extendStudy(false);void saveStyle()})
 .pref-index nav{display:flex;flex-direction:column;align-items:stretch;gap:3px}
 .ink-window .preferences .pref-index nav button,.ink-window .preferences .pref-index .pref-return{
   display:flex;justify-content:flex-start;align-items:center;gap:12px;border:0;border-radius:3px;color:var(--ui-ink);
-  font:400 clamp(14px,calc(16px * var(--font-scale,1)),19px)/1.5 var(--font-ui);padding:8px 9px;
+  font:400 var(--desk-size)/1.5 var(--font-ui);padding:8px 9px;
   min-height:clamp(39px,5.6vh,55px);background:none;text-align:left;white-space:normal;flex:none}
 .ink-window .preferences .pref-index nav button:hover,.ink-window .preferences .pref-index .pref-return:hover{background:var(--ui-hover)}
 .ink-window .preferences .pref-index nav button[aria-current]{font-weight:600;color:var(--ui-accent);background:var(--chosen);box-shadow:inset 0 -2px color-mix(in srgb,var(--ui-accent) 55%,transparent)}
 .ink-window .preferences .pref-index button svg{width:19px;height:19px;stroke-width:1.55}
-.ink-window .preferences .pref-index .pref-return{padding-left:0;gap:5px;font-size:17px}
+.ink-window .preferences .pref-index .pref-return{padding-left:0;gap:5px;font-size:var(--desk-size)}
 .ink-window .preferences .pref-index .field-search{display:flex;align-items:center;width:100%;max-width:none;min-width:0;
   color:var(--ui-muted);padding:0 8px;gap:6px;line-height:1.5;min-height:37px;background:var(--ui-control);border:1px solid var(--ui-line)}
 .ink-window .preferences .pref-index .field-search input{padding:4px 0;min-width:0;width:100%;border:0;background:none}
 .ink-window .preferences .pref-index .field-search:focus-within{outline:2px solid var(--ui-accent)}
 .ink-window .preferences .pref-index .field-search button{padding:1px 3px;min-width:21px}
-.ink-window .preferences .pref-heading h1{font:550 clamp(25px,2.49vw,38px)/1.4 var(--ink-serif);letter-spacing:.03em}
+.ink-window .preferences .pref-heading h1{font:600 var(--desk-title)/1.4 var(--ink-serif);letter-spacing:.03em}
 @media(max-width:900px){
- .ink-window .preferences .pref-index nav button{font-size:14px;padding-inline:4px;gap:8px}
+ .ink-window .preferences .pref-index nav button{font-size:var(--desk-size);padding-inline:4px;gap:8px}
  .ink-window .preferences .preference-content{padding-inline:22px}
 }
 @media(max-width:630px){
@@ -243,7 +255,6 @@ watch(theme,()=>{if(study.value.extend)extendStudy(false);void saveStyle()})
  .pref-index nav{grid-column:1/-1;flex-direction:row;overflow-x:auto}
  .ink-window .preferences .pref-index nav button{white-space:nowrap}
 }
-.pref-heading h1{font:600 calc(23px * var(--font-scale))/1.4 var(--ink-serif)}
 .pref-heading small{font-size:13px;color:var(--ui-accent)}
 .pref-heading .problem,.preferences :deep(.pref-error){color:var(--danger)}
 .preference-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
@@ -252,8 +263,8 @@ watch(theme,()=>{if(study.value.extend)extendStudy(false);void saveStyle()})
   padding-inline:var(--folio-gutter)
 }
 .preference-content>*{flex:none;min-width:0}
-.preferences :deep(.pref-row h2),.preferences :deep(.content-prefs h2),.preferences :deep(.reading-defaults h2){font:600 20px/1.45 var(--ink-serif)}
-.preferences :deep(.pref-row h3),.preferences h3{font:600 16px/1.5 var(--font-ui)}
+.preferences :deep(.pref-row h2),.preferences :deep(.content-prefs h2),.preferences :deep(.reading-defaults h2){font:600 var(--desk-subtitle)/1.45 var(--ink-serif)}
+.preferences :deep(.pref-row h3),.preferences h3{font:600 var(--desk-book)/1.5 var(--font-ui)}
 .preferences :deep(.pref-row p),.preferences :deep(.content-prefs p),.help p{
   font-size:var(--desk-size,14px);line-height:1.75;margin:5px 0 0;color:var(--ui-muted);text-wrap:pretty
 }

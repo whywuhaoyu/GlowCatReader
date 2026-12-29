@@ -2,7 +2,7 @@
 import {computed,nextTick,ref,useId} from 'vue'
 import {LayoutGrid,GalleryHorizontal,List,Table2,BookOpen,ChevronDown,Maximize2,Check} from 'lucide-vue-next'
 import {columnOptions,type ShelfView} from '../shelf_layout'
-import {arrangements,study,studyImmersive,updateStudy,rooms,type Arrangement,type Study} from '../study'
+import {arrangements,studyFor,studyImmersive,updateStudy,rooms,type Arrangement,type Study} from '../study'
 import StudyChoices from './StudyChoices.vue'
 
 const props=defineProps<{columns:number;comic?:boolean;ordinary?:boolean}>()
@@ -16,7 +16,7 @@ const modes=[
 ] as const
 const sizes={roomy:'舒展',normal:'标准',dense:'密集'} as const
 const family=computed(()=>props.comic?'comic':'novel')
-const pref=computed(()=>study.value[family.value])
+const pref=computed(()=>studyFor(family.value))
 const real=computed(()=>!props.ordinary&&pref.value.physical)
 const options=computed(()=>modes.filter(m=>!props.comic||m.value!=='table'))
 const label=computed(()=>real.value?arrangements[pref.value.layout]:options.value.find(m=>m.value===view.value)?.label)
@@ -86,21 +86,21 @@ function spacing(value:Study['spacing']){updateStudy(family.value,{spacing:value
 </template>
 <style scoped>
 .study-picker{display:flex;align-items:center;gap:3px;flex:none;font:inherit}
-.study-picker button.study-toggle,.study-picker .study-pop button:not(.study-rooms button){
+.study-picker button.study-toggle,.study-picker .study-modes button{
   color:var(--ui-ink);background:transparent;border:none;padding:7px 9px;display:inline-flex;align-items:center;justify-content:center;
   min-height:32px;height:auto;gap:6px;white-space:nowrap;cursor:pointer;font:inherit;border-radius:4px
 }
 .study-picker button.study-toggle svg,.study-modes button svg{width:16px;height:16px;flex:none;stroke-width:1.6}
 .study-picker .study-toggle svg:last-child{width:12px;color:var(--ui-muted)}
-.study-picker .study-toggle:hover,.study-picker .study-pop button:enabled:hover{color:var(--ui-accent);background:var(--ui-hover)}
-.study-picker .study-pop button[aria-pressed=true]{color:var(--ui-accent);background:var(--chosen);font-weight:600}
+.study-picker .study-toggle:hover,.study-picker .study-modes button:enabled:hover{color:var(--ui-accent);background:var(--ui-hover)}
+.study-picker .study-modes button[aria-pressed=true]{color:var(--ui-accent);background:var(--chosen);font-weight:600}
 .study-picker .study-pop{
   position:fixed;margin:0;inset:auto;top:50px;left:10px;max-width:calc(100vw - 20px);max-height:calc(100vh - 70px);
   padding:17px 18px;overflow:auto;overscroll-behavior:contain;border-radius:7px;border:1px solid var(--ui-line);
   background:var(--ui-control);color:var(--ui-ink);box-shadow:0 12px 48px #111c1c30,0 2px 8px #111c1c0d;
   text-align:left;font:400 var(--desk-size)/1.5 var(--font-ui);white-space:normal;box-sizing:border-box
 }
-.study-picker .study-room-picker{width:534px}
+.study-picker .study-room-picker{width:610px}
 .study-picker .study-modes{width:384px}
 .study-modes h3{font:600 16px/1.5 var(--ink-serif);margin:0 0 8px;color:var(--ui-ink)}
 .study-modes h3:not(:first-child){border-top:1px solid var(--ui-line);margin-top:14px;padding-top:12px}

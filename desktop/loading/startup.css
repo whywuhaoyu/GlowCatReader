@@ -1,0 +1,39 @@
+/* 原生加载页和书库初始化共用同一张扉页。插图不包含书名和阅读记录。 */
+.first-light{
+  --paper:#f6f3ea;--ink:#1c413b;--pencil:#57675f;--line:#a883508c;--scene:var(--morning);--alert:#933c25;
+  position:fixed;inset:0;z-index:1000;box-sizing:border-box;overflow:auto;
+  display:flex;flex-direction:column;align-items:center;justify-content:safe center;
+  margin:0;padding:clamp(18px,4vh,52px) 6vw;text-align:center;
+  font:400 14px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--ink);background-color:var(--paper);
+  background-image:radial-gradient(ellipse at center,#fff4,transparent 75%),repeating-linear-gradient(0deg,#70481303 0 1px,transparent 1px 4px)
+}
+.first-light>*{flex:none}
+.first-light .dawn-print{position:relative;box-sizing:border-box;width:min(73vw,103vh,1040px);aspect-ratio:2.54;
+  background:var(--scene) center 54%/cover;border-radius:1px;
+  box-shadow:0 0 0 6px var(--paper),0 0 0 7px var(--line),0 12px 26px #28190712}
+.first-light .dawn-print::before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px #4d392027,inset 0 0 18px #6242170d}
+.first-light .dawn-signature{margin-top:clamp(26px,5.5vh,65px);display:flex;align-items:center;gap:14px}
+.first-light .dawn-signature img{width:clamp(32px,4.9vh,46px);height:auto}
+.first-light strong{font:600 clamp(27px,4.4vh,43px)/1.35 "Noto Serif SC","Source Han Serif SC","STZhongsong","SimSun",serif;letter-spacing:.12em}
+.first-light .dawn-caption{font:500 11px/1.5 Georgia,serif;text-transform:uppercase;letter-spacing:.36em;margin:8px 0 0 .36em;color:var(--pencil)}
+.first-light .dawn-trace{position:relative;overflow:hidden;width:132px;height:1px;margin-block:clamp(18px,4vh,46px) 14px;background:var(--line)}
+.first-light .dawn-trace::after{content:"";position:absolute;top:0;bottom:0;left:33%;width:34%;background:var(--ink)}
+.first-light p,.first-light #hint{max-width:40em;margin:0;letter-spacing:.06em;overflow-wrap:anywhere;color:var(--pencil)}
+.first-light #hint:not(:empty){margin-top:1em;color:var(--alert)}
+.first-light footer{display:flex;justify-content:center;gap:12px;margin-top:18px}
+.first-light button{font:inherit;cursor:pointer;border:1px solid var(--line);border-radius:4px;background:none;color:inherit;padding:7px 15px}
+.first-light button:first-child,.first-light button:hover{color:var(--paper);background:var(--ink)}
+.first-light button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+:root:not([data-startup-state]) .first-light footer{display:none}
+[data-startup-state=error] .first-light p{color:var(--alert)}
+[data-startup-state] .first-light .dawn-print{width:min(65vw,75vh,780px)}
+#app:not(:empty):not(:has(.opening-shelf))+.first-light{display:none}
+@media(prefers-color-scheme:dark){
+  .first-light{--paper:#112224;--ink:#f5e9ce;--pencil:#c1d0c6;--line:#d9bf8780;--scene:var(--evening);--alert:#ffbcaa;background-image:none}
+}
+@media(prefers-reduced-motion:no-preference){
+  :root:not([data-startup-state=error]) .first-light .dawn-trace::after{animation:turn-leaf 1.6s ease-in-out infinite alternate}
+}
+@keyframes turn-leaf{from{transform:translateX(-96%)}to{transform:translateX(96%)}}
+@media(max-height:440px){.first-light .dawn-print{width:54vh}.first-light .dawn-signature{margin-top:15px}}
+@media(forced-colors:active){.first-light .dawn-trace{border-bottom:1px solid CanvasText}}

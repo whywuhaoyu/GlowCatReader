@@ -19,10 +19,10 @@
 .center-top h1{white-space:nowrap}
 .center-top .center-back{padding:4px;margin-left:-5px;color:var(--ui-muted)}
 .center-top .center-tools{margin-left:auto}
-.center-controls .top-tabs small{font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+.center-controls .top-tabs small{font-size:var(--desk-small);font-weight:500;font-variant-numeric:tabular-nums}
 .center-options{padding-block:15px 5px;justify-content:space-between}
 .center-options .center-tools{gap:9px}
-.center-options select{width:auto;padding:6px 9px;background-color:transparent;font-size:13px;cursor:pointer}
+.center-options select{width:auto;padding:6px 9px;background-color:transparent;font-size:var(--desk-small);cursor:pointer}
 .type-options{gap:6px}
 .ui .type-options button{background:var(--nav-bg);border-radius:4px;color:var(--ui-muted);border:0;padding:5px 12px;font-size:calc(13px * var(--font-scale))}
 .ui .center-top .field-search{border-radius:4px;background:var(--nav-bg)}
@@ -40,12 +40,12 @@
 .ui .view-switch button{padding:6px}
 .ui .view-switch svg{width:17px;height:17px;stroke-width:1.8}
 .source-filters{margin:10px 0 6px;padding:14px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;background:var(--ui-surface);border-radius:6px}
-.source-filters select{padding:6px 8px;font-size:13px}
-.source-center .catalog-summary{padding:6px 0 13px;gap:4px 16px;font-size:13px;color:var(--ui-muted)}
+.source-filters select{padding:6px 8px;font-size:var(--desk-small)}
+.source-center .catalog-summary{padding:6px 0 13px;gap:4px 16px;font-size:var(--desk-small);color:var(--ui-muted)}
 .source-center .catalog-summary label{display:flex;flex-direction:row;gap:7px;align-items:center;cursor:pointer}
-.catalog-summary .link{padding:3px 4px;font-size:13px}
+.catalog-summary .link{padding:3px 4px;font-size:var(--desk-small)}
 .catalog-summary .reset{margin-left:auto}
-.center-status{color:var(--ui-accent);font-size:13px;padding:3px 0 9px;overflow-wrap:anywhere}
+.center-status{color:var(--ui-accent);font-size:var(--desk-small);padding:3px 0 9px;overflow-wrap:anywhere}
 .center-status button{padding:3px 6px}
 .source-items{margin-bottom:8px}
 .source-item{min-width:0;display:grid;align-items:center;column-gap:14px;position:relative}
@@ -102,7 +102,7 @@
 .source-grid .source-row-actions .link:hover{background:var(--chosen)}
 .source-state .verified{color:var(--ui-accent)}
 .source-state .has-error,.source-info .restricted{color:var(--folio-rust)}
-.source-center .source-row-actions button{font-size:13px;padding:5px 8px}
+.source-center .source-row-actions button{font-size:var(--desk-small);padding:5px 8px}
 .source-row-actions button svg{width:15px;height:15px}
 .source-row-actions button.source-toggle{border:1px solid var(--ui-line);min-width:72px;color:var(--ui-accent)}
 .source-row-actions button.source-toggle[aria-pressed=true]{background:var(--chosen);border-color:transparent;gap:4px}
@@ -205,14 +205,14 @@
   .center-top .center-tools{width:100%}.center-tools .field-search{flex:1}
   .source-center .top-tabs{gap:3px 14px}
   .source-center .center-controls{max-height:48%}
-  .source-center .top-tabs button{font-size:13px;padding-block:5px}
+  .source-center .top-tabs button{padding-block:5px}
 }
 
 .catalog-summary .health-phases{margin-left:auto;display:flex;gap:2px}
 .catalog-summary .health-phases button{min-height:27px;padding:3px 9px;font-size:calc(13px * var(--font-scale))}
 .center-status progress{width:clamp(70px,17vw,260px);height:6px;accent-color:var(--ui-accent)}
 
-.source-center .center-top h1 span{font:500 clamp(15px,1.27vw,20px)/1.4 var(--font-ui)}
+.source-center .center-top h1 span{font:500 var(--desk-book)/1.4 var(--font-ui)}
 .source-center:has(.register) .center-controls{padding-top:clamp(9px,1.8vh,20px)}
 .source-center:has(.register) .center-top{margin-bottom:2px}
 .source-center:has(.register) .center-options{padding-block:8px 3px}

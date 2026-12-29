@@ -1,2 +1,22 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/svg+xml" href="../desktop/loading/icon.svg"><title>光猫阅读</title></head><body style="margin:0"><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="../desktop/loading/icon.svg">
+  <link rel="stylesheet" href="../desktop/loading/startup.css">
+  <style>.first-light{--morning:url('./src/tide-bay.jpg');--evening:url('./src/tide-night.jpg')}</style>
+  <title>光猫阅读</title>
+</head>
+<body style="margin:0">
+  <div id="app"></div>
+  <article class="first-light">
+    <div class="dawn-print" aria-hidden="true"></div>
+    <div class="dawn-signature"><img src="../desktop/loading/icon.svg" alt="" width="42" height="42"><strong>光猫阅读</strong></div>
+    <span class="dawn-caption" lang="en">GlowCat Reader</span>
+    <span class="dawn-trace" aria-hidden="true"></span>
+    <p role="status">正在打开本地书架…</p>
+  </article>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

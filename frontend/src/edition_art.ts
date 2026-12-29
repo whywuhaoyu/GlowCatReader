@@ -2,6 +2,8 @@
 import {bindingFor,savedChoice,type CoverBook,type CoverChoice} from './cover_design'
 import {coastalPrint} from './coastal_print'
 import {seriesFor} from './catalogue'
+import seaWall from './sea-wall.jpg'
+import breakwater from './breakwater.jpg'
 
 export interface Binding {
   c:number;v:number;bg:string;ink:string;title:string;author:string;style:CoverChoice
@@ -18,14 +20,15 @@ export function editionFor(book:CoverBook,choice:CoverChoice=savedChoice(book)):
   const family=seriesFor(book)
   const c=choice.edition||1,v=choice.print||0
   let [bg,ink]=c===1?inks:paper[c]
-  if(c===3)bg=['#124644','#542838','#4d3329','#405968','#173535','#2f4d43'][v]
+  if(c===3)bg=['#1d4650','#542838','#4d3329','#405968','#173535','#2f4d43'][v]
   if(c===5)bg=['#243952','#224245','#3b3432','#523030','#363854','#1c334a'][v]
   if(c===7&&v===0){bg='#eeeae2';ink='#141b1d'}
   if(c===8&&(v===4||v===1))bg=v===4?'#2c493e':'#223933'
+  if(c===4&&!v)ink='#e35328'
   if(c===4&&v===6){bg='#a1b6c4';ink='#141d24'}
   const numbered=c===6||c===7
   const vol=choice.volume||(family.numbered&&family.number<10000?family.number:0)
-  const ratio=[0,.694,.632,.71,.793,.66,.677,.655,.694][c]
+  const ratio=[0,.694,.632,.71,v||choice.photo ? .793 : .694,.66,.677,.655,.694][c]
   const depth=[0,22,13,39,28,15,35,19,32][c]
   const d=choice.thickness??(c===6?depth:Math.round(depth*(.9+seed%23/100)))
   return {c,v,bg:choice.paper||bg,ink:choice.ink||ink,vol,ratio,d,style:choice,title:abbreviate(numbered&&vol?family.name:title,20)||'未命名',
@@ -42,6 +45,9 @@ const paper:Record<number,string[]> = {
 }
 let artId=0
 const serif='Noto Serif SC,Source Han Serif SC,STSong,SimSun,serif',sans='Noto Sans SC,Microsoft YaHei UI,sans-serif'
+// 同一底片的左右两段用于前后封，地平线在书衣摊开时连续。
+const photograph=(x:number,y:number,w:number,h:number,align='xMidYMid',source=seaWall)=>
+  `<image href="${source}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="${align} slice"/>`
 function typeLine(s:string,x:number,y:number,z:number,col:string,anchor='middle',f=serif,wt=560,space=0){
  return `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${col}" font-family="${f}" font-size="${z}" font-weight="${wt}" letter-spacing="${space}">${esc(s)}</text>`
 }
@@ -109,6 +115,35 @@ function panorama(v=0){
 function monogram(x:number,y:number,c:string,scale=1){
  return `<g transform="translate(${x},${y}) scale(${scale})" fill="none" stroke="${c}" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M-12 -1l1 -11 7 5q4 -1 8 0l7 -5 1 11M0 4Q-5 0 -15 1v10q10 -1 15 4 5 -5 15 -4V1Q5 0 0 4v10M-5 -2h1M4 -2h1"/></g>`
 }
+// 烫金海图的线条在书口自然截断。细线、虚线和星点共用一张版，散页和正式书衣的图案一致。
+function seaChart(back:boolean,ink:string){
+ const line=(d:string,weight=.54,extra='')=>path(d,'none',ink,weight,extra)
+ const coast=(d:string)=>line(d,.74,'stroke-dasharray=".58 2.3" stroke-linecap="round"')
+ const star=(x:number,y:number,n:number)=>`<g transform="translate(${x} ${y}) scale(${n})">`+
+    path('M0 -6L.82 -.82 5.8 0 .82 .82 0 6 -.82 .82 -5.8 0 -.82 -.82Z',ink)+
+    line('M-3.6 -3.6L3.6 3.6M-3.6 3.6L3.6 -3.6',.48)+'</g>'
+ const dust=seq(back?94:71,i=>{
+   const x=(83*i+17)%241,y=back?243-x*.6+36*Math.sin(i*4)+i%16:9+(i*i*29+57*i)%313
+   return !back&&x>81&&x<148&&y<229?'':dot(x,y,i%8===0?.93:i%3===0?.58:.34,ink)
+ })
+ if(back)return '<g opacity=".69">'+
+  coast('M-8 222C3 213 9 191 24 190C36 182 53 175 51 156S75 145 86 131S102 128 119 131S150 129 158 109S170 90 182 92S205 85 218 89S239 84 244 69')+
+  coast('M-5 287C15 267 23 266 38 255S57 253 75 248C93 245 83 211 105 221S131 211 137 205S161 199 171 185C178 172 179 166 197 164S224 157 250 134M225 64C214 55 232 41 244 27')+
+  dust+star(72,174,.46)+star(167,122,.39)+star(203,148,.32)+'</g>'
+ const rings=(x:number,y:number,n:number,d:string)=>seq(n,i=>{
+   const k=1-i*.84/n
+   return line(d,(i%4===0?.75:.48)/k,`transform="translate(${x} ${y}) scale(${k})"${i%5===3?' stroke-linecap="round" stroke-dasharray=".74 2"':''}`)
+ })
+ return '<g opacity=".77">'+
+   line('M-7 24C6 48 14 34 28 45S58 28 73 29C95 27 96 8 104 -6M-6 42C8 42 19 58 37 50S60 32 76 32S98 17 111 -6')+
+   rings(72,-4,5,'M-33 -8C-26 9 -18 9 -15 21S-5 18 3 19C20 20 23 1 24 -11')+
+   rings(231,133,8,'M29 -86C-2 -91 -1 -54 -28 -55C-56 -57 -38 -19 -63 -13S-90 1 -70 18C-55 27 -26 41 0 40S42 26 39 4')+
+   rings(14,274,14,'M-87 -120C-37 -146 -3 -128 6 -94S44 -64 55 -73C80 -91 81 -57 101 -46C144 -19 130 -4 96 17C64 36 96 67 28 80S-60 54 -75 37Z')+
+   line('M78 210C103 240 124 212 128 207S142 195 151 211Q167 215 149 239')+
+   coast('M-4 199Q19 216 38 230M14 75L33 86 55 96M166 231Q186 236 191 249L211 256M193 99Q214 104 240 81')+
+   dust+'</g>'+star(59,60,.88)+star(151,71,.71)+star(74,172,.94)+star(196,20,1)+
+   star(167,197,.83)+star(81,126,.63)+star(158,301,.97)+star(181,282,.57)+star(145,241,.39)
+}
 export function headland(width=960,height=118){
   // 短浪的留白从题签右侧逐渐收束。远景和礁石用不同方向的排线，窄横幅也保留日轮。
   const ink='currentColor'
@@ -133,7 +168,7 @@ export function headland(width=960,height=118){
     ${dot(731,37,13,'#bf6648')}<g opacity=".62">${wave}</g><g opacity=".88">${reefs.map(([x,y,w,h])=>rock(x,y,w,h)).join('')}</g></svg>`
 }
 
-export function editionArt(b:Binding,face:'front'|'spine'|'back'='front'){
+export function editionArt(b:Binding,face:'front'|'spine'|'back'='front',horizontal=false){
  const {c,bg,ink:k,v=0,style:p}=b,a=b.author,vol=b.vol
  const t=face==='spine'&&p.spine?abbreviate(p.spine,14):b.title
  const typeface=(s:string,f:string)=>{
@@ -169,33 +204,58 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front'){
   return vert(t.slice(0,n),x+(fs+4)/2,y,fs,color,h,2,font,bold)+vert(t.slice(n),x-(fs+4)/2,y,fs,color,h,2,font,bold)
  }
  if(face==='back'){
-  if(c===1||c===3||c===7){
+  if(c===3&&!v){
+   // 同一块布跨过书脊，封底保留烫金海图和印记，不虚构出版编号。
+   u=seaChart(true,p.ink||'#d7b984')+
+     (b.imprint?base(b.imprint,118,319,8,p.ink||foil):monogram(117,317,p.ink||foil,.49))
+  }else if(c===1||c===3||c===7){
    const line=c===3?'#dacda7':k
    u=`<g color="${line}" opacity=".58"><g transform="translate(211,-36) rotate(62) scale(1.38,1.02)">${contours(25,1.1)}</g><g transform="translate(-24,311) rotate(28) scale(1.6,1.42)">${contours(25,1.05)}</g></g>`
    if(b.imprint)u+=base(b.imprint,120,176,11,line)
   }
   if(c===6)u=`<g transform="translate(0,44) scale(.84,.83)">${panorama(v)}</g>`
   if(c===5)u=rect(12,10,214,320,'none','#b7b087',.8)+(v<3?stitch(18,v===1?6:4):'')
-  if(c===4)u=rect(0,145,240,130,salt)+lighthouse(61,239,.66,'#171a1b')
+  if(c===4)u=v===6?rect(0,145,240,130,salt)+lighthouse(61,239,.66,'#171a1b'):
+    photograph(-264,0,504,340)+(b.imprint?rect(12,288,122,30,bg)+base(b.imprint,73,307,9,k,sans):'')
   if(c===8)u=rect(0,216,240,56,'#f4eedd')+monogram(119,242,k,1.25)
   const cc=c===3?'#e6d5ae':c===8&&(v===4||v===1)?'#f4ead4':k
-  if(![1,3,7].includes(c)){
+  if(![1,3,7].includes(c)&&(c!==4||v===6)){
    u+=tx(b.imprint||'光  猫  阅  读',120,47,10,cc)+base(t,120,100,18,cc)+base(a,120,129,12,cc)
    if(c!==5)u+=monogram(119,294,cc,1.06)
   }
  }else if(face==='spine'){
   let s=c===3?foil:c===8&&(v===4||v===1)?'#f4ead4':k
-  if(c===6)u+=`<g transform="translate(${-Math.max(0,(vol-1)%6)*48},0)">${panorama(v)}</g>`+tx(num(vol),24,28,18,k,'middle',sans,640)+vert(t,24,39,13,k,99,2)+monogram(24,310,'#f8edc8',.62)
-  else{
-   if(c===3&&!v)u+=rect(0,0,48,340,'#404e57')
+  if(horizontal){
+    // 横放的书在书架上仍从左向右读题名。绕书脊外侧的角补偿书体的 -90° 旋转。
+    const title=abbreviate(t,13),credit=c===6||c===7?num(vol):abbreviate(a,5)
+    const size=Math.min(22,(credit?183:228)/Math.max(1,Array.from(title).length))
+    u+='<g transform="translate(48,0) rotate(90)">'+rect(12,6,316,36,'none',s,.65)+
+      tx(title,26,24+size*.36,size,s,'start',serif,640)+tx(credit,281,29,12,s,'end')+
+      rect(290,12,.8,24,s)+monogram(308,24,s,.55)+'</g>'
+  }else if(c===6)u+=`<g transform="translate(${-Math.max(0,(vol-1)%6)*48},0)">${panorama(v)}</g>`+tx(num(vol),24,28,18,k,'middle',sans,640)+vert(t,24,39,13,k,99,2)+monogram(24,310,'#f8edc8',.62)
+  else if((c===3||c===4)&&!v){
+    const mark=p.ink||s,font=c===4?sans:serif
+    if(c===3)u+=rect(0,0,48,340,'#00171721')
+    const glyphs=Array.from(t),sz=Math.min(c===3?21:24,134/glyphs.length)
+    u+=glyphs.map((ch,i)=>tx(ch,24,(c===3?37:24)+(i+.86)*sz,sz,mark,'middle',typeface(t,font),520)).join('')
+    if(a!=='作者未详')u+=vert(a,24,c===3?176:163,11,mark,76,1,font,520)
+    u+=monogram(24,309,mark,.49)
+  }else{
    if(c===3)u+=seq(2,i=>rect(0,17+i*294,48,1.3,foil)+rect(0,22+i*294,48,.65,foil))+monogram(24,284,foil,.68)
    if(c===5)u+=rect(7,14,34,206,'#eee6cf')
    if(c===7)u+=rect(0,233,48,107,k)+tx(num(vol),24,273,31,'#f2dec4','middle',sans,810)+monogram(24,309,'#f2dec4',.82)
    if(c===8)u+=v===1?rect(0,208,48,79,'#963f2b')+monogram(24,249,'#fbdfaf',.81):rect(0,226,48,66,'#f7efda')+monogram(24,260,'#8f422e',.91)
    if(c===1)u+=rect(5,274,38,.75,k)+monogram(24,301,k,.69)
    if(c===2)u+=rect(7,11,1,314,'#b53226')+tx(num(vol),25,312,13,k)
-   u+=(t.length>10?seq(t.length,i=>tx(t[i],24,28+i*(c===5?11.7:12.5),c===5?10.9:12.2,c===5?'#232926':s)):vert(t,24,c===3?43:26,c===7?24:20,c===5?'#232926':s,c===3?163:181,3,c===7||c===4?sans:serif,c===7?800:600))
-   if(c!==5&&c!==7&&c!==8)u+=tx(a.slice(0,4),24,245,Math.min(11,42/Math.min(4,a.length)),s)
+   const spineType=c===5?'#232926':s
+   const letters=Array.from(t)
+   if(letters.length>10){
+     // 为卷号、作者和书标各留一段，长题名不再侵入下方署名区。
+     const top=c===3?35:21,end=c===5||c===8?207:219
+     const pitch=(end-top)/letters.length
+     u+=letters.map((ch,i)=>tx(ch,24,top+(i+.83)*pitch,Math.min(13,pitch*.92),spineType,'middle',typeface(t,serif))).join('')
+   }else u+=vert(t,24,c===3?43:26,c===7?24:20,spineType,c===3?163:181,3,c===7||c===4?sans:serif,c===7?800:600)
+   if(c!==5&&c!==7&&c!==8)u+=tx(Array.from(a).slice(0,4).join(''),24,245,Math.min(11,42/Math.min(4,a.length)),s)
   }
  }else switch(c){
  case 1:
@@ -222,11 +282,9 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front'){
   const star=(x:number,y:number,z:number)=>`<g transform="translate(${x},${y}) scale(${z}) translate(-71,-70)">${path('M36 70H105M71 35V104M49 48L92 92M91 49L50 91','none',foil,.72)+path('M71 37L75 66L100 70L75 74L71 102L67 74L40 70L67 66Z',foil)}</g>`
   const cart=(x:number,y:number,z:number,c:string)=>`<g transform="translate(${x},${y}) rotate(-13) scale(${z})" color="${c}">${contours(20,1.45)}</g>`
   if(v===0){
-   u=rect(0,0,42,340,'#85949e')+rect(42,0,1,340,'#3d4f53')+
-     seq(15,i=>path(`M35 ${148+i*5}C86 ${158+i*6} 68 ${232+i*5} 114 ${213+i*7}S173 ${238+i*3} 197 ${217+i*4}Q219 ${201+i*4} 248 ${226+i*5}`,'none',foil,.48))+
-     seq(6,i=>path(`M33 ${126+i*5}Q55 ${112+i*3} 50 ${82+i*6}T${90+i*4} 35Q${107+i*3} 36 ${128+i*6} -4`,'none',foil,.46))+
-     rect(0,0,39,340,'#82949e')+rect(35,0,1.2,340,'#394750')+
-     base(t,143,98,Math.min(21,157/t.length),p.ink||foil)+base(a,168,130,Math.min(10,100/a.length),'#f2e7d3')
+   const gold=p.ink||foil
+   u=seaChart(false,p.ink||'#e2c28d')+
+     insetTitle(114,36,25,gold,124,66,serif,550)+vert(a,114,168,11,gold,59,1.8,serif,520)
   }
   if(v===1)u=rect(23,22,194,296,'none',foil,1.8)+rect(28,27,184,286,'none',foil,.55)+base(t,120,95,29,foil)+dot(120,178,53,'#401e2b')+seq(33,i=>{let t=i*2*Math.PI/33;return dot(120+47*Math.cos(t),178+47*Math.sin(t),1.28,foil)})+monogram(120,177,foil,2.35)+base(a,120,277,12,'#e7d6b0')
   if(v===2)u=seq(17,i=>seq(11,j=>path(`M${25+j*19} ${15+i*19}l9 9-9 9-9-9Z`,'none','#382118',.8)))+rect(14,14,212,312,'none',foil,1.45)+rect(20,20,200,300,'none',foil,.65)+rect(33,69,174,99,'#352622',foil,.85)+base(t,120,112,Math.min(31,159/t.length),foil)+base(a,120,140,Math.min(12,161/a.length),'#e7d6b0')+lighthouse(120,277,.89,foil)
@@ -242,13 +300,31 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front'){
       insetTitle(181,28,39,'#111819',238,68)+base(a,178,297,12,'#17242a')
     break
   }
-  const pw=v===2?116:v===4?155:240,x=(240-pw)/2,top=[0,128,0,101,96,0][v]
-  u=rect(0,0,240,340,v===0||v===5?'#16222a':'#e9e7dd')+rect(x,top,pw,v===4?108:340,salt)
-  u+=`<g transform="translate(${x},${top}) scale(${pw/240},${v===4?.32:v===1||v===3?.63:1})">${seq(29,i=>path(`M0 ${221+i*4}q40 ${i%3-4} 97 1t145 0`,'none','#d8dfda',.8))}${path('M0 324L25 302L45 299L78 236L99 282L145 263L177 259L240 288L240 340L0 340Z','#202729')}${lighthouse(158,260,.85,'#14202b')}</g>`
-  if(v===3)u+=rect(68,100,4,240,'#eae6df')+rect(166,100,4,240,'#eae6df')+rect(0,217,68,4,'#eae6df')+rect(166,174,74,4,'#eae6df')+dot(197,213,16,'#c1482b')
-  if(v===2)u+=rect(28,0,38,340,'#ece9dd')+insetTitle(39,24,24,'#232629',231,44,sans,750)+vert(a,202,39,12,'#1e2b2e',173,2,sans,500)
-  if(v===5)u+=rect(0,145,240,44,'#162027')+rect(0,189,240,2,'#c5512c')
-  if(v!==2)u+=base(t,120,v===5?178:72,v===5?31:62,v===5?'#ffeed7':v===0?'#ff774f':'#ae341c',sans)+tx(a,120,314,Math.min(12,170/a.length),v===4?'#24272a':'#fce8d7','middle',sans,500,2)
+  const stock=p.paper||'#f1f0eb',accent=p.ink||'#e94a20'
+  if(v===0){
+    const letters=Array.from(t),n=Math.ceil(letters.length/2)
+    const spacing=Math.min(tracked??2,38/n)
+    const size=Math.min(105,101*scale,(216-spacing*(n-1))/n)
+    const titleBand=(line:string,y:number)=>typeLine(line,120,y,size,k,'middle',typeface(t,sans),430,spacing)
+    // 海面不压一整块硬色带。底部的渐暗只衬托题名，保持海堤和浪花细节。
+    u=photograph(0,0,504,340)+`<defs><linearGradient id="${key}t" x2="0%" y2="100%">
+      <stop stop-color="#080805" stop-opacity="0"/><stop offset="1" stop-color="#080805" stop-opacity=".26"/>
+      </linearGradient></defs>`+rect(0,177,240,163,'url(#'+key+'t)')+
+      titleBand(letters.slice(0,n).join(''),67+size*.4)+titleBand(letters.slice(n).join(''),(p.belt?213:276)+size*.4)
+  }else if(v===1){
+    u=rect(0,0,240,340,stock)+photograph(0,0,145,340,'xMinYMid')+
+     insetTitle(196,21,26,p.ink||'#202425',227,73,sans,630)+vert(a,195,264,9,p.ink||'#202425',62,1)
+  }else if(v===2){
+    u=rect(0,0,240,340,stock)+photograph(0,119,240,98)+base(t,120,78,36,p.ink||'#272724',sans)+base(a,120,271,13,p.ink||'#282421')
+  }else if(v===3){
+    u=rect(0,0,240,340,stock)+photograph(0,0,103,184,'xMinYMid')+photograph(107,0,133,122,'xMaxYMid',breakwater)+
+      photograph(107,126,133,149)+photograph(0,188,103,87,'xMinYMax',breakwater)+base(t,120,304,22,p.ink||'#202224',sans)+base(a,120,326,10,p.ink||'#323132')
+  }else if(v===4){
+    u=rect(0,0,240,340,stock)+photograph(46,110,148,100)+base(t,120,72,22,p.ink||'#212627')+base(a,120,260,11,p.ink||'#212627')
+  }else{
+    u=photograph(0,0,240,340,'xMinYMid')+rect(0,0,240,340,'#080d1270')+
+      base(t,120,172,38,p.ink||'#ff713c',sans)+tx(a,120,311,Math.min(11,165/a.length),'#f9efe0','middle',sans,480,2)
+  }
   break}
  case 5:
   u=rect(36,6,198,330,'none','#637288',.6)+rect(160,17,54,220,'#f4efdc')+rect(164,21,46,212,'none','#344557',.75)+insetTitle(187,34,26,'#172b3d',176,38,'STKaiti,KaiTi,'+serif)+vert(a,133,33,13,k,130,2)+rect(172,260,25,25,'#9f3b27')+tx('藏',185,278,15,'#f7efdb')

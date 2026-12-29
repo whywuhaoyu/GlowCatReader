@@ -92,7 +92,7 @@ const modelDialog=ref<HTMLDialogElement>()
 const immersive=computed(()=>reading.value||editing.value)
 const systemTheme=window.matchMedia('(prefers-color-scheme: dark)')
 useWindowPalette(reading)
-useStudyPalette(currentTab,immersive)
+const studyTheme=useStudyPalette(currentTab,reading)
 const phoneOpen=ref(false)
 const studioPane=ref<{requestExit:(next:()=>void)=>void}>()
 const libraryPane=ref<{requestExit:(next:()=>void)=>void}>()
@@ -109,7 +109,10 @@ function fromExplorer(event:DragEvent){
   else if(tab.value==='shelf')view.value?.startImport?.(event)
 }
 const readTheme=()=>{const v=localStorage.getItem('inkdesk.theme');return v==='system'||v==='dark'||v==='paper'?v:'light'}
-function applyTheme(){document.documentElement.dataset.theme=theme.value==='system'?(systemTheme.matches?'dark':'light'):theme.value}
+function applyTheme(){
+  const original=theme.value==='system'?(systemTheme.matches?'dark':'light'):theme.value
+  document.documentElement.dataset.theme=studyTheme.value??original
+}
 const theme=ref<string>(readTheme())
 const archive=ref<{busy:boolean}>()
 const settings=ref<SettingsTab>('study'),modelOpen=ref(false)
@@ -119,13 +122,13 @@ const goalLength=computed(()=>Array.from(goal.value.trim()).length)
 const canCreate=computed(()=>titleLength.value>0&&titleLength.value<=200&&goalLength.value<=2000)
 let creation:{generation:string;title:string;goal:string;request_id:string}|undefined
 let off:(()=>void)|undefined
+watch([theme,studyTheme],applyTheme,{immediate:true,flush:'sync'})
 watch(theme,v=>{
-  applyTheme()
   if(v!==readTheme()){
     localStorage.setItem('inkdesk.theme',v)
     syncPreference('inkdesk.theme',v)
   }
-},{immediate:true})
+})
 let blockedWriting:UnsavedWriting|undefined
 function writingSaved(id:string){
   if(blockedWriting?.projectId===id&&notice.value===blockedWriting.message)notice.value=''
@@ -167,12 +170,20 @@ watchEffect(()=>{
 const canImport=computed(()=>localList.state.value==='ready'&&!homeImport.value?.working)
 const settled=computed(()=>lists.every(list=>list.state.value!=='loading'))
 const incomplete=computed(()=>lists.some(list=>list.state.value==='failed'))
+// 初次合并时要等三类藏书都返回或报错，避免主书随请求顺序闪换。单项重试保留现有书桌。
+const ranked=ref(false)
+watchEffect(()=>{
+  if(searchLists.every(list=>list.state.value!=='loading'))ranked.value=true
+})
+const showRecent=computed(()=>ranked.value&&(homeBooks.value.length||homeComics.value.length||projects.value.length
+  ||(settled.value&&localList.state.value==='ready')))
 function releaseCollection(keepLocal=false){
   if(!keepLocal){localList.cancel();localBooks.value=[]}
   onlineList.cancel();onlineBooks.value=[]
   comicList.cancel();comics.value=[]
 }
 function loadCollection(){
+  ranked.value=false
   releaseCollection()
   for(const list of searchLists)void list.reload()
 }
@@ -601,10 +612,11 @@ onUnmounted(()=>{
           </footer>
         </div>
       </section>
-      <div v-else-if="!ready" class="ui panel"><div class="blank"><BookOpen/><h2>{{busy?'正在打开书库':'无法打开书库'}}</h2><p v-if="!busy">无法核实隐私偏好，已暂停联网并隐藏书库内容。</p><button v-if="!busy" @click="run(initialize)">重新加载</button></div></div>
+      <div v-else-if="!ready&&busy" class="opening-shelf" aria-hidden="true"/>
+      <div v-else-if="!ready" class="ui panel"><div class="blank"><BookOpen/><h2>无法打开书库</h2><p>无法核实隐私偏好，已暂停联网并隐藏书库内容。</p><button @click="run(initialize)">重新加载</button></div></div>
       <main v-else-if="tab==='recent'" ref="home" class="ui panel ink-home">
         <LibraryListStatus :lists="lists"/>
-        <RecentPage v-if="homeBooks.length||homeComics.length||projects.length||(settled&&localList.state.value==='ready')"
+        <RecentPage v-if="showRecent"
           v-model:preview-key="homePreview" :incomplete="incomplete||!settled" :books="homeBooks" :comics="homeComics" :projects="projects"
           :generation="generation" @phone="phoneOpen=true" @blind="blindOpen=true" @notebook="showNotebook" @jump="(id,position)=>open('shelf',id,'',{position})" @frame="(id,frame)=>open('comics',id,'',{frame})"
           :can-import="canImport" @open="open" @inspect="inspect" @import-comic="open('comics','','',{importComic:true})"

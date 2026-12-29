@@ -1,5 +1,7 @@
 /* 产品的窗口布局。阅读器和专业工具保留独立的排版选项。 */
 :root, :root[data-theme] {
+  --tex-linen:url('./grain-linen.jpg');
+  --tex-stock:url('./proof-stock.jpg');
   --radius-control:4px;--radius-card:7px;--radius-pill:5px;
   --folio-rail:168px;--folio-gutter:clamp(24px,2.35vw,44px);
   --folio-bar:clamp(58px,7.5vh,68px);--folio-measure:1430px;
@@ -7,7 +9,23 @@
   --ink-serif:"Noto Serif SC","Source Han Serif SC","Noto Serif CJK SC","STZhongsong","Songti SC","SimSun",serif;
   --font-ui:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   --window-chrome-height:0px;--font-scale:1;
+  --desk-small:calc(13px * var(--font-scale));--desk-book:calc(16px * var(--font-scale));
+  --desk-subtitle:calc(19px * var(--font-scale));--desk-title:calc(clamp(22px,1.9vw,26px) * var(--font-scale));
   color:var(--ui-ink);background:var(--ui-page);font-family:var(--font-ui);
+}
+/* 同一材质在散页、完整书衣、立体样书和上架后用相同的纹理。显式选材优先于版式。 */
+:where(.ink-book-cover:has(>[data-edition="4"]),.bound-volume.c4,.proof-spread[data-edition="4"]){
+  --binding-surface:var(--tex-stock) center/315px;--binding-strength:.15;--binding-blend:multiply
+}
+:where(.ink-book-cover:has(>[data-edition="3"]),.bound-volume.c3,.proof-spread[data-edition="3"]),
+:where(.ink-book-cover,.bound-volume,.proof-spread)[data-material=cloth]{
+  --binding-surface:var(--tex-linen) center/128px;--binding-strength:.26;--binding-blend:soft-light
+}
+:where(.ink-book-cover,.bound-volume,.proof-spread)[data-material=paper]{
+  --binding-surface:var(--tex-stock) center/280px;--binding-strength:.42;--binding-blend:multiply
+}
+:where(.ink-book-cover,.bound-volume,.proof-spread)[data-material=hide]{
+  --binding-surface:url('./binding-hide.jpg') center/382px;--binding-strength:.62;--binding-blend:soft-light
 }
 /* 书页可独立于窗口切换。关联笔记用原生对话框，和书页同级，跟随当前阅读环境。 */
 :root, :root[data-theme=light], .book-reader.reader-day,
@@ -30,7 +48,7 @@ body:has(.book-reader.reader-night,.reader-pdf .pdf-night) :is(.book-note-previe
   --ui-accent:#9ccab6;--ui-on-accent:#172c25;--ui-hover:#2e3934;--chosen:#2b4138;
   --ui-focus:var(--ui-accent);--folio-rust:#efa78e;--folio-paper:#24362e;--folio-scrim:#060c0ab0;
 }
-html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding:0;overflow:hidden;color:var(--ui-ink);background:var(--ui-page);font:14px/1.55 var(--font-ui);font-synthesis:none}
+html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding:0;overflow:hidden;color:var(--ui-ink);background:var(--ui-page);font:var(--desk-size)/1.55 var(--font-ui);font-synthesis:none}
 #app {display:flex;isolation:isolate}
 *,*::before,*::after {box-sizing:border-box}
 :where(*:not(.book-reader,.book-reader *)) {scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ui-muted) 30%,transparent) transparent}
@@ -38,8 +56,7 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 @media(max-width:1179px){:root,:root[data-theme]{--folio-rail:68px;--folio-gutter:clamp(18px,3vw,32px)}}
 @media(max-height:639px){:root,:root[data-theme]{--folio-bar:52px}}
 .frame {display:grid;grid-template:auto minmax(0,1fr)/auto minmax(0,1fr);min-width:0;min-height:0;flex:1;color:var(--ui-ink);background:var(--ui-page);overflow:hidden}
-.frame.at-desk{--folio-rail:clamp(68px,6.55vw,98px);--folio-gutter:clamp(20px,2.72vw,54px);--folio-measure:1570px}
-:root[data-navigation=icons] .frame.at-desk{--folio-rail:56px}
+.frame.at-desk{--folio-gutter:clamp(20px,2.72vw,54px);--folio-measure:1570px}
 .frame>.content {grid-area:2/2/3/3}
 .frame .content,.tools-page {display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;overflow:hidden}
 .tools-page {position:relative}
@@ -47,7 +64,7 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 .tools-page :where(.books-space,.reading-workspace,.writing-studio,.book-reader,.cm-space) {height:100%;min-width:0;min-height:0}
 .ui :is(h1,h2,h3,h4,p,pre,ol,ul),.ui:is(h1,h2,h3,h4,p){margin:0;letter-spacing:normal}
 .ui :is(h1,h2,h3,h4){font-weight:600;color:inherit;line-height:1.45}
-.ui h1 {font-size:25px}.ui h2{font-size:19px}.ui h3{font-size:16px}.ui h4{font-size:14px}
+.ui h1 {font-size:var(--desk-title)}.ui h2{font-size:var(--desk-subtitle)}.ui h3{font-size:var(--desk-book)}.ui h4{font-size:var(--desk-size)}
 .ui :is(button,a,input,select,textarea),button.ui {
   color:inherit;font:inherit;letter-spacing:normal;border:1px solid var(--ui-line);
   border-radius:var(--radius-control);box-shadow:none;background:var(--ui-control);transition:background-color var(--folio-tap),color var(--folio-tap),border-color var(--folio-tap);
@@ -159,6 +176,7 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
   .ui.create-manuscript textarea{height:105px}
 }
 :root[data-navigation=icons]{--folio-rail:58px}
+:root[data-texture=flat] :is(.proof-spread,.ink-book-cover,.bound-volume){--binding-surface:none;--binding-strength:0}
 :root[data-texture=flat] .ink-window .ink-book-cover.generated::after{background:none}
 :root[data-texture=flat] .ink-window .ink-book-cover.generated::before{content:none}
 :root[data-texture=flat] .ink-window .ink-book-cover.generated{box-shadow:0 1px 2px #15292018}

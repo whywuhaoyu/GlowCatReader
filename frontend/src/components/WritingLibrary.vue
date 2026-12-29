@@ -192,21 +192,21 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 }
 .works-head,.ink-library{width:100%;max-width:calc(var(--folio-measure) + 2 * var(--works-inset));margin-inline:auto}
 .works-head{display:flex;align-items:center;gap:18px;min-height:var(--folio-bar);padding:10px var(--works-inset);border-bottom:1px solid var(--ui-line)}
-.works-head h1{flex:1;font:650 25px/1.4 var(--ink-serif)}
+.works-head h1{flex:1;font:650 var(--desk-title)/1.4 var(--ink-serif)}
 .works-head>.works-search{width:clamp(200px,21vw,320px)}
-.works-head .primary,.blank .primary,.work-resume .primary{min-height:38px;padding-inline:18px;font-size:15px}
+.works-head .primary,.blank .primary,.work-resume .primary{min-height:38px;padding-inline:18px;font-size:var(--desk-size)}
 .ink-works :is(.works-search,.chapter-search){
   display:flex;align-items:center;gap:8px;min-width:0;height:36px;padding-inline:11px 4px;flex:none;
   background:var(--ui-surface);color:var(--ui-muted);border-radius:var(--radius-control);border:1px solid var(--ui-line)
 }
 .ink-works :is(.works-search,.chapter-search):focus-within{background:var(--ui-control);border-color:var(--ui-accent)}
 .ink-works :is(.works-search,.chapter-search) input[type=search]{
-  flex:1;min-width:0;height:100%;background:transparent;font-size:14px;color:var(--ui-ink);padding:0;border:0;box-shadow:none
+  flex:1;min-width:0;height:100%;background:transparent;font-size:var(--desk-size);color:var(--ui-ink);padding:0;border:0;box-shadow:none
 }
 .ink-works input::-webkit-search-cancel-button{display:none}
 .ink-works .compact{padding:3px}
 .ink-works .blank>svg{color:var(--folio-rust);stroke-width:1.4}
-.ink-works .blank h2{font:600 25px/1.5 var(--ink-serif)}
+.ink-works .blank h2{font:600 var(--desk-title)/1.5 var(--ink-serif)}
 .ink-library{
   display:grid;grid-template-columns:minmax(300px,33%) minmax(0,1fr);min-height:0;flex:1
 }
@@ -215,7 +215,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 .works-register{padding:clamp(22px,3.7vh,36px) 0 0;border-right:1px solid var(--ui-line)}
 .works-register>header,.work-resume,.works-contents{display:flex;align-items:center;gap:12px;min-width:0}
 .works-register>header{padding:0 var(--works-inset) 16px;justify-content:space-between}
-.works-register h2,.works-contents h3{font:650 21px/1.5 var(--ink-serif)}
+.works-register h2,.works-contents h3{font:650 var(--desk-subtitle)/1.5 var(--ink-serif)}
 .works-list,.works-index,.works-goal{overflow:auto;min-height:0;overscroll-behavior:contain}
 .works-list{padding:0 clamp(14px,1.7vw,32px)}
 .works-list article{
@@ -234,7 +234,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 .work-info{min-width:0;flex:1}
 .work-info h3 .plain{
   display:block;max-width:100%;padding:0;overflow:hidden;text-overflow:ellipsis;background:none;
-  color:var(--ui-ink);font:650 19px/1.55 var(--ink-serif);text-align:left
+  color:var(--ui-ink);font:600 var(--desk-book)/1.55 var(--ink-serif);text-align:left
 }
 .work-info h3 .plain:hover,.chosen .work-info h3 .plain{color:var(--ui-accent)}
 .work-info small{display:flex;align-items:center;gap:10px;white-space:nowrap;margin-top:6px}
@@ -246,22 +246,22 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 .work-title{flex:1;min-width:0}
 .work-focus h2{
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-  font:650 clamp(28px,2.65vw,42px)/1.35 var(--ink-serif);overflow-wrap:anywhere;user-select:text
+  font:650 var(--desk-title)/1.4 var(--ink-serif);overflow-wrap:anywhere;user-select:text
 }
 .work-focus .works-goal{
   white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;max-height:5.7em;margin-top:14px;padding-right:6px;
-  color:var(--ui-muted);font:17px/1.9 var(--ink-serif)
+  color:var(--ui-muted);font:var(--desk-book)/1.9 var(--ink-serif)
 }
 .works-goal:focus-visible{outline:1px solid var(--ui-accent);outline-offset:3px}
 .work-resume{margin:clamp(16px,3vh,36px) 0 0;padding-bottom:clamp(18px,3.2vh,40px);border-bottom:1px solid var(--ui-line)}
 .work-resume>div{flex:1;min-width:0}
-.work-resume strong{display:block;font:600 18px/1.5 var(--ink-serif);margin-top:3px}
+.work-resume strong{display:block;font:600 var(--desk-book)/1.5 var(--ink-serif);margin-top:3px}
 .work-resume .primary{min-height:43px;padding-inline:22px}
 .works-contents{padding:clamp(16px,3vh,32px) 0 13px;flex:none}
 .works-contents small{flex:1;white-space:nowrap}
 .works-contents .chapter-search{width:clamp(148px,16vw,235px);background:transparent;height:34px}
 .works-index{border-top:1px solid var(--work-rule)}
-.works-index .list-row{padding:14px 10px;font-size:16px;border-bottom:1px solid var(--work-rule);font-weight:400}
+.works-index .list-row{padding:14px 10px;font-size:var(--desk-size);border-bottom:1px solid var(--work-rule);font-weight:400}
 .works-index .list-row:focus-visible{outline-offset:-2px}
 .works-index .list-row[aria-current=true]{font-weight:600;color:var(--ui-accent);background:var(--folio-paper)}
 .work-current{width:7px;height:7px;flex:none;background:var(--folio-rust);border-radius:50%}
@@ -274,30 +274,26 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
   .works-list{padding:0 10px}
   .works-list article{gap:11px;padding:14px 6px 14px 12px}
   .work-spine{height:51px;width:10px}
-  .work-info h3 .plain{font-size:17px}
-  .work-info small{gap:6px;font-size:12px}
+  .work-info small{gap:6px;font-size:var(--desk-small)}
   .work-info time>span{display:none}
   .work-info time+span{padding-left:6px}
   .work-focus{gap:16px}
   .work-focus .ink-book-cover{width:73px}
-  .work-focus .works-goal{font-size:15px;margin-top:9px;max-height:3.8em}
+  .work-focus .works-goal{font-size:var(--desk-size);margin-top:9px;max-height:3.8em}
   .work-resume .primary{padding:7px 12px;min-height:38px}
-  .works-index .list-row{padding:10px 6px;font-size:15px;gap:8px}
+  .works-index .list-row{padding:10px 6px;gap:8px}
   .works-contents{gap:8px}
-  .works-register h2,.works-contents h3{font-size:19px}
 }
 @media(max-height:640px){
   .works-head{padding-block:7px}
   .ink-library aside{padding-top:18px}
   .work-focus .ink-book-cover{width:60px}
   .work-focus .works-goal{max-height:3.8em;margin-top:6px}
-  .work-focus h2{font-size:25px}
   .work-resume{margin-top:10px;padding-bottom:13px}
   .works-contents{padding:10px 0}
 }
 @container works (max-width:660px){
   .works-head{flex-wrap:wrap;gap:8px;min-height:max-content}
-  .works-head h1{font-size:22px}
   .works-head>.works-search{width:100%;order:1}
   .ink-library{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;overflow:auto}
   .works-register{border-right:0}

@@ -8,6 +8,14 @@ export {workKey as deskKey} from './catalogue'
 import {workKey} from './catalogue'
 import {asComicCover} from './cover_design'
 
+/** 仅整理自动预览，书名、手工摘录和正文始终保留原文。 */
+export function previewLines(text:string,heading:string){
+  return text.split(/[\r\n]+/).map(line=>line.trim()).filter(line=>
+    line&&line!==heading&&!/^[-—=_*~·•…━─＊\s]{4,}$/.test(line)&&
+    !/^(?:本(?:文件|书|文)(?:由|来自|下载自)|(?:发布页|下载地址|最新网址|备用网址|首发网址)[：:]|(?:https?:\/\/|www\.)\S+$)/i.test(line)
+  ).join('　')
+}
+
 type Desk={fixed:string[];skip:string[];categories:string[];quote:boolean}
 const defaults=():Desk=>({fixed:[],skip:[],categories:[],quote:true})
 const key='inkdesk.desk.v1'

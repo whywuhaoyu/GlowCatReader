@@ -6,7 +6,8 @@ import {rooms,type Study} from './study'
 
 export type RoomWork={id:string;title:string;author:string;description?:string|null}
 type Volume<T>={id:string;item:T;book:CoverBook;ratio:number;h:number;d:number;vol:number}
-type Pose={width?:number;base?:number;depth?:number;flat?:boolean;stacked?:boolean;crate?:boolean;flatLay?:boolean}
+type Pose={width?:number;base?:number;depth?:number;flat?:boolean;stacked?:boolean;crate?:boolean;flatLay?:boolean;wrapped?:boolean
+ hit?:{dx:number;dy:number;w:number;h:number};tab?:{x:number;y:number}}
 type Placement<T>=Pose&{b:Volume<T>;x:number;y:number;h:number;ry:number;rx:number;rz:number;z:number;l:number}
 const position=(x:number,y:number,width:number,height:number)=>({left:x+'px',top:y+'px',width:width+'px',height:height+'px'})
 
@@ -20,7 +21,7 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
  const poster=!manual&&study.style==='C'&&study.layout==='auto'
  const boards:{kind:string;style:ReturnType<typeof position>&{transform?:string;zIndex?:number}}[]=[]
  const labels:{id:string;index:number;title:string;style:ReturnType<typeof position>}[]=[]
- const slips:{style:{left:string;top:string;transform?:string};text:string}[]=[]
+ const slips:{style:{left:string;top:string;transform:string;maxWidth:string};text:string}[]=[]
  const objs:Placement<T>[]=[]
  let frameNo=0,pages=1,capacity=1,columns=1,engraved=false
  function describe(item:T):Volume<T>{
@@ -32,6 +33,10 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
  }
  function block(kind:string,x:number,y:number,w:number,h:number){
    boards.push({kind,style:position(x,y,w,h)})
+ }
+ // 仅利用已留空的位置。摆件不计入书架容量，也不缩小真实书籍。
+ function statuette(center:number,base:number,edge:number,onBook=false){
+   if(study.decorate&&edge>=(onBook?36:53))block(onBook?'reader-statuette on-book':'reader-statuette',center-edge/2,base-edge,edge,edge)
  }
  function board(x:number,y:number,w:number,h:number,cls=''){block('plank '+cls,x,y,w,h)}
  function place(b:Volume<T>,x:number,y:number,h:number,ry=0,rx=0,rz=0,options:Pose={}){
@@ -84,19 +89,23 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
   })
  }else if(r===0||r===2){
   engraved=r===0&&study.room===0&&study.decorate&&!compact&&!dense
-  const header=engraved?Math.min(H*.18,128):r===2&&!few&&!dense?H*.16:0,nrow=few||H<295?1:dense&&H>=440?3:2
+  const header=engraved?Math.min(H*.18,128):r===2&&!few&&!dense?H*.048:0,nrow=few||H<295?1:dense&&H>=440?3:2
   const cols=few?Math.max(1,list.length):roomy?(compact?3:4):dense?(compact?6:9):compact?4:6
   columns=cols
   const data=paged(Math.max(1,cols)*nrow)
   const side=compact?22:W*(r===2?.038:.029),gap=(W-2*side)/Math.max(1,cols),rh=(H-header-(r===0?16:24))/nrow
   for(let j=0;j<nrow;j++){
    const level=header+(j+1)*rh-(r===2?rh*.028:rh*.065)
-   if(r===2)board(0,level,W,Math.min(17,H*.022),'floating')
+   if(r===2){
+     board(0,level,W,Math.min(17,H*.022),'floating')
+     if(j===nrow-1&&data.length>j*cols&&data.length<(j+1)*cols)
+       statuette(side+gap*(data.length-j*cols+.5),level,Math.min(140,gap*.78,rh*.49))
+   }
    for(let i=0;i<cols;i++){
     let b=data[j*cols+i];if(!b)continue
     const selected=r===2&&b.id===list[ix]?.id
-    const h=Math.min(rh*(r===2?.748:.805),gap*1.087,few?H*.61:Infinity)*b.h*(selected?1.123:1)
-    const bottom=level+(selected?Math.min(21,H*.037):0)
+    const h=Math.min(rh*(r===2?.776:.805),gap*(r===2?1.14:1.087),gap*.855/b.ratio,few?H*.61:Infinity)*b.h*(selected?1.095:1)
+    const bottom=level+(selected?Math.min(8,H*.011):-2)
     place(b,side+gap*(i+.5),bottom-h/2,h,r===2?(i%3===2?-5:4):0,r===2?-4:0,0,{flat:r===0,base:bottom,depth:selected?48:0})
    }
   }
@@ -105,38 +114,52 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
   const only=study.layout==='spine'||study.layout==='series'
   const cap=only?Math.max(2,Math.floor(space/(dense?28:roomy?63:44))):roomy?4:dense?(compact?11:16):6
   const singleTier=list.length>0&&list.length<=cap&&!dense&&study.layout==='auto'
-  const nrow=singleTier||H<296||roomy&&list.length<=cap?1:dense&&H>=440?3:2
+  const classic=study.layout==='auto'&&!dense&&!roomy&&study.fronts<0
+  // 在高缩放的小窗中，书高仍有约 80 像素时保留胡桃木双层柜，避免翻页和摆件突变。
+  const twoTierHeight=classic&&study.room===1&&W>=440?264:296
+  const nrow=singleTier||H<twoTierHeight||roomy&&list.length<=cap?1:dense&&H>=440?3:2
   columns=cap
   const data=paged(nrow*cap),top=H*.082,rh=(H-top-12)/nrow
-  const cabinet=study.layout==='auto'&&!dense&&!roomy&&study.fronts<0&&nrow===2
-  block('post',0,0,margin,H);block('post right',W-margin,0,margin,H);block('crown',0,0,W,top)
+  const cabinet=classic&&nrow===2
+  const walnut=nrow===2&&study.room===1&&study.edge==='plain'&&(study.wood==='auto'||study.wood==='nut')
+  if(walnut)block('walnut-case',0,0,W,H)
+  else{
+   block('post',0,0,margin,H);block('post right',W-margin,0,margin,H);block('crown',0,0,W,top)
+  }
   for(let j=0;j<nrow;j++){
-   const bottom=singleTier?H*.835:top+(j+1)*rh-Math.max(12,H*(cabinet?.05:.039))
-   board(margin*.98,bottom,W-margin*1.96,top*.49)
+   // 柜体底图的两块承托面在 1024 高度中的 502 和 954 处。自选层板继续按尺寸计算。
+   const bottom=walnut?H*(j===0?502:954)/1024:singleTier?H*.835:top+(j+1)*rh-Math.max(12,H*(cabinet?.05:.039))
+   if(!walnut)board(margin*.98,bottom,W-margin*1.96,top*.49)
    const row=data.slice(cap*j,cap*(j+1));if(!row.length)continue
    // 上层保留六本正封。下层以成组书脊、横放单册和正封相间，所有书仍按原顺序出现。
    if(cabinet&&row.length>=4){
     const baseH=Math.min(H*.314,space/(row.length*.684+.18))
     const bottomRow=j===1
     const strip=bottomRow&&row.length>=5
+    // 横放的书从右上方俯看。两个转角相同，给书口和真实的封面投影留出宽度。
+    const pitch=8,cos=Math.cos(pitch*Math.PI/180),sin=Math.sin(pitch*Math.PI/180)
     const cells=row.map((b,i)=>{
      const selected=b.id===list[ix]?.id
      const spine=strip&&i<2,side=strip&&i===3
      const h=baseH*(.994+(b.h-.985)*.41)*(selected&&!side?1.105:1)
      const th=Math.min(h*.208,Math.max(h*b.d/147,h*.146))
      const angle=spine?90:side?90:selected?31:strip&&i===2?22:2
-     const span=side?h:spine?th:h*b.ratio*Math.cos(angle*Math.PI/180)+th*Math.sin(angle*Math.PI/180)
+     const span=side?h*(cos+b.ratio*sin):spine?th:h*b.ratio*Math.cos(angle*Math.PI/180)+th*Math.sin(angle*Math.PI/180)
      return {b,selected,angle,spine,side,h,th,span}
     })
     const used=cells.reduce((sum,c)=>sum+c.span,0)
-    const gap=Math.min(baseH*(strip?.09:.067),Math.max(5,(space-used-48)/(cells.length-1)))
+    const gap=Math.min(baseH*(strip?.115:.078),Math.max(9,(space-used-48)/(cells.length-1)))
     const factor=Math.min(1,(space-Math.max(15,W*.036))/(used+gap*(cells.length-1)))
-    let x=(W-factor*(used+gap*(cells.length-1)))*.5
+    const occupied=factor*(used+gap*(cells.length-1))
+    let x=(W-occupied)*.5
     cells.forEach(({b,angle,spine,side,selected,h,th,span},i)=>{
       h*=factor;th*=factor;span*=factor
       const roll=side?-90:spine&&i===1?-4:0
       const y=bottom-(selected?-1:2)
-      place(b,x+span/2,y-(side?th:h)/2,h,angle,selected&&!side?-3:0,roll,{width:th,base:y,stacked:side,depth:selected?39:5+i})
+      const rise=side?th*cos+h*sin*(b.ratio*cos+sin):h
+      const center=y-rise/2
+      place(b,x+span/2,center,h,angle,side?-pitch:selected?-3:0,roll,{width:th,base:y,stacked:side,depth:selected?39:5+i})
+      if(side)statuette(x+span*.58,center-th*cos/2+h*.002,Math.min(126,h*.49),true)
       x+=span+gap*factor
     })
     continue
@@ -159,7 +182,11 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
     x+=span+3*factor+breathing
    })
    const endH=rh*.41*factor
-   if(study.decorate&&x+45<W-margin)block('bookend',x+3-breathing,bottom-endH,28,endH)
+   const right=x+3-breathing,available=W-margin-right-8
+   if(study.decorate&&available>76&&(singleTier||j===nrow-1)){
+    const size=Math.min(152,available,rh*.46)
+    statuette(right+size*.5,bottom,size)
+   }else if(study.decorate&&available>37)block('bookend',right,bottom-endH,28,endH)
   }
  }else if(r===3){
   board(0,H*.699,W,H*.301,'desk')
@@ -232,7 +259,7 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
   const data=paged(dense?18:roomy?7:12)
   columns=4
   const solo=data.length<4
-  const hero=data.shift()
+  const hero=data.splice(ix-frameNo*capacity,1)[0]
   const left=data.splice(0,solo?1:dense?4:roomy?2:3)
   const middle=data.splice(0,solo?0:dense?3:2)
   const right=data
@@ -246,13 +273,13 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
   }
   plinth(.029,.391,.566,'rear')
   plinth(.436,.294,.536,'rear')
-  artWall(left,.047,.346,.566)
-  artWall(middle,.464,.254,.536)
+  artWall(left,.039,.303,.566)
+  artWall(middle,.524,.203,.536)
   plinth(.321,.313,.693,'middle')
   plinth(.656,.318,.776,'end')
   if(hero){
     const h=Math.min(H*.54,W*.251/hero.ratio)
-    place(hero,W*.44,H*.693-h/2,h,18,-1,0,{width:h*.14,depth:55,base:H*.693})
+    place(hero,W*.444,H*.693-h/2,h,18,-1,0,{width:h*.14,depth:55,base:H*.693})
   }
   const span=Math.min(W*.278/Math.max(1,right.length),H*.083)
   right.forEach((b,i)=>{
@@ -264,62 +291,120 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
   const n=roomy?4:dense?10:6
   const data=paged(n*2+(roomy?4:7))
   columns=n
-  const elev=Math.min(42,Math.max(23,75*H/W)),e=elev*Math.PI/180
-  const alpha=36*Math.PI/180,ux=Math.cos(alpha),uy=-Math.sin(e)*Math.sin(alpha)
+  const elev=Math.min(42,Math.max(23,73*H/W)),e=elev*Math.PI/180
+  const alpha=38*Math.PI/180,ux=Math.cos(alpha),uy=-Math.sin(e)*Math.sin(alpha)
   const vx=Math.sin(alpha),vy=Math.sin(e)*Math.cos(alpha),vertical=Math.cos(e)
-  const rim=Math.max(5,H*.015)
-  const pitch=Math.min(W*.073,H*.149)
-  const height=Math.min(H*.409,W*.252)
-  const trayDepth=height*.802
+  const rim=Math.max(5,Math.min(W*.014,H*.0165))
+  const pitch=Math.min(W*.068,H*.137)
+  // 搜索结果和最后一页按当页书量摆放，少量书共用一只箱子。
+  const count=data.length,singleBin=count<=5
+  const top=data.shift(),other=data.length>5?data.pop():undefined
+  const amount=singleBin?data.length:Math.min(n,Math.round(data.length*.38))
+  const span=Math.min(W*.382,H*.768,pitch*Math.max(2,amount+.36))
+  // 高窗里右侧的书堆会遮住后箱。把两箱移到上半桌，桌前给两摞书和正在读的书各留一个位置。
+  const frontRow=!singleBin&&H>W*.61
+  const tall=Math.min(H*.485,W*.28),startY=H*(singleBin ? .819 : frontRow ? .70 : .9)
+  // 两个箱子越宽，离镜头最远的书角越高。给后排书口和倾斜的书脊留出投影高度。
+  const rows=data.length>amount?2:1
+  const rise=-uy*(span*rows+rim*5)+tall*1.05*(vertical+vy*.82-uy*.226*study.lean/100)
+  const fit=Math.min(1,(startY-H*.026)/rise)
+  const tray=span*fit,height=tall*fit,trayDepth=height*.802
+  // 桌前另起一排时，按两只木箱投影的总宽度居中，少量筛选结果也不偏到桌角。
+  const stride=ux*(tray+rim*4)+W*.038
+  const firstCenter=singleBin?W*.29:(W-stride)*.5
+  const left=singleBin||frontRow?firstCenter+(vx*trayDepth-ux*(tray+rim*2))*.5:W*.096
+  const startX=Math.max(left,vx*trayDepth+rim*1.16)
   function panel(kind:string,x:number,y:number,w:number,h:number,a:number,b:number,c:number,d:number,rank:number){
     boards.push({kind:'pine-plane '+kind,style:{...position(0,0,w,h),transform:'matrix('+[a,b,c,d,x,y].join(',')+')',zIndex:rank}})
   }
   function bin(row:Volume<T>[],x:number,y:number,span:number,rank:number){
     if(!row.length)return
-    const upright=H*.168*vertical,farX=x-vx*trayDepth,farY=y-vy*trayDepth
-    const w=span+rim*2
+    const near=rank===32,cut=near?' near':' rear'
+    const upright=Math.min(H*.157,height*.396)*vertical,farX=x-vx*trayDepth,farY=y-vy*trayDepth
+    const w=span+rim*2,shoulder=upright*2,knee=trayDepth*.61
+    // 侧板前低后高，刨口沿肩线折下。远端的板先画，近端和唇边最后遮住书脚。
+    function endBoard(left:number,top:number,outside:boolean){
+      const z=rank+(outside?30:2),edge=outside?0:-rim
+      panel((outside?'bin-side':'bin-in')+' shaped'+cut,left,top,trayDepth,shoulder,vx,vy,0,1,z)
+      panel('bin-lip',left+edge*ux,top+edge*uy,rim,knee,ux,uy,vx,vy,z+1)
+      panel('bin-lip bevel',left+edge*ux+vx*knee,top+edge*uy+vy*knee,rim,trayDepth-knee,ux,uy,vx,vy+upright/(trayDepth-knee),z+1)
+    }
     panel('bin-floor',farX,farY,w,trayDepth,ux,uy,vx,vy,rank)
-    panel('bin-in',farX,farY-upright,w,upright,ux,uy,0,1,rank+1)
-    panel('bin-lip',farX,farY-upright,w,rim,ux,uy,vx,vy,rank+2)
-    const sideX=farX+w*ux,sideY=farY+w*uy-upright
-    panel('bin-in',sideX,sideY,trayDepth,upright,vx,vy,0,1,rank+2)
-    panel('bin-lip',sideX-rim*ux,sideY-rim*uy,rim,trayDepth,ux,uy,vx,vy,rank+3)
+    panel('bin-in',farX,farY-shoulder,w,shoulder,ux,uy,0,1,rank+1)
+    panel('bin-lip',farX,farY-shoulder,w,rim,ux,uy,vx,vy,rank+2)
+    endBoard(farX+w*ux,farY+w*uy-shoulder,false)
+    const tilt=(near?9:13)*study.lean/100
+    const headroom=Math.min(span*.24,height*Math.sin(tilt*Math.PI/180))
+    const weight=row.map(b=>.65+Math.min(.87,b.d/61)+.1*Math.sin(coverSeed(b.id)%31))
+    const pitchUnit=Math.min(pitch,(span-headroom)/weight.reduce((a,b)=>a+b,0))
+    let foot=rim+headroom
     row.forEach((b,i)=>{
-      const h=height*(.96+.066*Math.sin(i*4))*b.h
-      const d=Math.min(pitch,(span-rim)/row.length),s=rim+d*(i+.5),v=h*b.ratio/2+rim+Math.cos(i*7)*rim*.42
-      // 沿箱底长边同向倚靠。变更倾角时，书脚仍落在原来的槽位。
-      const lean=(rank===32?-6.5:-10.5)*study.lean/100
-      const rad=lean*Math.PI/180,mid=s-h*Math.sin(rad)*.5
-      place(b,x+ux*mid-vx*v,y+uy*mid-vy*v-h*vertical*Math.cos(rad)*.5,h,126,-elev,lean,
-        {width:d*.95,depth:rank+9+row.length-i,crate:true})
+      const h=height*(.976+.041*Math.sin(i*4))*(1+(b.h-1)*.72)
+      const d=pitchUnit*weight[i],v=h*b.ratio/2+rim*(1.15+.28*Math.cos(i*7))
+      const lean=tilt*(.94+.045*Math.cos(i*2)),rad=lean*Math.PI/180
+      const mid=foot+d/2-h*Math.sin(rad)/2
+      foot+=d
+      // 以箱沿以上的书脊为焦点，保留原书体中心供取书和放回动画使用。
+      const spine=h*b.ratio/2,drift=h*ux*Math.sin(rad),rise=h*(vertical*Math.cos(rad)+uy*Math.sin(rad))
+      const dx=vx*spine-drift*.15,dy=vy*spine-rise*.15
+      place(b,x+ux*mid-vx*v,y+uy*mid-vy*v-h*vertical*Math.cos(rad)*.5,h,128,-elev,lean,
+        {width:d*.958,depth:rank+9+row.length-i,crate:true,hit:{dx,dy,w:d*ux*.93,h:rise*.48},
+          tab:{x:vx*spine-drift*.5,y:vy*spine-rise*.5}})
     })
-    panel('bin-side',farX,farY-upright,trayDepth,upright,vx,vy,0,1,rank+30)
-    panel('bin-lip',farX,farY-upright,rim,trayDepth,ux,uy,vx,vy,rank+31)
-    panel('bin-front',x,y-upright,w,upright,ux,uy,0,1,rank+32)
-    panel('bin-lip',x-rim*vx,y-upright-rim*vy,w,rim,ux,uy,vx,vy,rank+33)
-    if(study.decorate&&rank===32)slips.push({style:{left:x+span*.11+'px',top:y-upright*.84+span*uy*.24+'px',
-      transform:'matrix('+[ux,uy,0,1,0,0].join(',')+')'},text:study.name||rooms[study.room]})
+    endBoard(farX,farY-shoulder,true)
+    panel('bin-front'+cut,x,y-upright,w,upright,ux,uy,0,1,rank+32)
+    panel('bin-lip front-lip',x-rim*vx,y-upright-rim*vy,w,rim,ux,uy,vx,vy,rank+33)
+    if(study.decorate&&near){
+      // 箱口较低时把纸签贴到前板上，给书脊留出可读、可点击的位置。
+      const tab=span*.085,onBoard=upright<48
+      const edge=onBoard?upright*.5:upright+vy*rim
+      slips.push({style:{left:x+ux*tab+'px',top:y+uy*tab-edge+'px',maxWidth:span*.86+'px',
+        transform:'matrix('+[ux,uy,0,1,0,0].join(',')+') translateY('+(onBoard?'-50%':'-96%')+')'},text:study.name||rooms[study.room]})
+    }
   }
-  const top=data.shift(),other=data.length>5?data.pop():undefined
-  const amount=Math.min(n,Math.max(1,Math.ceil(data.length*.385)))
-  const tray=Math.min(W*.382,H*.768,pitch*Math.max(2,amount+.3)),startX=W*.101,startY=H*.925
   bin(data.splice(0,amount),startX,startY,tray,32)
-  bin(data.splice(0,amount),startX+ux*(tray+rim*4),startY+uy*(tray+rim*4),tray,4)
-  function laid(b:Volume<T>,x:number,y:number,h:number,angle:number,depth:number,th:number){
-    place(b,x,y,h,angle,-elev,0,{width:th,flatLay:true,depth})
+  bin(data.splice(0,amount),startX+stride,startY+uy*(tray+rim*4)-H*.014,tray,4)
+  function laid(b:Volume<T>,x:number,y:number,h:number,angle:number,depth:number,th:number,wrapped=false,under=false){
+    const a=Math.abs(angle)*Math.PI/180
+    const halfY=(h*Math.sin(e)*(Math.cos(a)+b.ratio*Math.sin(a))+th*vertical)*.5
+    const halfX=h*(Math.sin(a)+b.ratio*Math.cos(a))*.5
+    // 横摞里的摄影画册可能比下面的书更宽。下层的操作中心取前侧短边，避免相邻长边重叠。
+    const dx=Math.sign(angle)*h*Math.sin(a)*.5,dy=h*Math.cos(a)*Math.sin(e)*.5
+    const hit=under?{dx,dy,w:h*.3,h:th*vertical*1.28}:undefined
+    const tab={x:-dx,y:-dy-th*vertical*.5}
+    place(b,Math.min(x,W*.988-halfX),Math.min(y,H*.978-halfY),h,angle,-elev,0,{width:th,flatLay:true,depth,wrapped,hit,tab})
   }
-  if(top)laid(top,W*(list.length===1?.5:.636),H*(list.length===1?.5:.748),Math.min(W*.293,H*(list.length===1?.64:.453)),33,72,H*.052)
-  if(other)laid(other,W*.356,H*.842,Math.min(W*.24,H*.373),20,70,H*.041)
-  const blockH=Math.min(H*.427,W*.251)
-  data.forEach((b,i)=>{
-    const side=H*.06
-    laid(b,W*.844+(i%3-1)*3,H*.443-i*side*vertical,blockH,-34+(i%3-1)*2,52+i,side)
-  })
+  if(top)laid(top,W*(count===1 ? .5 : singleBin ? .68 : frontRow ? .515 : .636),
+    H*(count===1 ? .5 : singleBin ? .608 : frontRow ? .755 : .692),
+    Math.min(W*(frontRow ? .27 : .288),H*(count===1 ? .64 : .497)),36,72,Math.min(W*.036,H*.054))
+  // 每一摞只使用本页真实书籍，按实际厚度逐本累加高度。点下层书时才将它移到这摞的最上面。
+  function pile(row:Volume<T>[],left:boolean){
+    if(!row.length)return
+    const lift=row.findIndex(b=>b.id===list[ix]?.id)
+    if(lift>=0)row.push(...row.splice(lift,1))
+    const size=left?Math.min(W*.21,H*.344):Math.min(H*.456,W*(frontRow ? .234 : .254))
+    // 以这摞书最大半对角线统一留边，逐册贴齐桌边会压扁最下面几本书。
+    const radius=size*.5*Math.hypot(1,Math.max(...row.map(b=>b.ratio)))
+    const cx=Math.min(W*(left ? (frontRow ? .204 : .373) : .855),W*.988-radius-size*.022)
+    let base=Math.min(H*(left ? .87 : frontRow ? .742 : .453),H*.978-radius*Math.sin(e))
+    row.forEach((b,i)=>{
+      const offset=Math.sin(i*4.17+.2),rake=left?34+offset*3:-38+offset*2.7
+      const h=size*(.975+.025*Math.cos(i*4.3)),th=h*(.091+Math.min(.058,b.d/550))
+      const mid=base-th*vertical/2
+      laid(b,cx+offset*size*.022,mid,h,rake,(left?68:52)+i,th,!left&&study.decorate,i<row.length-1)
+      base-=th*vertical
+    })
+  }
+  if(other)pile(data.length>=4?[...data.splice(0,1),other]:[other],true)
+  pile(data,false)
  }
 
  const books=objs.map((p,i)=>{
-   const {h,stacked,z,x,y,l}=p
-   const style={...position(x,y,p.flatLay?h*.8:p.crate?z*.89:stacked?h:l,p.flatLay?h*.58:stacked?z:h),'--shade':r===2||r===6?-1:1,
+   const {h,stacked,z,x,y,l,hit,tab}=p
+   const dx=hit?.dx||0,dy=hit?.dy||0
+   const style={...position(x+dx,y+dy,hit?.w??(p.flatLay?h*.8:stacked?h:l),hit?.h??(p.flatLay?h*.58:stacked?z:h)),
+    ...(hit&&{'--center-x':-dx+'px','--center-y':-dy+'px'}),
+    ...(tab&&{'--tab-x':tab.x-dx+'px','--tab-y':tab.y-dy+'px'}),'--shade':r===2||r===6?-1:1,
     '--shadow':Math.max(3,h*.027)+'px','--depth':p.depth||i+1}
    return {...p,style}
  })

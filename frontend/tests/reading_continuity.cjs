@@ -123,7 +123,7 @@ async function run() {
       console.log('四类列表分别失败、局部重试和启动边界通过')
     }
 
-    if (!only || only !== 'home') {
+    if (only !== 'home' && only !== 'reread') {
       const data = repeatedPdf()
       const path = resolve(root, '..', randomUUID() + '.pdf')
       fs.writeFileSync(path, data, { flag: 'wx' })
@@ -700,6 +700,42 @@ async function run() {
       await area.getByText('夏日长风', { exact: true }).waitFor()
       await back()
       console.log('EPUB 复用图片建签与回跳、坏章部分检索、UTF-16 正文通过')
+    }
+    if (!only || only === 'reread') {
+      // 试开开篇失败不能留下普通切章的重试入口。重新开始一轮后，旧提示和旧位置都要核对。
+      await page.goto(origin)
+      await openGrid()
+      await page.locator('.books-item[data-book="' + firstBook.id + '"] .books-cover').click()
+      const heading = page.locator('.book-chapter h1')
+      await heading.waitFor()
+      const before = await heading.getAttribute('aria-label')
+      const history = async () => {
+        await page.mouse.move(260, 200)
+        await page.mouse.move(260, 2)
+        await page.locator('.book-reader-toolbar [aria-label="阅读记录"]').click()
+        await button('从头重读').waitFor()
+      }
+      const first = '**/api/books/' + firstBook.id + '/chapters/0'
+      const failed = page.locator('.book-reader .books-alert')
+      const previous = page.locator('.journey-list button').filter({hasText: '重读前'})
+      await history()
+      await page.route(first, route => route.fulfill({status: 503, json: {detail: '测试开篇不可用'}}), {times: 1})
+      await button('从头重读').click()
+      await failed.filter({hasText: '测试开篇不可用'}).waitFor()
+      assert.equal(await heading.getAttribute('aria-label'), before)
+      assert.equal(await button('重试切章').count(), 0)
+      assert.equal(await previous.count(), 0)
+      await button('从头重读').click()
+      await page.getByText('已从头重读，原位置保存在阅读记录中。', {exact: true}).waitFor()
+      assert.equal(await failed.count(), 0)
+      assert.notEqual(await heading.getAttribute('aria-label'), before)
+      await history()
+      await previous.first().waitFor()
+      assert.equal(await previous.count(), 1)
+      await previous.click()
+      await page.waitForFunction(title => document.querySelector('.book-chapter h1')?.getAttribute('aria-label') === title, before)
+      await back()
+      console.log('重读失败后重试、旧错误清除和原位置恢复通过')
     }
     assert.deepEqual(errors, [])
   } finally {

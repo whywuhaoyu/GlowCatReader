@@ -609,7 +609,7 @@ function beginReading(){
     void nextTick(async()=>{
       if(disposed||!positionReady)return
       await beginRound('reread')
-      if(!disposed&&journeyError.value)error.value=journeyError.value
+      if(!disposed&&journeyError.value)roundAlert.value=journeyError.value
     })
   }
 }
@@ -860,7 +860,7 @@ let initialPdfPlace:Lookup|undefined
 async function load(choice?:'saved'|'pending'){
   const attempt=++openSequence
   const active=()=>!disposed&&attempt===openSequence
-  loading.value=true;positionReady=false;error.value='';initialPdfPlace=undefined;pdfReadable.value=false
+  loading.value=true;positionReady=false;error.value='';roundAlert.value='';initialPdfPlace=undefined;pdfReadable.value=false
   const decision=conflict.value
   conflict.value=null;book.value=null;content.value=null
   failedNavigation.value=null;viewAnchor=null;currentImage.value=undefined;hasImagePosition=false;pendingImageScroll=undefined
@@ -913,7 +913,7 @@ async function load(choice?:'saved'|'pending'){
       if(await beginRound('reread',savedPosition)||!active())return
       const reason=journeyError.value
       await load()
-      if(reason&&!disposed)error.value=reason
+      if(reason&&!disposed)roundAlert.value=reason
       return
     }
     if(online&&detail.chapters[chapter.value]?.missing){
@@ -965,6 +965,7 @@ async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=f
     const response=index===content.value?.index?content.value:await api<ChapterContent>(path()+'/chapters/'+index+suffix)
     if(disposed||request!==sequence)return false
     if(failedNavigation.value?.message===error.value)error.value=''
+    roundAlert.value=''
     failedNavigation.value=null
     selection.value=null
     highlights?.delete('book-location')
@@ -1015,6 +1016,11 @@ async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=f
   }catch(e){
     if(request===sequence&&!disposed){
       const message=fail(e)
+      // 试读开篇失败时只允许重试整轮，不挂上普通切章的错误和重试入口。
+      if(stagingRound){
+        roundAlert.value=message
+        return false
+      }
       failedNavigation.value={index,offset,fraction,place,message}
       error.value=message
     }
@@ -1479,6 +1485,8 @@ async function goTo(index:number,offset=0,fraction?:number,place:ChapterLanding=
 }
 type Lookup=ViewAnchor&{chapter:number;chapter_id?:string;scroll:number;anchor?:Passage;pdf?:ReaderPosition}
 type Journey={id:string;action:'reread'|'review'|'place';stamp:string;location:Partial<BookPosition>&{chapter_id?:string;completed?:boolean}}
+// 重读失败有自己的生命周期，重试不能顺带清掉进度、字体或笔记的错误。
+const roundAlert=ref('')
 const timeline=ref<Journey[]>([]),journeyError=ref(''),sessionTab=ref<'places'|'time'>('places')
 const temporaryPlace=ref<Lookup>()
 const journeyPath='/books/'+encodeURIComponent(props.bookId)+'/journey'
@@ -1510,6 +1518,7 @@ async function beginRound(action:'reread'|'review',opening?:BookPosition){
  if(starting.value||quiet||reviewing.value||!book.value||chapterLoading.value||conflict.value||unconfirmed.value||
    !opening&&(!positionReady||currentChapter.value?.missing||!canReadChapter.value))return
  starting.value=true
+ roundAlert.value=''
  journeyError.value=''
  try{
   if(!opening){
@@ -1594,7 +1603,7 @@ async function beginRound(action:'reread'|'review',opening?:BookPosition){
   }
   void loadJourney()
   return true
- }catch(e){journeyError.value=fail(e);error.value=journeyError.value}
+ }catch(e){journeyError.value=fail(e);roundAlert.value=journeyError.value}
  finally{stagingRound=false;starting.value=false}
 }
 const historyKey='inkdesk.reader.return.'+props.generation+':'+props.bookId
@@ -2409,7 +2418,7 @@ defineExpose({flush,jump})
     <span>另有已保存的阅读进度。本次待确认位置已留在本机，核对后再继续阅读。</span>
     <button @click="reviewConflict">核对阅读位置</button>
   </div>
-  <div v-if="error&&(content||loading||!book||isPdf||chapterLoading)" class="books-alert" role="alert"><span>{{error}}</span><button v-if="content&&failedNavigation?.message===error" :disabled="chapterLoading" @click="goTo(failedNavigation.index,failedNavigation.offset,failedNavigation.fraction,failedNavigation.place)">重试切章</button><button class="book-feedback-close" aria-label="关闭错误提示" title="关闭提示" @click="error=''"><X/></button></div>
+  <div v-if="(error||roundAlert)&&(content||loading||!book||isPdf||chapterLoading)" class="books-alert" role="alert"><span>{{error||roundAlert}}</span><button v-if="content&&failedNavigation?.message===error" :disabled="chapterLoading" @click="goTo(failedNavigation.index,failedNavigation.offset,failedNavigation.fraction,failedNavigation.place)">重试切章</button><button class="book-feedback-close" aria-label="关闭错误提示" title="关闭提示" @click="error?error='':roundAlert=''"><X/></button></div>
   <div v-if="reselecting" class="book-reader-notice" role="status">心得已保留，重新选取原文后点击“用这段原文”。<button @click="returnToDraft">返回原心得</button></div>
   <div v-if="undoMark" class="book-reader-notice" role="status"><span>已移除书签</span><button :disabled="bookmarkBusy" @click="restoreBookmark">撤销</button><button class="book-feedback-close" aria-label="关闭撤销提示" :disabled="bookmarkBusy" @click="undoMark=undefined"><X/></button></div>
   <div v-if="unconfirmed" class="book-reader-notice book-status-float" role="status">

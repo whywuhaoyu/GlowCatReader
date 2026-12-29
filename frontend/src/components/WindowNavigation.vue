@@ -13,7 +13,7 @@ export type WindowTab=typeof windowTabs[number]['id']|'settings'|'sources'|'down
 </script>
 
 <script setup lang="ts">
-import logo from '../desk-mark.svg?inline'
+import logo from '../../../desktop/loading/icon.svg?inline'
 
 defineProps<{active:WindowTab;disabled:boolean}>()
 const emit=defineEmits<{navigate:[page:WindowTab];search:[]}>()
@@ -65,12 +65,11 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[]}>()
   padding-top:4px;font:700 19px/1.25 var(--ink-serif);letter-spacing:.05em;white-space:nowrap;
 }
 .folio-nameplate img{width:27px;height:27px}
-:root[data-theme=dark] .folio-nameplate img{filter:brightness(1.85) saturate(.58)}
 .main-links,.desk-foot{display:flex;flex-direction:column;gap:4px}
 .desk-foot{margin-top:auto;padding-top:15px;border-top:1px solid var(--ui-line)}
 .folio-masthead button{
   display:flex;align-items:center;gap:12px;flex:none;white-space:nowrap;letter-spacing:.04em;
-  font:500 15px/1.4 var(--font-ui);min-height:0;height:38px;color:var(--ui-ink);cursor:pointer;
+  font:500 var(--desk-size)/1.4 var(--font-ui);min-height:0;height:38px;color:var(--ui-ink);cursor:pointer;
   padding:0 14px;margin:0;border:0;border-radius:4px;background:none;box-shadow:none;
   transition:color var(--folio-tap),background-color var(--folio-tap);
 }
@@ -88,22 +87,8 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[]}>()
   background:var(--ui-accent);transform:scaleY(0);transition:transform var(--folio-move)
 }
 .desk-rail button[aria-current]::before{transform:scaleY(1)}
-.desk-foot button{font-size:14px;gap:11px;height:37px}
+.desk-foot button{font-size:var(--desk-size);gap:11px;height:37px}
 .quick-search kbd{font:12px var(--font-ui);margin-left:auto;letter-spacing:0;color:var(--ui-muted)}
-.at-desk .desk-rail{background:var(--ui-page);padding:6px 0 10px;gap:18px}
-.at-desk .desk-rail .folio-nameplate{height:clamp(52px,10vh,90px);gap:7px;flex-direction:column;font:500 14px/1.4 var(--ink-serif);letter-spacing:0}
-.at-desk .desk-rail .folio-nameplate img{width:35px;height:35px}
-.at-desk .desk-rail :is(kbd,.full-name,button:not(.quick-search) svg){display:none}
-.at-desk .desk-rail :is(.main-links,.desk-foot) button{font-size:clamp(14px,1.32vw,18px);height:clamp(38px,6vh,50px);padding:0;justify-content:center;font-weight:400;border-radius:0}
-.at-desk .desk-rail .desk-foot{border:0;padding-top:0}
-.at-desk .desk-rail .desk-foot button{font-size:clamp(13px,1.2vw,17px)}
-.at-desk .desk-rail .quick-search span{display:none}
-.at-desk .desk-rail .nav-link[aria-current]{font-weight:600;background:none;text-decoration:underline;text-underline-offset:7px}
-:root[data-navigation=icons] .at-desk .desk-rail button svg{display:block}
-@media(max-height:620px){
- .at-desk .desk-rail{gap:4px}
- .at-desk .desk-rail :is(.main-links,.desk-foot) button{height:36px}
-}
 :root[data-navigation=icons] .folio-masthead .desk-rail{padding:0 7px 10px;gap:12px}
 :root[data-navigation=icons] .desk-rail :is(button>span,kbd,.folio-nameplate b){display:none}
 :root[data-navigation=icons] .desk-rail .folio-nameplate{height:56px}
@@ -113,7 +98,7 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[]}>()
   .folio-nameplate{height:72px;flex-direction:column;gap:6px;font-size:12px;letter-spacing:0}
   .folio-nameplate img{width:24px;height:24px}
   .main-links,.desk-foot{gap:4px}
-  .desk-rail button{height:54px;flex-direction:column;justify-content:center;gap:4px;font-size:12px;padding:0}
+  .desk-rail button{height:54px;flex-direction:column;justify-content:center;gap:4px;font-size:var(--desk-small);padding:0}
   .desk-rail :is(kbd,.full-name){display:none}
   .desk-foot{padding-top:8px}
 }

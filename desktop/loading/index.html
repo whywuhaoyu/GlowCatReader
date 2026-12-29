@@ -4,22 +4,16 @@
   <meta charset="utf-8">
   <title>光猫阅读</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <style>
-    body{margin:0;display:grid;place-items:center;min-height:100vh;font:15px "Microsoft YaHei UI",sans-serif;color:#4a5363}
-    article{text-align:center;max-width:32em}
-    img{display:block;margin:0 auto 12px}
-    strong{font-size:24px;color:#B6202A;letter-spacing:1px}
-    [data-startup-state=error] p{color:#ae3125}
-    :root:not([data-startup-state]) footer{display:none}
-    footer{display:flex;gap:10px;justify-content:center}
-    button{font:inherit;cursor:pointer;border:1px solid #bac3be;border-radius:6px;background:white;color:#273d35;padding:7px 14px}
-    button:hover,button:focus-visible{background:#edf4ee}
-  </style>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="./startup.css">
+  <style>.first-light{--morning:url('./tide-bay.jpg');--evening:url('./tide-night.jpg')}</style>
 </head>
 <body>
-  <article>
-    <img src="./icon.svg" width="56" height="56" alt="">
-    <strong>光猫阅读</strong>
+  <article class="first-light">
+    <div class="dawn-print" aria-hidden="true"></div>
+    <div class="dawn-signature"><img src="./icon.svg" alt="" width="42" height="42"><strong>光猫阅读</strong></div>
+    <span class="dawn-caption" lang="en">GlowCat Reader</span>
+    <span class="dawn-trace" aria-hidden="true"></span>
     <p id="message" role="status">正在打开本地书架…</p>
     <footer>
       <button id="logs">打开日志目录</button>

@@ -3,14 +3,15 @@ import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ArrowLeft,ChevronLeft,ChevronRight,BookOpen,BookMarked,Palette,RotateCw,Shuffle} from 'lucide-vue-next'
 import {showStudio} from '../catalogue'
 import {roomDisplay,type RoomWork} from '../shelf_room'
-import {rooms,study,studyImmersive} from '../study'
+import {rooms,studyFor,studyImmersive} from '../study'
 import {headland,night} from '../edition_art'
 import {api} from '../api'
+import {previewLines} from '../desk'
 import {novelPath} from '../online'
 import BookBack from './BookBack.vue'
 import type {ChapterContent,ReadingTarget} from '../book_types'
 import {canShow,coverMode,curtainOpen,shield,type Family} from '../privacy'
-import type {CoverBook,CoverChoice} from '../cover_design'
+import {printedTitle,type CoverBook,type CoverChoice} from '../cover_design'
 import BoundVolume from './BoundVolume.vue'
 import emptyPrint from '../harbor-cat.svg?inline'
 
@@ -21,7 +22,7 @@ const props=defineProps<{
 }>()
 const emit=defineEmits<{choose:[id:string];read:[item:T];detail:[item:T];more:[event:MouseEvent,item:T];
   workshop:[item:T];clear:[];import:[];jump:[item:T,target:ReadingTarget];frame:[item:T,chapter:string,page:number,offset?:number,half?:'left'|'right']}>()
-const pref=computed(()=>study.value[props.family])
+const pref=computed(()=>studyFor(props.family))
 const stage=ref<HTMLElement>(),room=ref<HTMLElement>(),width=ref(0),height=ref(0)
 const choice=ref(props.initial),rotation=ref<number>(),returning=ref(false)
 const total=computed(()=>props.items.length)
@@ -55,7 +56,7 @@ watch(()=>{
     try{
       const result=await api<ChapterContent>(novelPath(id)+'/chapters/0',undefined,request.signal)
       if(request.signal.aborted||current.value?.id!==id||!readable.value)return
-      const line=result.text.slice(0,512).trim().replace(/\s+/g,' ')
+      const line=previewLines(result.text.slice(0,1024),result.title)
       const glyphs=Array.from(line)
       if(line)excerpt.value='「'+glyphs.slice(0,84).join('')+(glyphs.length>84?'…':'')+'」'
     }catch{/* 文件暂不可用时，保留题录和阅读位置。 */}
@@ -122,7 +123,8 @@ function pick(item:T){
   if(props.busy||props.paused||Math.abs(shift.value)>0)return
   const selected=current.value?.id===item.id
   choose(item,true)
-  if(selected||display.value.r!==3&&pref.value.style!=='C')preview()
+  const {r,poster}=display.value
+  if(selected||(!poster&&r!==3&&r!==5))preview()
 }
 function putBack(){
   if(!lifted.value||returning.value)return
@@ -233,17 +235,18 @@ defineExpose({focusBook,preview,stroll})
       </svg>
       <div v-if="moon" class="room-night" v-html="moon"/>
       <i v-for="(part,i) in display.boards" :key="i" :class="part.kind" :style="part.style" aria-hidden="true"/>
+      <span v-if="pref.decorate&&pref.plaque&&display.r===1&&!display.poster&&!pref.poses" class="cabinet-label" aria-hidden="true">{{pref.name||rooms[pref.room]}}</span>
       <span v-for="(slip,i) in display.slips" :key="'label'+i" class="slip" :style="slip.style">{{slip.text}}</span>
       <span v-for="item in display.labels" :key="'print'+item.id" :style="item.style" class="plabel">{{number(item.index)}} 《{{item.title}}》</span>
       <button v-for="p in display.books" :key="p.b.id" class="room-book" type="button" :style="p.style"
-        :class="{'bin-volume':p.crate,'laid-volume':p.flatLay,here:p.b.id===current?.id,vacant:lifted&&p.b.id===current?.id,stacked:p.stacked}"
+        :class="{'bin-volume':p.crate,'laid-volume':p.flatLay,'resting-volume':p.stacked&&p.rx!==0,wrapped:p.wrapped,here:p.b.id===current?.id,vacant:lifted&&p.b.id===current?.id,stacked:p.stacked}"
         :data-work="p.b.id" :aria-pressed="p.b.id===current?.id" :tabindex="!lifted&&p.b.id===current?.id?0:-1"
         :aria-label="[p.b.item.title,p.b.item.author].filter(Boolean).join('，')" :title="[p.b.item.title,p.b.item.author].filter(Boolean).join(' · ')"
         :inert="lifted" :disabled="busy" @dragstart.prevent @click="pick(p.b.item)" @contextmenu.prevent="choose(p.b.item);emit('more',$event,p.b.item)">
         <BoundVolume v-if="!lifted||p.b.id!==current?.id" :book="p.b.book" :preview="proof?.(p.b.item)" :height="p.h" :turn="p.ry" :roll="p.rz" :tilt="p.rx" :width="p.z"
           :ratio="p.b.ratio" :lite="p.flat" :spine-only="p.ry===90&&p.b.id!==current?.id&&!p.rx&&!p.b.book.cover_url"
           :ribbon="pref.trace&&p.ry!==90&&describe(p.b.item).progress>0&&describe(p.b.item).progress<100"/>
-        <em v-if="p.b.id===current?.id&&!lifted&&(!record||p.ry===90)"/>
+        <em v-if="p.b.id===current?.id&&!lifted" class="selection-tab" aria-hidden="true"/>
       </button>
       <div v-if="lifted&&active&&current" class="room-inspect" :class="{returning,reverse}" @click.self="putBack">
         <div class="room-pivot" tabindex="0" :style="{'--home-x':active.x-.5*width+'px','--home-y':active.y-height*.455+'px','--home-size':active.h/measureH,'--home-angle':active.ry+'deg','--home-roll':active.rz+'deg','--home-tilt':active.rx+'deg','--now-angle':(rotation||0)+'deg'}">
@@ -285,7 +288,7 @@ defineExpose({focusBook,preview,stroll})
         <span>{{number(index+1)}} / {{number(total)}}</span>
         <button :disabled="total<2" aria-label="下一本" @click="step(1)"><ChevronRight/></button>
       </div>
-      <button class="room-title" @click="preview(3)" :title="current.title">{{current.title}}</button>
+      <button class="room-title" @click="preview(3)" :title="current.title">{{active?printedTitle(active.b.book):current.title}}</button>
       <span v-if="current.author" class="room-byline">{{current.author}}</span>
       <p v-if="record&&details" class="room-desc">{{details}}</p>
       <div class="room-progress" :style="{'--percent':Math.min(100,Math.max(0,summary.progress))+'%'}"></div>

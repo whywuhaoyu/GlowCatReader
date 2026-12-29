@@ -20,7 +20,12 @@ const photoStyle=computed(()=>({
   '--tint':choice.value.ink||(choice.value.edition===7?'#fff3dc':'#f7f4ec'),
   '--mount':choice.value.paper||(choice.value.edition===7?'#142c41':'#212724')
 }))
-watch(picture,()=>{broken.value=false})
+const landscape=ref(false)
+watch(picture,()=>{broken.value=false;landscape.value=false})
+function sizeComic(event:Event){
+  const image=event.target
+  landscape.value=props.book.format==='漫画'&&image instanceof HTMLImageElement&&image.naturalWidth>image.naturalHeight
+}
 // 题名决定图案，署名与来源参与选色。同名书更容易分辨，排序、换页不改变封面。
 const title=computed(()=>design.value.title)
 const paper=computed(()=>coastalPrint(props.book,choice.value,design.value))
@@ -39,7 +44,7 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
 
 <template>
   <span class="ink-book-cover" :class="{generated:!picture||broken,'cover-obscured':visibility==='blur'}" aria-hidden="true"
-    :data-series="visibility==='show'&&(!picture||broken)?design.series:undefined">
+    :data-material="visibility==='show'?choice.material:undefined" :data-series="visibility==='show'&&(!picture||broken)?design.series:undefined">
     <svg v-if="visibility==='hide'" class="cover-hidden" viewBox="0 0 172 248" preserveAspectRatio="xMidYMid slice">
       <rect x="9" width="1" height="248" fill="currentColor" opacity=".38"/>
       <rect x="12" width="1" height="248" fill="currentColor" opacity=".13"/>
@@ -53,7 +58,10 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
       <span class="crop-window"><img loading="lazy" decoding="async" :src="picture" alt="" draggable="false" @error="broken=true"/></span>
       <b>{{title}}</b><small>{{author}}</small><strong v-if="choice.edition===7&&choice.volume">{{choice.volume}}</strong>
     </span>
-    <img v-else-if="picture&&!broken" :key="picture" loading="lazy" decoding="async" :src="picture" alt="" draggable="false" @error="broken=true">
+    <template v-else-if="picture&&!broken">
+      <span v-if="landscape&&visibility==='show'" class="comic-mat"><b>{{title}}</b><small>{{author}}</small></span>
+      <img :key="picture" loading="lazy" decoding="async" :src="picture" alt="" draggable="false" @load="sizeComic" @error="broken=true">
+    </template>
     <span class="edition-front" v-else-if="printed" :data-edition="choice.edition" v-html="printed"/>
     <CoverPrint v-else-if="design.series!=='coast'" :design="design" :author="author"/>
     <svg v-else viewBox="0 0 172 248" preserveAspectRatio="xMidYMid slice" class="diagram"
@@ -230,7 +238,7 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
 .ink-book-cover>.edition-front,.ink-book-cover>.edition-front :deep(svg.edition-drawing){display:block;width:100%;height:100%;overflow:hidden}
 .ink-book-cover {
   width:100%;aspect-ratio:172/248;display:block;flex:none;position:relative;overflow:hidden;
-  border-radius:2px 4px 4px 2px;background:var(--ui-surface);box-shadow:0 1px 2px #17261d1a,1px 5px 12px #17261d15
+  border-radius:2px 4px 4px 2px;background:var(--ui-surface);box-shadow:0 1px 2px #1109002b,1px 3px 6px -2px #180f0930,3px 9px 17px -8px #20140940
 }
 .ink-book-cover::after{
   content:'';position:absolute;inset:0;pointer-events:none;
@@ -239,7 +247,21 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
 .ink-book-cover>:is(svg,img){position:absolute;inset:0;width:100%;height:100%}
 /* 非标准封面保留书名与作者，空出的边缘沿用当前窗口的中性色。 */
 .ink-book-cover>img{pointer-events:none;object-fit:contain;background:var(--ui-surface)}
-.ink-book-cover.generated,.ink-book-cover:has(.edition-photo){container-type:inline-size}
+.ink-book-cover.generated,.ink-book-cover:has(.edition-photo,.comic-mat){container-type:inline-size}
+/* 横向跨页整图入框，题签与署名只使用画面外的书布。 */
+.comic-mat{
+  position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;align-items:center;
+  color:#f5e9cc;background:var(--tex-linen) center/170px,color-mix(in srgb,var(--cloth,#59666a) 32%,#102127);
+  background-blend-mode:soft-light;text-align:center;pointer-events:none
+}
+.comic-mat :is(b,small){
+  display:block;width:86%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;letter-spacing:.13em;
+  font:600 10cqw/1.35 var(--ink-serif);position:relative;top:12.5%;transform:translateY(-50%)
+}
+.comic-mat small{top:auto;bottom:12%;transform:translateY(50%);font-size:5.2cqw;font-weight:400;color:#e2cc9e}
+.ink-book-cover>.comic-mat+img{inset:19% 0;height:62%;background:transparent}
+@container (max-width:65px){.comic-mat small{display:none}}
+.ink-book-cover:has(.comic-mat)::after{background:linear-gradient(90deg,#0004,#fff2 3%,#0003 5%,transparent 7%);box-shadow:inset 0 0 0 1px #241f193b}
 .edition-photo,.crop-window,.edition-photo :is(b,small,strong){position:absolute;display:block;overflow:hidden;inset:0}
 .edition-photo{background:var(--mount);color:var(--tint);text-align:center;font-family:var(--ink-serif)}
 .ink-book-cover .crop-window img{display:block;object-fit:cover;object-position:var(--crop-x) var(--crop-y);width:100%;height:100%;transform-origin:var(--crop-x) var(--crop-y);transform:scale(var(--zoom));filter:brightness(var(--light))}
@@ -271,10 +293,11 @@ const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
 @container (min-width:100px){
   .ink-book-cover[data-series]::before{
     content:'';position:absolute;inset:0;z-index:1;pointer-events:none;
-    background:
-      repeating-linear-gradient(89deg,#fff0 0 2px,#fff1 2px 3px,#fff0 3px 6px),
-      repeating-linear-gradient(2deg,#2117070b 0 1px,transparent 1px 4px);
-    opacity:.27
+    background:var(--binding-surface,var(--tex-linen) center/185px);
+    opacity:var(--binding-strength,.29);mix-blend-mode:var(--binding-blend,soft-light)
+  }
+  .ink-book-cover.generated::after{
+    z-index:2;box-shadow:inset 1px 1px 1px #fff2,inset 0 0 0 1px #180b0018,inset 1px -1px #0c06041f
   }
 }
 .ink-cover-block{

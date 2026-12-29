@@ -272,6 +272,14 @@ function topicSeries(book:CoverBook,title:string):Series[]{
   }
   return ordinary
 }
+// 本地 TXT 常以“站点@《书名》（范围）精校版 作者：…”命名。封面和陈列大标题使用题名，原始记录仍用于检索、题录和选款。
+export function printedTitle(book:CoverBook,fallback=book.title){
+  if(book.format!=='txt')return fallback
+  const label=book.title.trim()
+  const title=label.match(/^(?:[\w-]+(?:\.[\w-]+)+[@＠]\s*)?《([^《》]+)》\s*(?:[（(]\s*\d+\s*[-_—至~～]\s*\d+\s*[）)]\s*)?(?:(?:精校|校对|完结|全本)版?\s*)?(?:作者\s*[:：].+)?$/u)
+  return title?.[1].trim()||label
+}
+
 export function bindingFor(book:CoverBook,choice:CoverChoice=savedChoice(book),mix=coverDesign.value.favorites){
   const title=book.title.trim().replace(/^《(.+)》$/u,'$1')
   const family=seriesFor(book)
@@ -289,5 +297,5 @@ export function bindingFor(book:CoverBook,choice:CoverChoice=savedChoice(book),m
   const inks=printRun[series]
   const colorSeed=(family.numbered?seriesSeed+family.number:original)+variant
   const tone=choice.tone||inks[colorSeed%inks.length]
-  return {title,series,tone,seed,palette:tones[tone].colors}
+  return {title:printedTitle(book,title),series,tone,seed,palette:tones[tone].colors}
 }

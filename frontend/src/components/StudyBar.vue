@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,useId,onBeforeUnmount,watch} from 'vue'
 import {ArrowUpDown,ChevronDown,Ellipsis,FolderInput,Minimize2,Search,SlidersHorizontal,X} from 'lucide-vue-next'
-import {study,studyImmersive} from '../study'
+import {studyFor,studyImmersive} from '../study'
 import type {ShelfView} from '../shelf_layout'
 import ShelfViewPicker from './ShelfViewPicker.vue'
 const props=defineProps<{heading:string;comic?:boolean;columns:number;folders:boolean;busy:boolean;canImport:boolean;canOrganize:boolean;count:number}>()
@@ -10,7 +10,7 @@ const density=defineModel<string>('density',{required:true})
 const query=defineModel<string>('query',{required:true})
 const emit=defineEmits<{folders:[];import:[];organize:[];preview:[]}>()
 const input=ref<HTMLInputElement>(),more=ref<HTMLElement>(),sort=ref<HTMLElement>(),uid=useId()
-const current=computed(()=>study.value[props.comic?'comic':'novel'])
+const current=computed(()=>studyFor(props.comic?'comic':'novel'))
 function focus(){
   input.value?.focus()
   input.value?.select()

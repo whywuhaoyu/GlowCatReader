@@ -8,8 +8,6 @@
   :root *, :root *::before,:root *::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
 }
 .ink-window :is(.desk-rail,.ui.panel,.ui.online-page,.books-space,.cm-space,.ui.harbor){font-size:var(--desk-size)}
-.ink-window .desk-rail .main-links button{font-size:calc(15px * var(--font-scale))}
-.ink-window .desk-rail .desk-foot button{font-size:var(--desk-size)}
 .ink-window .ui :is(input,select,button,textarea){font-size:inherit}
 .ui .top-tabs{display:flex;align-items:stretch;flex-wrap:wrap;gap:4px clamp(16px,2vw,30px);border-bottom:1px solid var(--ui-line)}
 .ui .top-tabs button{
@@ -42,15 +40,12 @@
 .ui .harbor-error{color:var(--danger);overflow-wrap:anywhere}
 .ui .harbor-muted{color:var(--ui-muted);font-size:calc(13px * var(--font-scale))}
 .ui .harbor-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.ui .harbor-primary{font:600 26px/1.42 var(--ink-serif)}
+.ui .harbor-primary{font:600 var(--desk-title)/1.4 var(--ink-serif)}
 .ui .harbor-empty{display:grid;gap:12px;justify-items:center;text-align:center;align-content:center;min-height:210px;padding:30px 18px;max-width:52em;margin:auto}
-.ui .harbor-empty h2{font:600 21px/1.5 var(--ink-serif)}
+.ui .harbor-empty h2{font:600 var(--desk-subtitle)/1.5 var(--ink-serif)}
 .ui .harbor-empty p{color:var(--ui-muted);line-height:1.8;max-width:35em}
 .ui .harbor-empty>svg{width:32px;height:32px;stroke-width:1.4;color:var(--ui-accent)}
 .ui .harbor-empty .harbor-actions{justify-content:center}
-@media(max-width:1179px){
-  .ink-window .desk-rail :is(.main-links,.desk-foot) button{font-size:clamp(11px,calc(12px * var(--font-scale)),13px)}
-}
 
 /* 提升到顶层的原生对话框不保留系统黑边，只由内页定义描边。 */
 dialog.ui:is(.group-editor,.scope-picker,.find-compare,.find-sample,.novel-trial,.work-privacy),
