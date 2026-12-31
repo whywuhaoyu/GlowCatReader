@@ -23,7 +23,7 @@ $env:PYTHONPATH = "$PWD\backend"
 $env:CARGO_TARGET_DIR = "$PWD\build\cargo"
 ```
 
-`scripts/demo.py` 和 `examples/media` 提供 6 本在读、6 本想读的书，一部示例漫画和两部写作样稿。首页展示的来源组合是在独立示例库里创建的。正式程序第一次打开为空库。
+`scripts/demo.py` 和 `examples/media` 提供 6 本在读、6 本想读的书，一部示例漫画和两部写作样稿。项目首页的书房、封面工坊、阅读页和写作页都用这套示例拍摄。正式程序第一次打开为空库。
 
 ## 2. 验证并构建
 
