@@ -1,9 +1,9 @@
 <script setup lang="ts" generic="T extends RoomWork">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
-import {ArrowLeft,ChevronLeft,ChevronRight,BookOpen,BookMarked,Palette,RotateCw,Shuffle} from 'lucide-vue-next'
+import {ArrowLeft,ChevronLeft,ChevronRight,BookOpen,BookMarked,Check,Palette,RotateCw,Shuffle} from 'lucide-vue-next'
 import {showStudio} from '../catalogue'
 import {roomDisplay,type RoomWork} from '../shelf_room'
-import {rooms,studyFor,studyImmersive} from '../study'
+import {rooms,studyFor,studyImmersive,type Study} from '../study'
 import {headland,night} from '../edition_art'
 import {api} from '../api'
 import {previewLines} from '../desk'
@@ -16,19 +16,22 @@ import BoundVolume from './BoundVolume.vue'
 import emptyPrint from '../harbor-cat.svg?inline'
 
 const props=defineProps<{
-  items:T[];initial:string;family:Family;paused:boolean;busy:boolean;filtered:boolean;walking?:boolean
+  items:T[];initial:string;family:Family;catalogueOrder?:()=>string[]|undefined;previewStudy?:Study;paused:boolean;busy:boolean;filtered:boolean;walking?:boolean
+  picked?:ReadonlySet<string>;unavailable?:(item:T)=>boolean
   cover:(item:T)=>CoverBook;proof?:(item:T)=>CoverChoice|undefined
   describe:(item:T)=>{line:string;amount:string;progress:number;action:string}
 }>()
-const emit=defineEmits<{choose:[id:string];read:[item:T];detail:[item:T];more:[event:MouseEvent,item:T];
-  workshop:[item:T];clear:[];import:[];jump:[item:T,target:ReadingTarget];frame:[item:T,chapter:string,page:number,offset?:number,half?:'left'|'right']}>()
-const pref=computed(()=>studyFor(props.family))
+const emit=defineEmits<{check:[event:MouseEvent,item:T];choose:[id:string];read:[item:T];detail:[item:T];more:[event:MouseEvent,item:T];
+  workshop:[item:T];clear:[];import:[];jump:[item:T,target:ReadingTarget];frame:[item:T,chapter:string,page:number,offset?:number,half?:'left'|'right',review?:boolean]}>()
+const pref=computed(()=>props.previewStudy??studyFor(props.family))
+const batchBar=ref<HTMLElement>()
 const stage=ref<HTMLElement>(),room=ref<HTMLElement>(),width=ref(0),height=ref(0)
 const choice=ref(props.initial),rotation=ref<number>(),returning=ref(false)
 const total=computed(()=>props.items.length)
 const index=computed(()=>Math.max(0,props.items.findIndex(item=>item.id===choice.value)))
 const current=computed(()=>props.items[index.value])
 const summary=computed(()=>current.value&&props.describe(current.value))
+function openRecord(){if(current.value)showStudio(props.family,current.value.id,'藏书卡',props.catalogueOrder?.())}
 const display=computed(()=>roomDisplay(props.items,index.value,Math.max(230,width.value),Math.max(160,height.value),pref.value,props.family,props.cover,props.proof))
 const active=computed(()=>display.value.books.find(b=>b.b.id===current.value?.id))
 const lifted=computed(()=>rotation.value!==undefined&&!!active.value)
@@ -42,6 +45,11 @@ const record=computed(()=>!props.proof&&pref.value.style==='B'&&!studyImmersive.
 const excerpt=ref('')
 const readable=computed(()=>current.value&&!props.paused&&!curtainOpen.value&&!shield.value&&
   canShow(current.value,props.family,'library')&&coverMode(current.value,props.family)==='show')
+const readTitle=computed(()=>{
+  if(!readable.value||!current.value||props.picked)return
+  const title=active.value?printedTitle(active.value.b.book):current.value.title
+  return title.startsWith('《')?title:'《'+title+'》'
+})
 const details=computed(()=>readable.value?(current.value?.description?.trim()||excerpt.value):'')
 // 复用本地章节的只读入口。只取卷首，不提前透露后文，不记进度，不访问远程书源。
 watch(()=>{
@@ -63,7 +71,13 @@ watch(()=>{
   },220)
   cleanup(()=>{clearTimeout(timer);request.abort()})
 },{immediate:true,flush:'sync'})
-const note=computed(()=>summary.value?.line.split(' · ').filter(p=>p!==current.value?.author).join(' · '))
+const note=computed(()=>{
+  const author=current.value?.author,line=summary.value?.line
+  if(!author||!line)return line
+  if(line===author)return ''
+  const prefix=author+' · '
+  return line.startsWith(prefix)?line.slice(prefix.length):line
+})
 const canDress=computed(()=>current.value&&coverMode(current.value,props.family)==='show')
 let closeTimer=0
 let restoreIndex=0
@@ -113,14 +127,31 @@ function stroll(){
   if(eligible.length)choose(eligible[Math.floor(Math.random()*eligible.length)],true)
 }
 function preview(angle=44){
-  if(!current.value||props.busy||props.paused)return
+  if(props.picked||!current.value||props.busy||props.paused)return
   clearTimeout(closeTimer)
   returning.value=false
   rotation.value=angle
   void nextTick(()=>stage.value?.querySelector<HTMLElement>('.room-pivot')?.focus({preventScroll:true}))
 }
-function pick(item:T){
+watch(()=>!!props.picked,on=>{
+  if(on){studyImmersive.value=false;resetPreview()}
+})
+// 用书脊顶部而不是包围框左上角做落点。横放书与箱中书取实际可见的边。
+function markPosition(p:typeof display.value.books[number]){
+  if(p.flatLay&&p.hit)return {left:'50%',top:'50%'}
+  if(p.tab)return {left:'calc(50% + var(--tab-x))',top:'calc(50% + var(--tab-y))'}
+  const roll=p.rz*Math.PI/180,tilt=p.rx*Math.PI/180
+  const depth=p.ry===90?p.b.ratio*p.h/2:p.z/2
+  const rise=p.h/2*Math.cos(tilt)+depth*Math.sin(tilt)
+  return {left:'calc(50% + '+rise*Math.sin(roll)+'px)',top:'calc(50% - '+rise*Math.cos(roll)+'px)'}
+}
+function pick(event:MouseEvent,item:T){
   if(props.busy||props.paused||Math.abs(shift.value)>0)return
+  // 勾选不切主书。艺术展台、倾斜书堆等会随主书重新排布，连点时不能把另一本移到指针下。
+  if(props.picked||(!props.proof&&!props.walking&&(event.ctrlKey||event.metaKey||event.shiftKey))){
+    if(!props.unavailable?.(item))emit('check',event,item)
+    return
+  }
   const selected=current.value?.id===item.id
   choose(item,true)
   const {r,poster}=display.value
@@ -138,10 +169,10 @@ function jump(target:ReadingTarget){
  resetPreview()
  emit('jump',current.value,target)
 }
-function frame(chapter:string,page:number,offset?:number,half?:'left'|'right'){
+function frame(chapter:string,page:number,offset?:number,half?:'left'|'right',review=false){
  if(!current.value||!readable.value||props.busy)return
  resetPreview()
- emit('frame',current.value,chapter,page,offset,half)
+ emit('frame',current.value,chapter,page,offset,half,review)
 }
 function action(type:'read'|'detail'|'workshop'){
   const item=current.value
@@ -169,6 +200,7 @@ function keys(e:KeyboardEvent){
     choose(props.items[Math.max(0,Math.min(total.value-1,index.value+jump))],true)
   }else if(e.key==='PageUp'||e.key==='PageDown')turnPage(e.key==='PageUp'?-1:1)
   else if((e.target as Element)?.closest('.room-turner,.room-stepper,.room-edge'))return
+  else if(props.picked)return // 保留按钮原生 Enter、空格和组合选择，不打开书。
   else if(e.key==='Enter')action('read')
   else if(e.code==='Space'){
     if(lifted.value)putBack()
@@ -217,7 +249,7 @@ onBeforeUnmount(()=>{
   window.removeEventListener('keydown',keys,true)
   clearTimeout(closeTimer)
 })
-defineExpose({focusBook,preview,stroll})
+defineExpose({focusBook,preview,stroll,batchBar})
 </script>
 <template>
   <section ref="room" class="study-room" :class="{'with-record':record,'has-back':reverse,'is-immersive':studyImmersive}" :aria-label="rooms[pref.room]">
@@ -239,14 +271,18 @@ defineExpose({focusBook,preview,stroll})
       <span v-for="(slip,i) in display.slips" :key="'label'+i" class="slip" :style="slip.style">{{slip.text}}</span>
       <span v-for="item in display.labels" :key="'print'+item.id" :style="item.style" class="plabel">{{number(item.index)}} 《{{item.title}}》</span>
       <button v-for="p in display.books" :key="p.b.id" class="room-book" type="button" :style="p.style"
-        :class="{'bin-volume':p.crate,'laid-volume':p.flatLay,'resting-volume':p.stacked&&p.rx!==0,wrapped:p.wrapped,here:p.b.id===current?.id,vacant:lifted&&p.b.id===current?.id,stacked:p.stacked}"
-        :data-work="p.b.id" :aria-pressed="p.b.id===current?.id" :tabindex="!lifted&&p.b.id===current?.id?0:-1"
-        :aria-label="[p.b.item.title,p.b.item.author].filter(Boolean).join('，')" :title="[p.b.item.title,p.b.item.author].filter(Boolean).join(' · ')"
-        :inert="lifted" :disabled="busy" @dragstart.prevent @click="pick(p.b.item)" @contextmenu.prevent="choose(p.b.item);emit('more',$event,p.b.item)">
+        :class="{'upright-spine':p.ry===90&&!p.stacked&&!p.crate,'bin-volume':p.crate,'laid-volume':p.flatLay,'resting-volume':p.stacked&&p.rx!==0,wrapped:p.wrapped,here:p.b.id===current?.id,vacant:lifted&&p.b.id===current?.id,stacked:p.stacked}"
+        :data-work="p.b.id" :role="picked?'checkbox':undefined" :aria-checked="picked?.has(p.b.id)"
+        :aria-disabled="picked&&unavailable?.(p.b.item)||undefined" :aria-pressed="picked?undefined:p.b.id===current?.id" :tabindex="!lifted&&p.b.id===current?.id?0:-1"
+        :aria-description="picked?'用方向键换书，按空格勾选或取消。':undefined"
+        :aria-label="picked?(unavailable?.(p.b.item)?'网络书籍需单独管理：':family==='novel'?'选择书籍：':'选择漫画：')+p.b.item.title:[p.b.item.title,p.b.item.author].filter(Boolean).join('，')"
+        :title="picked&&unavailable?.(p.b.item)?'网络书籍需单独管理':[p.b.item.title,p.b.item.author].filter(Boolean).join(' · ')"
+        :inert="lifted" :disabled="busy" @dragstart.prevent @click="pick($event,p.b.item)" @contextmenu.prevent="!picked&&!paused&&!busy&&(choose(p.b.item),emit('more',$event,p.b.item))">
         <BoundVolume v-if="!lifted||p.b.id!==current?.id" :book="p.b.book" :preview="proof?.(p.b.item)" :height="p.h" :turn="p.ry" :roll="p.rz" :tilt="p.rx" :width="p.z"
-          :ratio="p.b.ratio" :lite="p.flat" :spine-only="p.ry===90&&p.b.id!==current?.id&&!p.rx&&!p.b.book.cover_url"
+          :ratio="p.b.ratio" :lite="p.flat" :spine-only="p.ry===90&&!p.rx&&!p.b.book.cover_url"
           :ribbon="pref.trace&&p.ry!==90&&describe(p.b.item).progress>0&&describe(p.b.item).progress<100"/>
-        <em v-if="p.b.id===current?.id&&!lifted" class="selection-tab" aria-hidden="true"/>
+        <em v-if="picked&&!unavailable?.(p.b.item)" class="room-check" :style="markPosition(p)" aria-hidden="true"><Check v-if="picked.has(p.b.id)"/></em>
+        <em v-else-if="!picked&&p.b.id===current?.id&&!lifted" class="selection-tab" aria-hidden="true"/>
       </button>
       <div v-if="lifted&&active&&current" class="room-inspect" :class="{returning,reverse}" @click.self="putBack">
         <div class="room-pivot" tabindex="0" :style="{'--home-x':active.x-.5*width+'px','--home-y':active.y-height*.455+'px','--home-size':active.h/measureH,'--home-angle':active.ry+'deg','--home-roll':active.rz+'deg','--home-tilt':active.rx+'deg','--now-angle':(rotation||0)+'deg'}">
@@ -279,33 +315,36 @@ defineExpose({focusBook,preview,stroll})
         <button class="room-edge right" aria-label="下一架" title="下一架 · Page Down" @click="turnPage(1)"><ChevronRight/></button>
       </template>
     </div>
-    <BookBack v-if="current&&summary&&reverse&&!proof" :family="family" :work-id="current.id" :title="current.title" :author="current.author"
+    <BookBack v-if="current&&summary&&reverse&&!proof" @studio="openRecord" :family="family" :work-id="current.id" :title="current.title" :author="current.author"
       :amount="summary.amount" :line="note" :action="summary.action" :details="details" :allowed="!!readable" :plaque="pref.plaque"
       @read="action('read')" @detail="action('detail')" @jump="jump" @frame="frame" @close="putBack"/>
-    <aside v-else-if="current&&summary&&!studyImmersive&&!proof" class="room-record" :class="{aside:record}" aria-label="选中作品">
+    <aside v-else-if="current&&summary&&!studyImmersive&&!proof" class="room-record" :class="{aside:record}" :inert="!!picked" aria-label="选中作品">
       <div class="room-stepper">
         <button :disabled="total<2" aria-label="上一本" @click="step(-1)"><ChevronLeft/></button>
         <span>{{number(index+1)}} / {{number(total)}}</span>
         <button :disabled="total<2" aria-label="下一本" @click="step(1)"><ChevronRight/></button>
       </div>
       <button class="room-title" @click="preview(3)" :title="current.title">{{active?printedTitle(active.b.book):current.title}}</button>
-      <span v-if="current.author" class="room-byline">{{current.author}}</span>
+      <span v-if="current.author" class="room-byline" :title="current.author">{{current.author}}</span>
       <p v-if="record&&details" class="room-desc">{{details}}</p>
-      <div class="room-progress" :style="{'--percent':Math.min(100,Math.max(0,summary.progress))+'%'}"></div>
+      <div class="room-progress" role="progressbar" aria-label="阅读进度" :aria-valuenow="Math.round(Math.min(100,Math.max(0,summary.progress)))" :style="{'--percent':Math.min(100,Math.max(0,summary.progress))+'%'}"></div>
       <div class="room-location">
         <span class="room-chapter" :title="note">{{note}}</span>
-        <span class="room-amount">{{summary.amount}}</span>
+        <span class="room-amount" :title="summary.amount">{{summary.amount}}</span>
       </div>
       <div class="room-actions">
-        <button v-if="summary.action" class="room-read" :disabled="busy" @click="action('read')">{{summary.action}}</button>
+        <button v-if="summary.action" class="room-read" :disabled="busy" :data-tooltip="readTitle"
+          :aria-label="readTitle?summary.action+' '+readTitle:undefined" @click="action('read')">{{summary.action}}</button>
         <button :disabled="busy" @click="action('detail')">查看详情</button>
       </div>
       <div v-if="!walking" class="room-secondary">
-        <button title="藏书卡与收藏" aria-label="藏书卡与收藏" :disabled="busy" @click="showStudio(family,current.id)"><BookMarked/></button>
+        <button title="私人藏书 · 藏书卡与收藏" aria-label="藏书卡与收藏" :disabled="busy" @click="openRecord"><BookMarked/></button>
         <button v-if="canDress" title="封面工坊" aria-label="封面工坊" @click="action('workshop')"><Palette/></button>
         <button v-if="total>1" title="随意逛逛" aria-label="随意逛逛" @click="stroll"><Shuffle/></button>
       </div>
     </aside>
+    <!-- 共用原有题录的网格位置和尺寸，整理前后不改变可见册数、页码和封面落点。 -->
+    <div v-if="!proof&&!walking" v-show="picked" ref="batchBar" class="room-batch-dock" :class="{aside:record&&!!current}"/>
   </section>
 </template>
 <style src="../shelf-room.css"></style>

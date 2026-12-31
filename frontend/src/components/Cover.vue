@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {coastalPrint} from '../coastal_print'
-import {bindingFor,savedChoice,usePicture,type CoverBook,type CoverChoice,type Series} from '../cover_design'
+import {bindingFor,effectiveChoice,printedAuthor,usePicture,type CoverBook,type CoverChoice,type Series} from '../cover_design'
 import {editionFor,editionArt} from '../edition_art'
 import CoverPrint from './CoverPrint.vue'
 import {coverMode} from '../privacy'
 const props=defineProps<{book:CoverBook;preview?:CoverChoice;mix?:Series[]}>()
 const visibility=computed(()=>coverMode(props.book,props.book.format==='漫画'?'comic':'novel'))
-const choice=computed(()=>props.preview??savedChoice(props.book))
+const choice=computed(()=>props.preview??effectiveChoice(props.book))
 const design=computed(()=>bindingFor(props.book,choice.value,props.mix))
 const printed=computed(()=>visibility.value==='show'&&choice.value.edition&&choice.value.edition>1
   ?editionArt(editionFor(props.book,choice.value)):'')
@@ -39,11 +39,12 @@ const rows=computed(()=>Math.ceil(chars.value.length/columns.value))
 const pitch=computed(()=>rows.value<4?27:23)
 const firstColumn=computed(()=>kind.value==='moon'?(columns.value===2?59:38):(columns.value===2?145:139))
 const sideCredit=computed(()=>['moon','wave','snow','letter'].includes(kind.value))
-const author=computed(()=>props.book.author?.trim()||props.book.source_name||'')
+const author=computed(()=>printedAuthor(props.book))
 </script>
 
 <template>
   <span class="ink-book-cover" :class="{generated:!picture||broken,'cover-obscured':visibility==='blur'}" aria-hidden="true"
+    :data-edition="visibility==='show'&&(!picture||broken||hasPhoto)?choice.edition||1:undefined"
     :data-material="visibility==='show'?choice.material:undefined" :data-series="visibility==='show'&&(!picture||broken)?design.series:undefined">
     <svg v-if="visibility==='hide'" class="cover-hidden" viewBox="0 0 172 248" preserveAspectRatio="xMidYMid slice">
       <rect x="9" width="1" height="248" fill="currentColor" opacity=".38"/>

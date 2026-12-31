@@ -21,6 +21,7 @@ const hasPurpose=computed(()=>chosenMode.value!==null)
 const mode=ref<AssistantMode>('fiction')
 const preferences=ref(profile().assistant_preferences||''),preferencesOpen=ref(false)
 const savedPreferences=ref(preferences.value)
+const preferencesChanged=computed(()=>preferences.value!==savedPreferences.value)
 const scope=ref<Scope>(mode.value==='fiction'&&props.book.format!=='pdf'?'progress':'chapter')
 const knowledgeBases=ref<KnowledgeBase[]>([]),knowledgeBaseId=ref(''),knowledgeError=ref(''),knowledgeLoading=ref(false)
 const knowledgeOptions=computed(()=>knowledgeBases.value.map(item=>({value:item.id,label:item.title,description:item.status==='ready'?item.document_count+' 份资料':item.reason,disabled:item.status!=='ready'})))
@@ -56,6 +57,9 @@ const selectionPreview=computed(()=>{
 const unsent='还有未发送的问题，请先发送或清空。'
 watch(input,()=>{if(error.value===unsent)error.value=''})
 const modelSource=computed(()=>config.value?.provider==='external'?'在线模型':config.value?.provider==='local'?'本机模型':status.value?.model.location==='external'?'在线模型':'本机模型')
+const serviceOrigin=computed(()=>{
+  try{return new URL(config.value?.base_url||'').origin}catch{return '已配置的在线服务'}
+})
 const modelName=computed(()=>status.value?.model.name||config.value?.model||'尚未配置模型')
 const modelPhaseLabel=computed(()=>({offline:'未启用',starting:'启用中',ready:'已启用',error:'暂不可用',stopping:'停用中'}[status.value?.phase||'offline']))
 const modelTransitioning=computed(()=>status.value?.phase==='starting'||status.value?.phase==='stopping')
@@ -84,7 +88,6 @@ const tasks=computed(()=>[
   {kind:'plot' as Task,label:'剧情回顾',icon:List,prompt:''},
   {kind:'characters' as Task,label:'人物关系',icon:Users,prompt:''},
   {kind:'preferences' as Task,label:'个人偏好排雷',icon:ShieldCheck,prompt:''},
-  {kind:'rewrite' as Task,label:'改写草稿',icon:PenLine,prompt:''},
 ])
 let disposed=false,statusTimer:ReturnType<typeof setTimeout>|undefined,sequence=0
 let knowledgeSequence=0
@@ -121,13 +124,14 @@ async function saveProfile(nextMode=mode.value){
     emit('profileChanged',saved)
     mode.value=nextMode;parent.value=null;quizOpen.value=false
     chosenMode.value=nextMode
-    savedPreferences.value=preferences.value
+    preferences.value=savedPreferences.value=saved.assistant_preferences??preferences.value.trim()
     scope.value=nextMode==='fiction'&&props.book.format!=='pdf'?'progress':'chapter'
     preferencesOpen.value=false;notice.value='已保存本书的助手用途和阅读偏好。'
   }catch(e){error.value=workbenchError(e)}finally{busy.value=false}
 }
 async function consent(){
-  if(!status.value)return;busy.value=true
+  if(!status.value||busy.value||!confirmation.value)return
+  busy.value=true;error.value=''
   try{status.value=await workbenchApi<AssistantStatus>('/assistant/consent',{generation:props.generation,consent_key:status.value.consent_key});confirmation.value=false}
   catch(e){error.value=workbenchError(e)}finally{busy.value=false}
   if(!status.value?.consent_required&&!confirmation.value)await submit(queued.value,queuedResume.value)
@@ -160,10 +164,12 @@ async function submit(task:Task='question',resume:ReadingQuestion|null=null){
   const targetScope=resume?.scope||scope.value
   if(targetScope==='knowledge'&&(task!=='question'||mode.value!=='study')){error.value='跨资料检索仅用于学习问答，请切回当前章节后生成提纲或自测。';return}
   if(targetScope==='knowledge'&&!resume&&(knowledgeLoading.value||knowledgeError.value||!knowledgeBaseId.value)){error.value='请先选择可用知识库。';return}
-  if(status.value.consent_required){queued.value=task;queuedResume.value=resume;confirmation.value=true;return}
+  if(!resume&&preferencesChanged.value){preferencesOpen.value=true;error.value='请先保存或取消阅读偏好，未保存的部分不会发送。';return}
+  const draft=input.value
   const text=resume?.question||taskText(task)
   if(!text){error.value='请输入问题。';return}
   if(task==='quiz'){error.value='不支持此任务。';return}
+  if(status.value.consent_required){queued.value=task;queuedResume.value=resume;error.value='';confirmation.value=true;return}
   busy.value=true;error.value='';notice.value=''
   try{
     const requestedScope=resume?.scope||scope.value
@@ -184,7 +190,8 @@ async function submit(task:Task='question',resume:ReadingQuestion|null=null){
     if(!pendingRequest.value){pendingRequest.value={signature,id:requestId()};try{localStorage.setItem(pendingKey(),JSON.stringify(pendingRequest.value))}catch{pendingRequest.value=null;throw new Error('无法保存请求标识，请检查本机存储后再试。')}}
     const result=await workbenchApi<ReadingQuestion>(endpoint,{...body,request_id:pendingRequest.value.id})
     submitted(result);void showLatest(true);forgetPending()
-    if(!resume&&(task==='question'||task==='rewrite'))input.value=''
+    if(!resume&&(task==='question'||task==='rewrite')&&input.value===draft)input.value=''
+    notice.value='请求已提交，可在问答记录中查看进度。'
     parent.value=null;quizOpen.value=false;queuedResume.value=null
   }catch(e){if(!(e instanceof ApiError)||e.responseComplete)forgetPending();error.value=workbenchError(e)+(pendingRequest.value?' 上次请求结果未确认，请使用原内容重试。':'')}finally{busy.value=false}
 }
@@ -244,7 +251,8 @@ function modalKeyboard(event:KeyboardEvent){
 }
 async function flush(){
   if(noteDraft.value||reportDraft.value)throw new Error('还有未保存的整理内容，请先保存或关闭编辑。')
-  if(preferencesOpen.value&&preferences.value!==savedPreferences.value)throw new Error('阅读偏好尚未保存，请先保存偏好。')
+  if(busy.value||confirmation.value||discardPending.value)throw new Error('请先完成当前助手操作。')
+  if(preferencesChanged.value){preferencesOpen.value=true;throw new Error('阅读偏好尚未保存，请先保存或取消修改。')}
   if(input.value.trim())throw new Error(unsent)
 }
 async function closePanel(){try{await flush();props.close()}catch(e){error.value=workbenchError(e)}}
@@ -288,8 +296,8 @@ defineExpose({flush,refreshStatus})
         <small :title="modelName">{{modelName}}</small>
       </div>
       <div class="status-actions">
-        <button class="model-settings" @click="emit('modelSettings')"><Settings2/>配置模型</button>
-        <button class="icon" aria-label="刷新模型状态" @click="refreshStatus();refresh()"><RefreshCw/></button>
+        <button class="model-settings" :disabled="busy" @click="emit('modelSettings')"><Settings2/>配置模型</button>
+        <button class="icon" :disabled="busy" aria-label="刷新模型状态" @click="refreshStatus();refresh()"><RefreshCw/></button>
         <button v-if="status?.phase!=='ready'" :disabled="busy||modelTransitioning" class="primary" @click="connect">{{status?.phase==='starting'?'启用中…':status?.phase==='stopping'?'停用中…':'启用'}}</button>
       </div>
     </div>
@@ -302,7 +310,10 @@ defineExpose({flush,refreshStatus})
       </div>
       <div class="scopes" role="group" aria-label="资料范围">
         <button v-for="item in scopeOptions" :key="item.value" :class="{active:scope===item.value}" :aria-pressed="scope===item.value"
-          :disabled="item.disabled||pending||!hasPurpose" @click="scope=item.value;parent=null">{{item.label}}</button>
+          :title="item.disabled?'请先在正文中选择文字':undefined"
+          :disabled="item.disabled||busy||pending||!hasPurpose" @click="scope=item.value;parent=null">
+          <Lock v-if="item.disabled" aria-hidden="true"/>{{item.label}}
+        </button>
       </div>
       <template v-if="scope==='selection'">
         <blockquote v-if="selection" :class="{'full-quote':showFullQuote}">{{selectionPreview}}</blockquote>
@@ -316,9 +327,18 @@ defineExpose({flush,refreshStatus})
       <small v-else>{{scope==='knowledge'?'跨资料问答，仅使用所选资料':scope==='progress'?'读至 '+currentChapterName+' · 当前正文位置':scope==='chapter'?currentChapterName:'将从全书中分析或检索，实际覆盖范围随回答显示。'}}</small>
     </div>
     <p v-if="questionWarning" class="feedback error" role="alert">{{questionWarning}} <button :disabled="readingTasks" @click="refresh">重查任务</button></p>
-    <div v-if="hasPurpose&&scope!=='knowledge'" class="task-tools"><button v-for="task in tasks" :key="task.label" :disabled="busy||pending||shortSelection||(task.kind==='rewrite'&&questionOver>0)" @click="taskAction(task.kind,task.prompt)"><component :is="task.icon"/>{{task.label}}</button><button @click="openWriting()"><PenLine/>个人创作</button></div>
+    <div v-if="hasPurpose&&scope!=='knowledge'" class="task-tools">
+      <div role="group" aria-label="阅读分析">
+        <button v-for="task in tasks" :key="task.label" :disabled="busy||pending||shortSelection"
+          @click="taskAction(task.kind,task.prompt)"><component :is="task.icon"/>{{task.label}}</button>
+      </div>
+      <div role="group" aria-label="创作">
+        <button :disabled="busy||pending||shortSelection||questionOver>0" @click="taskAction('rewrite','')"><PenLine/>改写草稿</button>
+        <button @click="openWriting()"><PenLine/>个人创作</button>
+      </div>
+    </div>
   <div v-if="hasPurpose&&mode==='fiction'" class="preference-line"><button class="text-action" :aria-expanded="preferencesOpen" @click="preferencesOpen=!preferencesOpen"><ShieldCheck/>{{preferences.trim()?'查看我的阅读偏好':'设置我的阅读偏好'}}</button><small>按个人规则判断，结论可校对</small></div>
-    <div v-if="preferencesOpen" class="preferences-editor"><label>我在意的情节与接受程度<textarea v-model="preferences" rows="4" maxlength="4000" placeholder="例如：感情承诺需前后一致；不接受为推动剧情而强行降智。也可写明可接受的条件。"/></label><small>这是你的阅读规则，不代表所有读者的标准。</small><div class="actions"><button @click="preferences=savedPreferences;preferencesOpen=false">取消</button><button class="primary" :disabled="busy||pending" @click="saveProfile()">保存偏好</button></div></div>
+    <div v-if="preferencesOpen" class="preferences-editor"><label>我在意的情节与接受程度<textarea v-model="preferences" :disabled="busy" rows="4" maxlength="4000" placeholder="例如：感情承诺需前后一致；不接受为推动剧情而强行降智。也可写明可接受的条件。"/></label><small>这是你的阅读规则，不代表所有读者的标准。</small><div class="actions"><button :disabled="busy" @click="preferences=savedPreferences;preferencesOpen=false;error=''">取消</button><button class="primary" :disabled="busy||pending" @click="saveProfile()">保存偏好</button></div></div>
 
     <div class="conversation" aria-live="polite" aria-relevant="additions">
       <div v-if="!visibleQuestions.length&&!questionWarning&&!readingTasks&&!selection" class="empty"><MessageCircle/><p>从人物或情节开始提问</p><small>提问后才会生成回答，请结合原文核对。</small></div>
@@ -342,13 +362,13 @@ defineExpose({flush,refreshStatus})
   <form class="compose" @submit.prevent="submit('question')"><div v-if="parent" class="parent-hint"><span>继续追问，沿用当前范围</span><button type="button" class="text-action" @click="parent=null">新话题</button></div><div class="compose-box"><textarea v-model="input" :disabled="!hasPurpose" rows="2" :aria-label="'剧情与人物问题'" placeholder="针对所选范围提问，也可写明改写要求。" :aria-invalid="questionOver>0" aria-describedby="question-count" @compositionstart="composing=true" @compositionend="composing=false"/>
     <small id="question-count" :class="{error:questionOver}" aria-live="polite">{{questionOver?'超出 '+questionOver+' 字，请精简问题或把原文放进选文范围。':questionLength+' / 400 字'}}</small>
     <div class="compose-footer">
-      <span><Lock/>{{status?.phase==='ready'?status.model.location==='external'?'已确认在线服务':'本机模型':'模型未启用'}} · {{scopeName}}</span>
+      <span><Lock/>{{status?.phase==='ready'?status.model.location==='external'?(status.consent_required?'在线发送待确认':'已确认在线服务'):'本机模型':'模型未启用'}} · {{scopeName}}</span>
       <button class="primary" :disabled="busy||pending||!hasPurpose||shortSelection||composing||questionOver>0||!questionLength"><Send/>发送</button>
     </div>
   </div>
   <small>{{scope==='document'?'全书范围可能包含后续情节。':'仅使用选定范围及必要对话。'}}</small></form>
   <div v-if="reportDraft" class="book-ai-overlay"><section ref="reportDialog" role="dialog" aria-modal="true" aria-label="校对分析报告" tabindex="-1" @keydown="modalKeyboard"><header class="book-ai-modal-header"><h2>校对分析报告</h2><button class="icon" :disabled="busy" aria-label="关闭报告校对" @click="closeModal"><X/></button></header><p>修正人物别名、关系与误报；原始回答仍保留。这里只更新本次报告。</p><label>校对内容<textarea v-model="reportDraft.body" :disabled="busy" rows="14"/></label><p v-if="error" class="feedback error" role="alert">{{error}}</p><div class="actions"><button :disabled="busy" @click="closeModal">取消修改</button><button class="primary" :disabled="busy||!reportDraft.body.trim()" @click="saveReport">保存校对</button></div></section></div>
-  <div v-if="confirmation" class="book-ai-overlay"><section ref="onlineDialog" role="dialog" aria-modal="true" aria-label="确认在线发送" tabindex="-1" @keydown="modalKeyboard"><header class="book-ai-modal-header"><h2>确认在线发送</h2><button class="icon" :disabled="busy" aria-label="关闭在线发送确认" @click="closeModal"><X/></button></header><p>服务：{{config?.base_url||'已配置的在线服务'}}</p><p>资料：《{{book.title}}》 · {{queuedResume?(queuedResume.scope==='knowledge'?'跨资料检索':queuedResume.scope==='progress'?'截至原阅读位置':queuedResume.scope==='selection'?'原选文':queuedResume.scope==='chapter'?'原章节':'全书'):scopeName}}</p><p>将发送范围内的片段、问题及必要对话。较长内容可能分段处理，产生多次调用及费用。</p><div class="actions"><button :disabled="busy" @click="closeModal">取消</button><button class="primary" :disabled="busy" @click="consent">确认发送</button></div></section></div>
+  <div v-if="confirmation" class="book-ai-overlay"><section ref="onlineDialog" role="dialog" aria-modal="true" aria-label="确认在线发送" tabindex="-1" @keydown="modalKeyboard"><header class="book-ai-modal-header"><h2>确认在线发送</h2><button class="icon" :disabled="busy" aria-label="关闭在线发送确认" @click="closeModal"><X/></button></header><p>服务：{{serviceOrigin}}</p><p>资料：《{{book.title}}》 · {{queuedResume?(queuedResume.scope==='knowledge'?'跨资料检索':queuedResume.scope==='progress'?'截至原阅读位置':queuedResume.scope==='selection'?'原选文':queuedResume.scope==='chapter'?'原章节':'全书'):scopeName}}</p><p>将发送范围内的片段、问题、阅读偏好及必要对话。较长内容可能分段处理，产生多次调用及费用。</p><p v-if="error" class="feedback error" role="alert">{{error}}</p><div class="actions"><button :disabled="busy" @click="closeModal">取消</button><button class="primary" :disabled="busy" @click="consent">确认发送</button></div></section></div>
   <div v-if="discardPending" class="book-ai-overlay confirm-overlay"><section ref="confirmDialog" role="alertdialog" aria-modal="true" aria-label="放弃未确认的请求" tabindex="-1" @keydown="modalKeyboard"><header class="book-ai-modal-header"><h2>放弃未确认的请求？</h2><button class="icon" :disabled="busy" aria-label="关闭放弃确认" @click="closeModal"><X/></button></header><p>请先核对问答记录。若上次请求仍在处理，放弃后再次发送可能产生重复调用。</p><div class="actions"><button :disabled="busy" @click="closeModal">继续保留</button><button class="primary" :disabled="busy" @click="confirmDiscard">确认放弃</button></div></section></div>
 </section>
 <BookNoteEditor v-if="noteDraft" :book="book" :generation="generation" :question-id="noteDraft.id"
@@ -363,7 +383,7 @@ defineExpose({flush,refreshStatus})
 .knowledge-picker{display:grid;gap:8px;margin:0 14px 12px;font-size:calc(12px * var(--font-scale,1))}.knowledge-picker small{color:var(--ui-muted);line-height:1.6}
 .status{display:flex;align-items:center;gap:6px;padding:10px 14px;border-bottom:1px solid var(--ui-line);flex:none}.status>span{flex:1;min-width:0;line-height:1.5;font-size:calc(12px * var(--font-scale,1))}.status small{display:block;padding-left:12px;overflow-wrap:anywhere}.status i{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--ui-muted);margin:0 7px 1px 0}.status i.ready{background:var(--ui-ink)}
 .range-area{padding:10px 14px;border-bottom:1px solid var(--ui-line);flex:none}.range-area>small{display:block;margin-top:7px;overflow-wrap:anywhere}.section-label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px;font-size:calc(11px * var(--font-scale,1));color:var(--ui-muted)}.section-label small{text-align:right}.scopes{display:flex;gap:3px;padding:3px;border:1px solid var(--ui-line);border-radius:6px;background:var(--ui-surface)}.scopes button{flex:1;min-width:0;padding:5px 3px;border:0!important;background:transparent;color:var(--ui-muted);box-shadow:none;white-space:normal;line-height:1.4}.scopes button.active{background:var(--ui-control)!important;color:var(--ui-ink)!important;font-weight:600;box-shadow:0 0 0 1px var(--ui-line)}.scopes button:hover:not(:disabled):not(.active){background:var(--ui-hover)}
-.assistant-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}.task-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:12px 14px;border-bottom:1px solid var(--ui-line)}.task-tools>button{display:flex;align-items:center;justify-content:center;gap:5px;padding:5px 4px;white-space:normal;line-height:1.4}.task-tools svg{width:14px;height:14px}.preference-line{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px}.preference-line>small{text-align:right}.book-ai .text-action{display:inline-flex;align-items:center;gap:4px;border:0!important;background:transparent!important;box-shadow:none!important;padding:4px 0;color:var(--ui-muted);min-height:32px}.text-action:hover{color:var(--ui-ink)}
+.assistant-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}.task-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:12px 14px;border-bottom:1px solid var(--ui-line)}.task-tools>div>button{display:flex;align-items:center;justify-content:center;gap:5px;padding:5px 4px;white-space:normal;line-height:1.4}.task-tools svg{width:14px;height:14px}.preference-line{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px}.preference-line>small{text-align:right}.book-ai .text-action{display:inline-flex;align-items:center;gap:4px;border:0!important;background:transparent!important;box-shadow:none!important;padding:4px 0;color:var(--ui-muted);min-height:32px}.text-action:hover{color:var(--ui-ink)}
 .preferences-editor{display:grid;gap:8px;padding:0 14px 12px;border-bottom:1px solid var(--ui-line)}.preferences-editor>label{display:grid;gap:6px;font-weight:500;font-size:calc(12px * var(--font-scale,1))}.preferences-editor textarea{width:100%;padding:10px;border:1px solid var(--ui-line);border-radius:6px;background:var(--ui-control);font:inherit;line-height:1.6;resize:vertical}
 .conversation{padding:14px;min-height:100px}.empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:28px 8px;text-align:center;color:var(--ui-muted);line-height:1.7}.empty>svg{width:22px;height:22px}.empty>p{margin:0}.history-hint{font-size:calc(11px * var(--font-scale,1));color:var(--ui-muted);padding-bottom:10px;border-bottom:1px solid var(--ui-line)}.turn{display:flex;flex-direction:column;gap:10px;margin:0 0 20px}.question{align-self:flex-end;max-width:92%;padding:10px 12px;line-height:1.65;background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:6px;overflow-wrap:anywhere;white-space:pre-wrap}.answer{padding:12px;border:1px solid var(--ui-line);border-radius:6px;background:var(--ui-control);line-height:1.7;overflow-wrap:anywhere;min-width:0}.answer-meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;margin-bottom:8px;color:var(--ui-muted);font-size:calc(11px * var(--font-scale,1))}.answer .workbench-markdown{font-size:calc(12px * var(--font-scale,1));font-weight:400}.answer :deep(pre){white-space:pre-wrap;overflow-wrap:anywhere}.answer :deep(table){display:block;max-width:100%;overflow:auto}.stage-status,.reviewed-label,.coverage{font-size:calc(11px * var(--font-scale,1));color:var(--ui-muted);line-height:1.6}.checkpoints{margin:8px 0;border:1px solid var(--ui-line);border-radius:6px}.checkpoints summary{display:flex;align-items:center;justify-content:space-between;padding:8px;font-size:calc(11px * var(--font-scale,1));cursor:pointer;color:var(--ui-muted)}.checkpoints p{padding:0 10px;white-space:pre-wrap;font-size:calc(11px * var(--font-scale,1))}
 .sources{display:grid;gap:6px;margin-top:12px;padding-top:10px;border-top:1px solid var(--ui-line)}.sources>span{color:var(--ui-muted);font-size:calc(11px * var(--font-scale,1))}.sources details{min-width:0;border:1px solid var(--ui-line);border-radius:6px}.sources summary{display:flex;align-items:center;gap:6px;padding:8px;cursor:pointer;font-size:calc(11px * var(--font-scale,1));min-width:0}.sources summary strong{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:500}.sources summary>small{white-space:nowrap}.source-excerpt{padding:0 10px 10px;border-top:1px solid var(--ui-line)}.source-excerpt blockquote{margin:8px 0;color:var(--ui-muted);font-size:calc(11px * var(--font-scale,1));white-space:pre-wrap}.source-excerpt>button{width:100%;text-align:left}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.actions>button{padding:6px 9px}.quiz{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:0 14px 12px;padding:12px 0;border-bottom:1px solid var(--ui-line)}.quiz label{display:grid;gap:6px;min-width:0;flex:1 1 80px;font-size:calc(12px * var(--font-scale,1))}.quiz small{flex-basis:100%;line-height:1.6}.quiz :deep(.app-select){width:100%}
@@ -377,7 +397,8 @@ defineExpose({flush,refreshStatus})
 .book-ai .section-label .unselect{min-height:24px;padding:0 2px;color:var(--ui-accent);font-size:12px}
 .book-ai .section-label .unselect:hover{text-decoration:underline}
 .book-ai button:not(.icon){font-size:13px;min-height:32px}
-.book-ai .scopes button{font-size:12px}
+.book-ai .scopes button{font-size:12px;gap:3px}
+.book-ai .scopes button svg{width:12px;height:12px;flex:none}
 .book-ai .scopes button:nth-child(2):not(:last-child){flex:1.35}
 .book-ai .range-area blockquote{
   margin:12px 0 0;padding:8px 12px;border-left:2px solid var(--folio-rust,var(--ui-accent));background:var(--ui-surface);
@@ -387,7 +408,14 @@ defineExpose({flush,refreshStatus})
 .range-area .spoiler{color:var(--folio-rust,var(--danger))}
 .range-area .short-selection{padding:8px 0 0;margin:0;border:0;font-size:13px;line-height:1.65}
 .book-ai .status-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.book-ai .task-tools{grid-template-columns:repeat(2,minmax(0,1fr))}
+.book-ai .task-tools{display:flex;flex-direction:column;gap:9px;container-type:inline-size}
+.book-ai .task-tools>div{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+.book-ai .task-tools>div:first-child{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr)}
+.book-ai .task-tools>div>button{min-height:34px;gap:4px;padding-inline:4px}
+@container(max-width:360px){.book-ai .task-tools>div:first-child svg{display:none}}
+@container(max-width:292px){
+  .book-ai .task-tools>div:first-child{grid-auto-flow:row;grid-template-columns:1fr}
+}
 .book-ai .task-tools button{background:none;border:1px solid var(--ui-line)}
 .book-ai .task-tools button:enabled:hover{background:var(--ui-hover)}
 .book-ai .preference-line{flex-wrap:wrap;gap:4px 10px}

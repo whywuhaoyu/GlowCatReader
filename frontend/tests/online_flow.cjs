@@ -59,8 +59,63 @@ async function checkPhoneQueue(browser){
   assert.deepEqual(sent,['甲.txt','甲.txt','丙.txt'])
   assert.equal(await phone.locator('#queue .bad').count(),1)
   assert.equal(await phone.getByText('已取消',{exact:true}).count(),1)
+  await phone.route('**/send',route=>route.abort('failed'),{times:1})
+  await phone.locator('#files').setInputFiles({name:'中断样本.txt',mimeType:'text/plain',buffer:Buffer.from('虚构片段')})
+  const interrupted=phone.locator('#queue article').last()
+  await interrupted.getByText('待核对',{exact:true}).waitFor()
+  assert.match(await interrupted.innerText(),/先在电脑上核对/)
+  await phone.getByText('已连接',{exact:true}).waitFor()
+  assert.equal(sent.includes('中断样本.txt'),false)
+  await interrupted.getByText('重试',{exact:true}).click()
+  await phone.locator('#queue article').last().getByText(/已入架/).waitFor()
+  assert.equal(sent.filter(n=>n==='中断样本.txt').length,1)
   await phone.reload()
   await phone.getByText(/请在电脑上停止接收/).waitFor()
+  // 竖屏、横屏与软键盘挤占高度，系统默认字号放大一倍。
+  const input=phone.locator('#code')
+  const font=()=>input.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
+  const baseline=await font()
+  await phone.addStyleTag({content:'html{font-size:200%}'})
+  assert(await font()>baseline)
+  const fits=()=>phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)
+  for(const [width,height] of [[320,620],[740,320],[320,245],[740,195]]){
+    await phone.setViewportSize({width,height})
+    await input.focus()
+    await input.fill('0'.repeat(8))
+    await phone.keyboard.press('Tab')
+    assert(await phone.locator('#pair button').evaluate(b=>document.activeElement===b))
+    assert(await fits())
+  }
+  await phone.route('**/pair',r=>r.fulfill({status:503,body:'<p>Busy</p>'}),{times:1})
+  await phone.keyboard.press('Enter')
+  await phone.getByText(/无法连接电脑/).waitFor()
+  assert(!/Unexpected|JSON|<p>/.test(await phone.locator('#message').innerText()))
+  await phone.setViewportSize({width:320,height:620})
+  await phone.emulateMedia({colorScheme:'dark'})
+  await phone.goto(origin+'/send.html?scan#'+require('node:crypto').randomUUID().replaceAll('-',''))
+  await phone.locator('#choose').waitFor()
+  assert(!new URL(phone.url()).hash)
+  await phone.addStyleTag({content:'html{font-size:200%}'})
+  await phone.locator('#comic').check()
+  const kinds=[]
+  await phone.route('**/send',route=>{
+    kinds.push(route.request().headers()['x-book-as'])
+    return route.fulfill(kinds.length===1?{json:{message:'已在书架，未重复添加'}}:
+      {status:507,json:{message:'电脑存储空间不足。'}})
+  },{times:2})
+  const upload=name=>({name,mimeType:'application/octet-stream',buffer:Buffer.from('虚构内容')})
+  await phone.locator('#files').setInputFiles(['长书名'.repeat(20)+'.pdf','短篇.txt','错误.png'].map(upload))
+  await phone.getByText('电脑存储空间不足。').waitFor()
+  assert.deepEqual(kinds,['comic','book'])
+  await phone.getByText('不支持这种格式').waitFor()
+  await phone.getByText('已在书架',{exact:true}).waitFor()
+  assert.equal(await phone.locator('.state').nth(1).innerText(),'未入架')
+  assert(await fits())
+  await phone.route('**/send',r=>r.fulfill({status:410,json:{message:'接收已结束。'}}),{times:1})
+  await phone.getByText('重试',{exact:true}).tap()
+  await phone.getByText('连接已断开').waitFor()
+  assert(await phone.locator('#picker').isHidden())
+  assert.equal(await phone.locator('#queue button:visible').count(),0)
   assert.deepEqual(problems,[])
   await phone.close()
   console.log('手机传书忙时排队、取消、恢复顺序和刷新提示通过')
@@ -76,6 +131,13 @@ async function test(){
     let holdRestoredList=false,restoredListWaiting=false,releaseRestoredList
     const restoredListGate=new Promise(resolve=>{releaseRestoredList=resolve})
     let queueEnabled=false,previewOnly=false,tasteSample=false
+    // 只为乙站续页中的这一部新书保存状态，离线重开必须沿用前一轮阅读实际提交的章节。
+    const serial={...book,id:'web-serial',title:'书目48',source_id:'site-1',source_name:'乙站',source_builtin:false,
+      sha256:'b'.repeat(64),allow_download:true,downloaded:0,follow:false,last_opened_at:null,duration_seconds:0,annotations:[],
+      chapters:[chapter(0,'岸边'),chapter(1,'灯塔')],chapter_count:2,current_title:'岸边',latest:'灯塔',
+      state:{...book.state,updated_at:null}}
+    const serialPath='/online-books/'+serial.id,serialReads=[]
+    let serialAdded=false
     const actions=[],checkedBooks=[]
     const queue=['done','failed','running','paused'].map((status,i)=>({chapter_id:'ch-'+i,book_id:'web-other',source_name:'乙站',
       title:'样书',chapter:'第'+(i+1)+'章 '+['见山','故里','潮汐','故里'][i],status,can_retry:true,error:status==='failed'?'模拟连接中断':''}))
@@ -108,9 +170,38 @@ async function test(){
         if(listUnavailable)return send({detail:'书架列表不可用'},503)
         if(checking===2){checking=0;return send({detail:'无法刷新'},503)}
         const items=previewOnly?[book,other].map(v=>({...v,cover_url:'/api/test-network-cover'})):[book,other]
+        if(serialAdded)items.push(serial)
         return send({items,scheduled:false})
       }
       if(listUnavailable&&['/online-books/web-main','/online-books/web-other'].includes(path))return send({detail:'网书详情暂不可用'},503)
+      if(body?.source===serial.source_id&&body.item?.url==='site-1-48'){
+        if(path==='/novel-sources/detail')return send({...serial,id:null})
+        if(path==='/novel-sources/trial'&&body.chapter_id===serial.chapters[0].id)
+          return send({...serial.chapters[0],text:'岸边的试读正文'})
+        if(path==='/online-books/add'){serialAdded=true;return send(serial)}
+      }
+      if(serialAdded&&path===serialPath)return send(serial)
+      if(serialAdded&&path===serialPath+'/follow'){serial.follow=body.enabled;return send({ok:true})}
+      if(serialAdded&&path==='/online-books/downloads/queue'&&body.book_id===serial.id&&body.scope==='selected'&&
+        body.ids?.length===1&&body.ids[0]===serial.chapters[1].id){
+        serial.chapters[1].downloaded=true;serial.downloaded=1
+        return send({queued:1})
+      }
+      if(serialAdded&&path===serialPath+'/state'){
+        const ch=serial.chapters[body.chapter]
+        if(!ch||body.chapter_id!==ch.id)return send({detail:'章节身份不匹配'},409)
+        serial.state={...serial.state,chapter:ch.index,offset:body.offset,updated_at:new Date().toISOString()}
+        serial.current_title=ch.title
+        return send(serial.state)
+      }
+      if(serialAdded&&path.startsWith(serialPath+'/chapters/')){
+        const ch=serial.chapters[Number(path.split('/').at(-1))]
+        serialReads.push([serial.source_enabled,u.searchParams.get('chapter_id')])
+        if(!ch||u.searchParams.get('chapter_id')!==ch.id||(!serial.source_enabled&&!ch.downloaded))
+          return send({detail:'没有本章的离线正文'},409)
+        const text=ch.title+'的正式正文'
+        return send({...ch,text,html:'<p>'+text+'</p>'})
+      }
       if(path==='/online-books/web-main')return send(book)
       if(path==='/online-books/web-other'&&detailFailure){detailFailure=false;return send({detail:'模拟详情读取失败'},503)}
       if(path==='/online-books/web-other')return send(other)
@@ -194,7 +285,9 @@ async function test(){
       }
       if(path.endsWith('/rules/preview'))return send([0,1].map(index=>({index,name:'示例'+index,rule:{name:'规则'+index,url:'https://source'+index+'.example.org'},error:''})))
       if(path.endsWith('/rules/test')||path.endsWith('/rules/try')){
-        tests.push(body.query);await delay(200);return send({level:'readable',stage:'完成',error:''})
+        tests.push(body.query);await delay(200)
+        if(tests.length===3)return send({detail:'连接已断开，虚构回显'},503)
+        return send({level:'readable',stage:'完成',error:''})
       }
       if(path==='/comics/sources/search'){
         if(body.query==='漫画空页'){
@@ -254,16 +347,33 @@ async function test(){
     await field('选择 甲站').check();await field('选择 乙站').check()
     await field('搜索来源').fill('甲站')
     await field('选择 乙站').waitFor({state:'hidden'})
-    assert.equal(await center.locator('.source-check:checked').count(),0,'改变筛选必须清空跨范围批量选择')
-    await field('选择 甲站').check()
+    assert.equal(await center.locator('.source-check:checked').count(),1,'切换筛选应保留已选并显示隐藏项数量')
+    assert(await button('检测所选',center).isDisabled())
+    await click('排除筛选外 1 个',center)
+    assert(await field('选择 甲站').isChecked())
+    assert(await button('检测所选',center).isEnabled())
     await click('检测所选');await click('取消')
     assert.equal(tests.length,2)
     await click('检测所选');await click('开始检测')
     await text('已完成 1 项')
+    assert.match(await center.locator('.center-status').innerText(),/1 项异常/)
     assert.deepEqual(tests,['城','城',''])
     await center.getByRole('switch',{name:'停用 甲站'}).click()
     await text('关联追更 1 部');await text('进度会保留');await click('取消')
     assert(!calls.includes('/novel-sources/rules/change'))
+    await click('来源检测',center)
+    await click('异常',center.locator('.health-phases'))
+    const problemSource=center.locator('.health-row.source-item').filter({hasText:'甲站'})
+    await click('详情',problemSource)
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{
+      configurable:true,value:{writeText:async value=>{window.diagnostic=value}}
+    }))
+    await click('复制脱敏诊断')
+    await text('已复制脱敏诊断')
+    const message=await page.evaluate(()=>window.diagnostic)
+    assert.match(message,/HTTP 503/)
+    assert.doesNotMatch(message,/虚构回显|甲站|site-0|example[.]org|https?:/)
+    await page.evaluate(()=>{delete navigator.clipboard;delete window.diagnostic})
     console.log('BENCH 048 049 067 080 087 105 passed')
     await nav('发现');await field('搜索小说').fill('甲')
     await click('搜索',discovery);await compare()
@@ -380,8 +490,8 @@ async function test(){
     await click('筛选作品');await field('作者').fill('作者甲')
     await click('筛选作品');await click('快速下一页')
     const currentPage=discovery.locator('.find-turn>span')
-    assert.equal(await currentPage.innerText(),'第 2 页')
-    assert.equal(await discovery.locator('.pager-total').count(),0)
+    assert.equal(await currentPage.innerText(),'已载入 2 / 2 页')
+    assert.equal(await discovery.locator('.pager-total').innerText(),'已载入 2 页')
     assert.equal(await results.locator('article:visible').count(),1)
     await compare();await versions.first().waitFor();assert.equal(await versions.count(),2)
     await click('关闭版本比较')
@@ -389,7 +499,7 @@ async function test(){
     await results.locator('.find-work').first().hover();await click('继续阅读',results)
     await paper.locator('.book-chapter-text').waitFor()
     await page.mouse.move(525,4);await click('返回找书')
-    assert.equal(await currentPage.innerText(),'第 2 页')
+    assert.equal(await currentPage.innerText(),'已载入 2 / 2 页')
     assert.equal(await keyword.inputValue(),'跨页查阅')
     await click('筛选作品');assert.equal(await field('作者').inputValue(),'作者甲');await click('筛选作品')
     assert.equal(await results.locator('article:visible').count(),1)
@@ -418,6 +528,45 @@ async function test(){
     await field('每页数量').selectOption('12');await text('5 / 5')
     assert.equal(await results.locator('article').count(),9)
     await field('每页数量').selectOption('24')
+    // 从重试取得的第 49 项接着试读、追更和按章下载，避免拿已入架样本代替首次体验。
+    const newWork=results.getByRole('article',{name:serial.title,exact:true})
+    const details=page.getByRole('dialog',{name:'书籍详情'}),trial=page.getByRole('dialog',{name:'临时试读'})
+    const startSerial=calls.length
+    await click(serial.title,newWork);await click('试读首章',details)
+    await trial.getByText('岸边的试读正文',{exact:true}).waitFor()
+    assert.equal(serialAdded,false)
+    assert.equal(serial.follow,false)
+    assert.equal(serial.downloaded,0)
+    await click('加入书架',trial);await click('加入追更',details)
+    await details.getByText('追更中',{exact:true}).waitFor()
+    await click('离线下载',details)
+    await details.getByLabel('选择 灯塔',{exact:true}).check()
+    await click('下载所选 1 章',details)
+    await details.getByText('已下载 1 章',{exact:true}).waitFor()
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith(serialPath+'/open')),click(/灯塔.*已下载/,details)])
+    await paper.getByText('灯塔的正式正文',{exact:true}).waitFor()
+    await page.mouse.move(525,4);await click('返回找书');await newWork.waitFor()
+    assert.equal(serial.state.chapter,1,'退出阅读时应保存第二章')
+    assert.equal(await currentPage.innerText(),'3 / 3')
+    serial.source_enabled=false
+    await click(serial.title,newWork)
+    await details.getByText('来源已停用',{exact:true}).waitFor()
+    await details.getByText('上次位置 · 灯塔',{exact:true}).waitFor()
+    await details.getByText('已下载 1 章',{exact:true}).waitFor()
+    await details.getByText('追更中',{exact:true}).waitFor()
+    assert(await button('岸边',details).isDisabled(),'停用来源后，未下载的首章不能打开')
+    assert(await button(/灯塔.*已下载/,details).isEnabled())
+    await click('继续阅读',details)
+    await paper.getByText('灯塔的正式正文',{exact:true}).waitFor()
+    await page.mouse.move(525,4);await click('返回找书');await newWork.waitFor()
+    assert.equal(await currentPage.innerText(),'3 / 3')
+    assert.equal(await keyword.inputValue(),'分批书目')
+    assert.deepEqual(serialReads,[[true,'chapter-1'],[false,'chapter-1']])
+    assert.deepEqual(calls.slice(startSerial).filter(p=>p.startsWith('/novel-sources/')||
+      ['/online-books/add',serialPath+'/follow','/online-books/downloads/queue'].includes(p)),
+      ['/novel-sources/detail','/novel-sources/trial','/online-books/add',serialPath+'/follow','/online-books/downloads/queue'])
+    serialAdded=false
+    console.log('续页重试后试读、入架、追更、选章下载和模拟停用来源后续读通过')
     await keyword.fill('重复尾页');await keyword.press('Enter')
     await click('加载更多作品',more);await text('没有更多新作品')
     assert.equal(await results.locator('article').count(),1)
@@ -427,7 +576,8 @@ async function test(){
     await discovery.locator('.find-filters select').first().selectOption('novel:site-0')
     await click('筛选作品',discovery)
     await click('加载更多作品',more);await text('本次没有可显示的新作品')
-    await click('下一页',pager);await text('甲站3')
+    assert(await button('下一页',pager).isDisabled(),'本地最后一页不能触发下一次来源查询')
+    await click('加载更多作品',more);await text('甲站3')
     assert.equal(await button('加载更多作品',more).count(),0)
     assert.deepEqual(searches.filter(s=>s.query==='筛选续取'&&s.page>1).map(s=>[s.source,s.page]),[['site-0',2],['site-0',3]])
     await click('清除 2 项筛选',discovery);await button('加载更多作品',more).waitFor()
@@ -551,7 +701,18 @@ async function test(){
     await page.getByRole('complementary',{name:'下载明细'}).waitFor()
     assert.match(await page.locator('.transfer-detail h3').innerText(),/样书/)
     const jobs=page.locator('.novel-jobs')
-    await click('重试',jobs)
+    // 让旧快照在重试提交后才返回。旧快照不应覆盖新的等待状态或解除操作锁。
+    const oldQueue=structuredClone(queue)
+    let releaseQueue
+    const slowQueue=new Promise(resolve=>{releaseQueue=resolve})
+    await page.route('**/online-books/downloads',async r=>{
+      await slowQueue
+      await r.fulfill({json:oldQueue}).catch(()=>{})
+    },{times:1})
+    await page.waitForRequest(r=>r.url().endsWith('/online-books/downloads'))
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith('/online-books/downloads/action')),
+      button('重试',jobs).evaluate(el=>{el.click();el.click()})])
+    releaseQueue()
     const row=jobs.locator('article').filter({hasText:'第2章'})
     await row.getByText('等待中').waitFor()
     await click('暂停',row);await row.getByText('已暂停').waitFor()

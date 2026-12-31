@@ -151,8 +151,17 @@
   width:min(560px,96vw);max-width:none;max-height:none;height:100dvh;
   margin:0 0 0 auto;border-radius:0;box-shadow:-8px 0 42px #14231d17
 }
-.source-center dialog.ui.source-details>.sheet{max-height:100%;height:100%;border-radius:0;background:var(--ui-bg,var(--panel))}
-.source-center dialog.source-details .sheet-body{display:block;overflow-y:auto;padding:26px clamp(24px,3vw,42px) 36px;overscroll-behavior:contain}
+.source-center dialog.ui.source-details>.sheet{display:flex;flex-direction:column;max-height:100%;height:100%;border-radius:0;background:var(--ui-bg,var(--panel))}
+/* 只在当前可操作的窗口给反馈。关掉确认框或详情后，结果留给上一层。 */
+.source-center:has(.source-details[open],.source-change[open]) .center-status:has(.source-feedback),
+.source-center:has(.source-change[open]) .source-details .plate-status{display:none}
+.source-center .source-change [role=alert]{padding:4px 8px;border-radius:var(--radius-control);overflow-wrap:anywhere}
+.source-center dialog.source-details .plate-status{
+  flex:none;max-height:25%;overflow:auto;overflow-wrap:anywhere;margin:0;
+  padding:12px clamp(24px,3vw,42px);border-top:1px solid var(--ui-line);line-height:1.6
+}
+.source-center dialog.source-details .plate-status:not(.harbor-error){color:var(--ui-accent)}
+.source-center dialog.source-details .sheet-body{flex:1;min-height:0;display:block;overflow-y:auto;padding:26px clamp(24px,3vw,42px) 36px;overscroll-behavior:contain}
 .plate-heading{display:grid;grid-template-columns:82px minmax(0,1fr) auto;gap:21px;align-items:center}
 .plate-heading h2{margin:0 0 5px;color:var(--ui-ink);font:600 calc(22px * var(--font-scale))/1.45 var(--ink-serif)}
 .plate-heading p{margin:9px 0 0;font-size:calc(13px * var(--font-scale))}

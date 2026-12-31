@@ -4,6 +4,7 @@ import {ArrowLeft,ArrowRight,ChevronLeft,ExternalLink,Plus,RotateCw,X} from 'luc
 import {native} from '../api'
 import {activePlatform,currentPlatform as current,homeUrl,openExternal,openPlatform,platformHints,platformTabs,mayOpenSite} from '../platforms'
 const props=defineProps<{visible:boolean;comic:boolean;returnLabel?:string}>()
+const emit=defineEmits<{conceal:[]}>()
 const pane=ref<HTMLElement>(),strip=ref<HTMLElement>()
 const error=ref(''),hideError=ref('')
 const broken=computed(()=>platformTabs.value.filter(t=>t.status==='layout_failed'&&t!==current.value))
@@ -99,6 +100,14 @@ onMounted(async()=>{
   off=await window.__TAURI__?.event.listen<{id:number;status:string;host:string}>('platform-status',({payload})=>{
     const tab=platformTabs.value.find(t=>t.id===payload.id)
     if(!tab||tab.status==='layout_failed')return
+    if(payload.status==='conceal'){emit('conceal');return}
+    if(payload.status==='return'){
+      if(tab.id===activePlatform.value){
+        activePlatform.value=0
+        void nextTick(()=>strip.value?.querySelector<HTMLButtonElement>('.return-local')?.focus())
+      }
+      return
+    }
     if(payload.status==='host')tab.host=payload.host
     if(payload.status!=='host')tab.status=payload.status
     if(tab.id===activePlatform.value&&payload.status==='ready')position()
@@ -115,7 +124,7 @@ onUnmounted(()=>{cancelAnimationFrame(frame);observer.disconnect();off?.();windo
   </div>
   <div v-if="visible&&platformTabs.length" class="ui platform-strip" ref="strip" role="navigation" aria-label="官网标签"
     aria-description="左右方向键移动，回车切换，Delete 关闭所选官网标签" @keydown="moveFocus">
-    <button data-tab class="return-local" :aria-current="!current?'page':undefined" @click="activePlatform=0"><ChevronLeft/>{{comic?'漫画空间':returnLabel||'书架'}}</button>
+    <button data-tab class="return-local" :aria-current="!current?'page':undefined" @click="activePlatform=0"><ChevronLeft/>{{returnLabel||(comic?'返回漫画架':'返回书架')}}</button>
     <div v-for="(t,i) in platformTabs" :key="t.id" :class="{selected:t===current,warn:t.status==='layout_failed'||t.status==='failed'||t.status==='unavailable'}">
       <button data-tab :aria-current="t===current?'page':undefined" :title="t.host||t.site.host" :aria-description="labels[t.status]" aria-keyshortcuts="Delete" @click="activePlatform=t.id">
         <span>{{tabTitles[i]}}{{t.status==='layout_failed'?' · 已失效':t.status==='unavailable'?' · 不可用':''}}</span>

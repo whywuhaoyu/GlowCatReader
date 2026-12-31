@@ -106,11 +106,11 @@ type NetworkActivity={generation:string;scheduled:boolean;paused:boolean}
 const activity=ref<NetworkActivity>()
 async function toggleActivity(key:'scheduled'|'paused'){
   const current=activity.value,id=serial
-  if(!current)return
+  if(!current||key==='paused'&&outdated.value)return
   const result=await get('activity',{generation:current.generation,[key]:!current[key]})
   if(id!==serial)return
   activity.value=result
-  if(key==='paused')await poll()
+  if(key==='paused')await pollAfterAction()
 }
 const collection=computed(()=>new Map(props.library?.map(item=>[item.id,item])))
 const subscriptions=computed(()=>updates.value.filter(u=>u.favorite&&supportsComicUpdates(u.mode)).sort((a,b)=>
@@ -133,6 +133,7 @@ const size=(n:number)=>n>=1073741824?(n/1073741824).toFixed(1)+' GB':n<1024*1024
 const get=(url:string,body?:any)=>api('/comics/'+url,body)
 let tick=0,serial=0,updatesSeq=0,failures=0
 const activityError=ref(''),loaded=ref(false),polling=ref(false)
+const outdated=computed(()=>!!pollError.value||!!activityError.value||!loaded.value)
 let pending:Promise<void>|undefined,controller:AbortController|undefined,unfocused=false
 function requestSourceLeave(next:()=>void){
   if(modal.value==='source')closeSheet(next)
@@ -175,6 +176,13 @@ async function run(handler:()=>Promise<void>,keepResults=false){
   finally{if(current===serial)busy.value=false}
 }
 const visible=()=>props.tab==='downloads'&&!props.inactive&&!document.hidden&&!unfocused
+// 操作期间的轮询可能还是提交前的快照。先废弃它，再读取操作后的实际队列。
+function pollAfterAction(){
+  controller?.abort()
+  pending=undefined
+  if(!visible())pollError.value='任务状态已变化，返回后将重新读取。'
+  return poll()
+}
 function poll():Promise<void>{
   if(pending)return pending
   if(!visible())return Promise.resolve()
@@ -206,7 +214,7 @@ function poll():Promise<void>{
     }
     failures=pollError.value||activityError.value?Math.min(failures+1,4):0
   }).finally(()=>{
-    if(id!==serial)return
+    if(id!==serial||controller?.signal!==signal)return
     pending=undefined;controller=undefined;polling.value=false
     if(visible())tick=window.setTimeout(poll,1500*2**Math.max(0,failures-1))
   })
@@ -234,9 +242,16 @@ function reset(){
   polling.value=false;failures=0;loaded.value=false;rawTasks.value=[];rawVolumes.value=[];showLocation.value=false
   activity.value=undefined;activityError.value=pollError.value='';filter.value='';busy.value=false;modal.value='';form.value={}
 }
+async function changeQueue(path:string,body:object){
+  const id=serial
+  try{return await get(path,body)}
+  finally{if(id===serial)await pollAfterAction()}
+}
 async function volumeAction(item:Volume,action:'pause'|'retry'|'add'){
-  const result=await get('downloads/volumes/action',{id:item.id,action,generation:activity.value?.generation})
-  await poll()
+  if(outdated.value||action==='retry'&&privacy.value.localOnly)return
+  const id=serial
+  const result=await changeQueue('downloads/volumes/action',{id:item.id,action,generation:activity.value?.generation})
+  if(id!==serial)return
   if(result.id&&action==='add'){emit('refresh');emit('open',result.id)}
 }
 async function refreshUpdates(){
@@ -328,15 +343,15 @@ async function setDir(reset=false){
   location.value=dir.path;free.value=dir.free;used.value=dir.used
   message.value='新任务将写入所选目录，原有文件保持原位置。'
 }
-function action(t:any,status:string){run(async()=>{await get('downloads/action',{chapter_id:t.chapter_id,status,generation:props.generation});await poll()})}
+function action(t:any,status:string){
+  if(outdated.value||status==='waiting'&&privacy.value.localOnly)return
+  run(()=>changeQueue('downloads/action',{chapter_id:t.chapter_id,status,generation:props.generation}))
+}
 function batch(status:'pause'|'paused'|'failed',bookId?:string){
-  if(status!=='pause'&&privacy.value.localOnly)return
+  if(outdated.value||status!=='pause'&&privacy.value.localOnly)return
   const keys=tasksShown.value.filter(t=>!bookId||t.comic_id===bookId).filter(t=>status==='pause'?['running','waiting'].includes(t.status):t.status===status&&t.can_retry!==0&&t.can_retry!==false).map(t=>t.chapter_id)
   if(!keys.length)return
-  run(async()=>{
-    await get('downloads/action',{generation:props.generation,chapter_ids:keys,status:status==='pause'?'paused':'waiting',from_status:status==='pause'?undefined:status})
-    await poll()
-  })
+  run(()=>changeQueue('downloads/action',{generation:props.generation,chapter_ids:keys,status:status==='pause'?'paused':'waiting',from_status:status==='pause'?undefined:status}))
 }
 const groupPage=computed(()=>listPage(groups.value,page.value,pageSize.value))
 const transfers=computed<Transfer[]>(()=>groupPage.value.map(({id,items,title,complete,archived,total})=>{
@@ -405,7 +420,7 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
         <small v-if="location">离线文件占用 {{size(used)}} · 当前磁盘剩余 {{free===null?'暂不可用':size(free)}}</small>
       </div>
       <div class="cn-actions">
-        <button v-if="activity" :disabled="busy" @click="run(()=>toggleActivity('paused'))">
+        <button v-if="activity" :disabled="busy||outdated" @click="run(()=>toggleActivity('paused'))">
           <Play v-if="activity.paused"/><Pause v-else/>{{activity.paused?'继续下载队列':'暂停下载队列'}}
         </button>
         <button :disabled="polling" @click="poll"><RefreshCw/>{{pollError||activityError?'重试读取任务':'刷新任务'}}</button>
@@ -427,10 +442,12 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
       <button v-for="{key,label,count} in taskFilters" :key="key" :aria-pressed="filter===key" @click="filter=key">
         {{label}}<small v-if="count" aria-hidden="true">{{count}}</small>
       </button>
+      <small v-if="loaded">当前结果 · {{volumeResults.length}} 卷 · {{tasksShown.length}} 话</small>
     </nav>
     <div v-if="activity?.paused" role="status" class="cn-feedback">下载队列已暂停。继续队列后，单独暂停的章节仍会保留。</div>
     <div v-if="pollError" class="cn-feedback" role="alert">{{pollError}}</div>
     <div v-if="activityError" class="cn-feedback" role="alert">{{activityError}}</div>
+    <div v-if="outdated&&loaded" class="cn-feedback" role="status">任务状态待核对，刷新成功后可继续操作。</div>
     <div v-if="!loaded&&!pollError" class="cn-feedback" role="status">正在读取下载列表…</div>
     <section v-if="volumeResults.length" class="cn-group">
       <h3>整卷下载</h3>
@@ -451,14 +468,14 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
             <small>SHA-256 · {{t.chapters[0].sha256}}</small>
           </details>
         </div>
-        <button v-if="t.status==='ready'" class="primary" :disabled="busy||!activity" @click="run(()=>volumeAction(t,'add'))">确认入架</button>
+        <button v-if="t.status==='ready'" class="primary" :disabled="busy||outdated||!activity" @click="run(()=>volumeAction(t,'add'))">确认入架</button>
         <template v-else-if="t.status==='done'">
           <button v-if="t.offline==='trashed'" @click="emit('trash',t.comic_id)">前往回收站</button>
           <button v-else-if="t.offline==='missing'&&!t.can_reacquire" @click="emit('manage')">管理漫画源</button>
           <button v-else-if="t.offline!=='detached'" @click="emit('open',t.comic_id)">{{t.offline==='missing'?'前往详情重新获取':'查看章节'}}</button>
         </template>
-        <button v-else-if="['waiting','running'].includes(t.status)" :disabled="busy||!activity" @click="run(()=>volumeAction(t,'pause'))">暂停</button>
-        <button v-else :disabled="busy||!activity" @click="run(()=>volumeAction(t,'retry'))">重新下载</button>
+        <button v-else-if="['waiting','running'].includes(t.status)" :disabled="busy||outdated||!activity" @click="run(()=>volumeAction(t,'pause'))">暂停</button>
+        <button v-else :disabled="busy||outdated||privacy.localOnly||!activity" @click="run(()=>volumeAction(t,'retry'))">重新下载</button>
       </article>
     </section>
     <ResultPager v-if="volumeResults.length>12" :total="volumeResults.length" :size="12" :page="volumePage" label="整卷分页" fixed @page="volumePage=$event;pageRoot?.scrollTo(0,0)"/>
@@ -470,12 +487,12 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
     </dialog>
     <h3 v-if="tasksShown.length">按话下载</h3>
     <div v-if="tasksShown.length" class="cn-actions cn-batch">
-      <small>当前结果 · {{groups.length}} 部，{{tasksShown.length}} 话</small>
-      <button :disabled="busy||!tasksShown.some(t=>['waiting','running'].includes(t.status))" @click="batch('pause')">批量暂停</button>
-      <button :disabled="busy||privacy.localOnly||!tasksShown.some(t=>t.status==='paused'&&t.can_retry!==0&&t.can_retry!==false)" @click="batch('paused')">继续已暂停</button>
-      <button :disabled="busy||privacy.localOnly||!tasksShown.some(t=>t.status==='failed'&&t.can_retry!==0&&t.can_retry!==false)" @click="batch('failed')">重试失败任务</button>
+      <small>仅操作筛选内的 {{groups.length}} 部漫画，共 {{tasksShown.length}} 话</small>
+      <button :disabled="busy||outdated||!tasksShown.some(t=>['waiting','running'].includes(t.status))" @click="batch('pause')">暂停筛选内任务</button>
+      <button :disabled="busy||outdated||privacy.localOnly||!tasksShown.some(t=>t.status==='paused'&&t.can_retry!==0&&t.can_retry!==false)" @click="batch('paused')">继续已暂停</button>
+      <button :disabled="busy||outdated||privacy.localOnly||!tasksShown.some(t=>t.status==='failed'&&t.can_retry!==0&&t.can_retry!==false)" @click="batch('failed')">重试失败任务</button>
     </div>
-    <DownloadLedger v-if="groupPage.length" family="comic" :entries="transfers" :busy="busy||!!pollError"
+    <DownloadLedger v-if="groupPage.length" family="comic" :entries="transfers" :busy="busy||outdated"
       @action="(id,action)=>batch(action==='retry'?'failed':action==='resume'?'paused':'pause',id)" @detail="emit('open',$event)" v-slot="{id}">
      <template v-for="group in groupPage" :key="group.id">
       <section v-if="group.id===id" class="cn-group">
@@ -488,9 +505,9 @@ function choose(kind:string){chosen.value=available.value.filter((c:any)=>kind==
         <small v-else-if="t.missing&&t.status!=='done'">原站已撤下这一话，暂时无法继续下载</small>
       </div>
       <button v-if="t.status==='done'" @click="emit('read',t.comic_id,t.chapter_id)"><BookOpen/>阅读</button>
-      <template v-else><button v-if="['running','waiting'].includes(t.status)" :disabled="busy" @click="action(t,'paused')"><Pause/>暂停</button>
-        <button v-else :disabled="busy||privacy.localOnly||t.can_retry===0||t.can_retry===false" @click="action(t,'waiting')"><Play/>{{t.status==='failed'?'重试':'继续'}}</button>
-        <button v-if="t.status!=='cancelled'" :disabled="busy" @click="action(t,'cancelled')">取消</button></template>
+      <template v-else><button v-if="['running','waiting'].includes(t.status)" :disabled="busy||outdated" @click="action(t,'paused')"><Pause/>暂停</button>
+        <button v-else :disabled="busy||outdated||privacy.localOnly||t.can_retry===0||t.can_retry===false" @click="action(t,'waiting')"><Play/>{{t.status==='failed'?'重试':'继续'}}</button>
+        <button v-if="t.status!=='cancelled'" :disabled="busy||outdated" @click="action(t,'cancelled')">取消</button></template>
     </article>
         <ResultPager v-if="group.items.length>24" :total="group.items.length" :size="24" :page="chapterPages[group.id]||1" label="分话明细" fixed @page="chapterPages[group.id]=$event"/>
       </section>

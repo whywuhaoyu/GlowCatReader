@@ -1,6 +1,7 @@
 """受控站点和本机数据库异常覆盖整卷、分话和小说队列。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import errno
 import json
 import sqlite3
 import threading
@@ -20,6 +21,122 @@ class DownloadTests(unittest.TestCase):
         self.store = self.api.app.state.store
         self.network = self.api.app.state.comic_network
         self.volumes = self.network.volumes
+
+    def test_volume_full_disk_retries_same_task(self):
+        api = self.api
+        key, _ = api.queued_file('harbor.cbz')
+        with patch('inkdesk.comic_net_sources.request', side_effect=OSError(errno.ENOSPC, 'private-file')):
+            self.volumes.run_one()
+        failed = api.volume(key)
+        self.assertEqual(failed['status'], 'failed')
+        self.assertIn('空间不足', failed['error'])
+        self.assertNotIn('private-file', failed['error'])
+        api.save(api.volumes+'/action', id=key, action='retry')
+        self.volumes.run_one()
+        self.assertEqual([(r['id'], r['status']) for r in api.get(api.volumes)], [(key, 'ready')])
+
+    def test_novel_full_disk_preserves_downloaded_chapter(self):
+        api = self.api
+        book = api.add()
+        url = '/online-books/downloads'
+        self.assertEqual(api.save(url+'/queue', book_id=book, scope='all')['queued'], 2)
+        api.library.run_one()
+        original = self.store.transaction
+
+        @contextmanager
+        def full_on_commit(*args, **kwargs):
+            with original(*args, **kwargs) as db:
+                yield db
+                if db.execute("SELECT count(*) FROM online_downloads WHERE status='done'").fetchone()[0] == 2:
+                    error = sqlite3.OperationalError('private-file')
+                    error.sqlite_errorcode = sqlite3.SQLITE_FULL
+                    raise error
+
+        with patch.object(self.store, 'transaction', full_on_commit):
+            api.library.run_one()
+        failed = next(r for r in api.get(url) if r['status'] == 'failed')
+        self.assertIn('空间不足', failed['error'])
+        self.assertNotIn('private-file', failed['error'])
+        self.assertEqual(api.get(api.path)['downloaded'], 1)
+        api.requests.reset_mock()
+        self.assertIn('下一页内容', api.get(api.path+'/chapters/0')['text'])
+        api.requests.assert_not_called()
+        api.save(url+'/action', book_id=book, action='retry')
+        self.assertTrue(api.library.run_one())
+        self.assertFalse(api.library.run_one())
+        self.assertEqual(api.get(api.path)['downloaded'], 2)
+
+    def interrupt_page_download(self, event):
+        api = self.api
+        key, chapters = self.comic()
+        self.assertEqual(api.post('/comics/downloads', id=key, chapters=chapters[:1])['count'], 1)
+        original = self.store.transaction
+        blocked = False
+
+        @contextmanager
+        def recovering(*args, **kwargs):
+            nonlocal blocked
+            if blocked:
+                blocked = False
+                raise sqlite3.OperationalError('private-file')
+            with original(*args, **kwargs) as db:
+                yield db
+
+        def fail(*args):
+            nonlocal blocked
+            blocked = True
+            raise OSError(errno.ENOSPC, 'private-file')
+
+        waited = []
+
+        def interrupt(seconds):
+            waited.append(seconds)
+            if seconds != 2:
+                return len(waited) >= 3
+            with self.assertRaisesRegex(ValueError, '暂时无法保存'):
+                self.store.check_download_writes('pages')
+            self.store.check_download_writes('novels')
+            if event == 'pause':
+                api.save('/comics/downloads/action', chapter_id=chapters[0], status='paused', from_status='running')
+            elif event == 'change':
+                with original() as db:
+                    self.store.set_meta(db, 'generation', str(uuid4()))
+            return event == 'exit'
+
+        with patch.object(self.network, '_download', side_effect=fail) as download, \
+                patch.object(self.store, 'transaction', recovering), \
+                patch.object(self.network.stop, 'wait', side_effect=interrupt):
+            self.network._worker()
+        self.assertEqual(waited.count(2), 1)
+        self.assertEqual(download.call_count, 1)
+        self.store.check_download_writes('pages')
+        with self.store.read() as db:
+            row = db.execute('SELECT status,error FROM comic_downloads WHERE chapter_id=?', (chapters[0],)).fetchone()
+        return key, chapters, row
+
+    def test_page_storage_failure_respects_pause(self):
+        _, _, row = self.interrupt_page_download('pause')
+        self.assertEqual(row['status'], 'paused')
+
+    def test_page_storage_failure_drops_late_write_after_library_change(self):
+        _, _, row = self.interrupt_page_download('change')
+        self.assertEqual(row['status'], 'running')
+        self.assertFalse(row['error'])
+
+    def test_page_storage_failure_interrupts_backoff_on_exit(self):
+        _, _, row = self.interrupt_page_download('exit')
+        self.assertEqual(row['status'], 'running')
+        self.assertFalse(row['error'])
+
+    def test_page_storage_interruption_only_retries_failure_record(self):
+        key, chapters, row = self.interrupt_page_download('resume')
+        api = self.api
+        self.assertEqual(row['status'], 'failed')
+        self.assertIn('空间不足', row['error'])
+        self.assertNotIn('private-file', row['error'])
+        self.assertEqual(api.post('/comics/downloads', id=key, chapters=chapters[:1])['count'], 1)
+        self.network._download(*self.network._claim_download())
+        self.assertIsNone(self.network._claim_download())
 
     def test_volume_availability_after_reconciliation_restore_and_refetch(self):
         api = self.api

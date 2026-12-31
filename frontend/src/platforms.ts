@@ -134,14 +134,14 @@ export function moveSite(id:string,other:string){
   save()
 }
 export function openExternal(url:string){
-  if(privacy.value.localOnly)return Promise.reject(Error('仅本地模式下不打开外部链接。'))
+  if(privacy.value.localOnly)return Promise.reject(Error('仅本地阅读下不打开外部链接。'))
   if(window.__TAURI__)return native('open_web_link',{url})
   window.open(url,'_blank','noopener,noreferrer')
   return Promise.resolve()
 }
 export const homeUrl=(site:Platform)=>'https://'+site.host+(site.path||'/')
 export async function openPlatform(site:Platform){
-  if(privacy.value.localOnly)throw Error('仅本地模式下不打开外部平台。')
+  if(privacy.value.localOnly)throw Error('仅本地阅读下不打开外部平台。')
   if(!mayOpenSite(site))throw Error('请在来源中心先启用这个平台。')
   if(site.browser||!window.__TAURI__)return openExternal(homeUrl(site))
   const id=++serial

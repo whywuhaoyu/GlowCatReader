@@ -15,7 +15,7 @@ from uuid import UUID
 from fastapi import Response
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from .store import uid, now, dumps, atomic_json
+from .store import uid, now, dumps, atomic_json, download_storage_error
 from . import comic_net_sources as net, source_policy as policy
 
 
@@ -1012,12 +1012,13 @@ class Network:
                 self._download(key, generation, ticket)
             except Exception as e:
                 if key:
-                    try:
-                        with self.store.transaction(generation) as db:
-                            if _active_download(db,key,ticket):
-                                db.execute("UPDATE comic_downloads SET status='failed',error=? WHERE chapter_id=?", (failure(e),key))
-                    except ValueError:
-                        pass
+                    message = download_storage_error(e) or failure(e)
+
+                    def mark_failed(db):
+                        if _active_download(db, key, ticket):
+                            db.execute("UPDATE comic_downloads SET status='failed',error=? WHERE chapter_id=?", (message, key))
+
+                    self.store.record_download_error('pages', generation, self.stop, mark_failed)
             finally:
                 if key:
                     self.speeds.pop(key,None)
@@ -1409,6 +1410,7 @@ def register_network(app, store):
 
     @app.get(base+'downloads')
     def tasks():
+        store.check_download_writes('pages')
         with store.read() as db:
             rows = db.execute("""
                 SELECT d.*,h.title,h.page_count,h.position,h.missing,c.title AS series,c.id AS comic_id,s.source_id,

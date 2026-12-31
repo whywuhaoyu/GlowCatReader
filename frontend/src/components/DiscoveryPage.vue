@@ -191,7 +191,7 @@ const page=computed(()=>pageSlice(cards.value,current.value,view.value.size))
 const showAside=computed(()=>shownMode.value==='folio')
 const highlighted=computed(()=>page.value.find(card=>card.variants.some(v=>v.key===d.preview))||page.value[0])
 function highlight(row:Hit){d.frozen=true;d.preview=row.key;remember(row)}
-const canLoad=computed(()=>!local.value&&!singlePick.value&&!batchPick.value&&hasNext.value&&!d.running)
+
 const loadingMore=ref(false),loadNote=ref(''),firstNew=ref(''),footerNote=ref(false)
 const compared=computed(()=>cards.value.find(c=>c.key===d.expanded))
 const failuresOnly=computed(()=>!candidates.value.length&&!complete.value.length&&failures.value.length&&!d.running)
@@ -493,7 +493,7 @@ function upFolder(){
   void restore()
 }
 function keydown(e:KeyboardEvent){
-  if(e.defaultPrevented||props.inactive||activePlatform.value||e.isComposing||document.querySelector('dialog[open]'))return
+  if(e.defaultPrevented||props.inactive||activePlatform.value||e.isComposing||e.keyCode===229||document.querySelector('dialog[open]'))return
   if(e.altKey&&e.key==='ArrowLeft'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&d.folder.length&&
     !(e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true]')){
     e.preventDefault();upFolder();return
@@ -576,7 +576,7 @@ onBeforeUnmount(()=>{
       <div v-if="!local" class="find-search" role="search">
         <div class="field-search"><Search/>
           <input ref="field" v-model="d.word" :aria-label="'搜索'+name" type="search" maxlength="160"
-            :placeholder="comic?'漫画名、作者或关键词':'书名、作者或关键词'" @keydown.enter.prevent="!$event.isComposing&&search()">
+            :placeholder="comic?'漫画名、作者或关键词':'书名、作者或关键词'" @keydown.enter="!$event.isComposing&&$event.keyCode!==229&&search()">
           <button v-if="d.word" class="compact" aria-label="清空搜索词" @click="d.word='';field?.focus()"><X/></button>
           <button v-if="shownHistory.length&&!privateSearch" class="compact" aria-label="搜索历史" :aria-expanded="historyOpen" @click="toggleHistory"><History/></button>
         </div>
@@ -618,8 +618,8 @@ onBeforeUnmount(()=>{
           <button v-if="!singlePick&&!batchPick" :aria-expanded="displayOpen" aria-label="显示方式" @click="toggleDisplay"><LayoutGrid/>{{modes[view.mode]}}<ChevronDown/></button>
           <span v-if="slots>1" class="find-turn">
             <button aria-label="快速上一页" :disabled="current===1" @click="go(current-1)"><ChevronLeft/></button>
-            <span :title="!local&&hasNext?'仅统计已取得的页面':undefined">{{!local&&hasNext?'第 '+current+' 页':current+' / '+slots}}</span>
-            <button aria-label="快速下一页" :title="current>=slots&&canLoad?'继续查询所选来源':'下一页'" :disabled="current>=slots&&!canLoad" @click="current<slots?go(current+1):loadResults()"><ChevronRight/></button>
+            <span :title="!local&&hasNext?'仅统计已取得的页面':undefined">{{!local&&hasNext?'已载入 '+current+' / '+slots+' 页':current+' / '+slots}}</span>
+            <button aria-label="快速下一页" title="翻到已载入的下一页" :disabled="current>=slots" @click="go(current+1)"><ChevronRight/></button>
           </span>
         </div>
       </div>
@@ -777,11 +777,11 @@ onBeforeUnmount(()=>{
           <button v-if="nextFailures.length" @click="loadResults(nextFailures)">重试 {{nextFailures.length}} 个失败来源</button>
           <template v-if="hasNext">
             <span>{{nextSource}}</span>
-            <button @click="loadResults()">{{queued.length?(d.interrupted?'继续查询':'查询下一批'):'加载更多作品'}}<ChevronRight/></button>
+            <button :disabled="loadingMore||d.running" title="继续向所选来源查询" @click="loadResults()">{{queued.length?(d.interrupted?'继续查询':'查询下一批'):'加载更多作品'}}<ChevronRight/></button>
           </template>
         </template>
       </div>
-      <ResultPager v-if="!singlePick&&(slots>1||!local&&hasNext||cards.length>12)" :page="current" :size="view.size" :total="cards.length" :more="!local&&(d.running||hasNext)" :can-load="canLoad" @load="loadResults()" @page="go" @size="size=>reflow({size})"/>
+      <ResultPager v-if="!singlePick&&(slots>1||!local&&hasNext||cards.length>12)" :page="current" :size="view.size" :total="cards.length" :more="!local&&(d.running||hasNext)" @page="go" @size="size=>reflow({size})"/>
     </div>
     <dialog class="ui find-compare" ref="comparison" aria-label="比较来源" @click.self="comparison?.close()" @close="d.expanded=''">
       <section class="sheet" v-if="compared">

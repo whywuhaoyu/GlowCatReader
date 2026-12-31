@@ -162,6 +162,31 @@ class StorageRecovery(unittest.TestCase):
         key = self.api.save('/comics/import/confirm',token=data['token'],mode='link',items=data['items'])['ids'][0]
         return key,page
 
+    def test_relink_uses_page_content_and_leaves_available_volume_in_place(self):
+        first, page = self.link('远行 上', 'blue')
+        other, still_here = self.link('远行 下', 'green')
+        root = page.parent.parent.parent
+        moved = root / '移动后' / '远行 上'
+        moved.parent.mkdir()
+        page.parent.parent.rename(moved)
+        # 同名目录与图片在另一个卷中也可能存在，不能只按文件名补错卷。
+        impostor = root / '另一版' / '远行 上' / '第一话'
+        impostor.mkdir(parents=True)
+        (impostor / page.name).write_bytes(self.api.png('yellow'))
+        route = '/comics/import/relink'
+        refused = self.api.save(route, paths=[str(impostor.parent)], id=first)
+        self.assertEqual((refused['updated'], refused['missing']), (0, 1))
+        before = self.api.get('/comics/detail/' + other)
+        repaired = self.api.save(route, paths=[str(moved), str(still_here.parent.parent)], id='')
+        self.assertEqual((repaired['updated'], repaired['missing']), (1, 0))
+        self.assertEqual(before, self.api.get('/comics/detail/' + other))
+        current = self.api.get('/comics/detail/' + first)
+        chapter = current['chapters'][0]['id']
+        reread = self.api.client.get('/api/comics/chapters/' + chapter + '/pages/0')
+        self.assertEqual(reread.content, self.api.png('blue'))
+        again = self.api.save(route, paths=[str(moved)], id='')
+        self.assertEqual((again['updated'], again['missing']), (0, 0))
+
     def test_missing_link_paths_filter_by_owner_without_changing_totals_or_backup(self):
         public,a = self.link('窗前','blue')
         private,b = self.link('松枝','red')

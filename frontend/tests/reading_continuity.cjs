@@ -18,6 +18,26 @@ function repeatedPdf() {
     '<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 620 840] >>'
   ]
+  return encodePdf(objects)
+}
+
+function mixedPdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 5 /Kids [4 0 R 6 0 R 8 0 R 10 0 R 12 0 R] >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+  ]
+  for (const [i, rotation] of [0, 90, 180, 270, 0].entries()) {
+    const content = 'BT /F1 18 Tf 1 0 0 1 90 310 Tm (GATE ' + (i + 1) + ') Tj ET'
+    const size = i === 4 ? '830 500' : '500 830'
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + size + '] /Rotate ' + rotation +
+      ' /Resources << /Font << /F1 3 0 R >> >> /Contents ' + (5 + 2 * i) + ' 0 R >>',
+      '<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream')
+  }
+  return encodePdf(objects)
+}
+
+function encodePdf(objects) {
   let pdf = '%PDF-1.4\n'
   const index = ['0000000000 65535 f ']
   objects.forEach((obj, i) => {
@@ -25,7 +45,7 @@ function repeatedPdf() {
     pdf += (i + 1) + ' 0 obj\n' + obj + '\nendobj\n'
   })
   const xref = pdf.length
-  return Buffer.from(pdf + 'xref\n0 7\n' + index.join('\n') + '\ntrailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n')
+  return Buffer.from(pdf + 'xref\n0 ' + index.length + '\n' + index.join('\n') + '\ntrailer\n<< /Size ' + index.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n')
 }
 
 async function run() {
@@ -68,6 +88,17 @@ async function run() {
       await button('返回书架').click()
       await page.locator('.books-grid').waitFor()
     }
+    const backToDetail = async (tab, text) => {
+      await page.mouse.move(510, 2)
+      assert.equal(await page.locator('.book-reader .quiet-label').innerText(), '回顾')
+      await button('返回书籍详情').click()
+      const detail = page.locator('dialog.shelf-detail[open]')
+      await detail.locator('.detail-link:focus').filter({ hasText: text }).waitFor()
+      assert.equal(await detail.locator('nav [aria-pressed=true]').innerText(), tab)
+      await page.keyboard.press('Escape')
+      await detail.waitFor({ state: 'hidden' })
+      await page.locator('.books-grid').waitFor()
+    }
     if (!only || only === 'home') {
       for (const [name, url] of [['作品', 'workbench/writing/projects'], ['漫画', 'comics'], ['网络书', 'online-books'], ['本地书', 'books']]) {
         const pattern = '**/api/' + url
@@ -88,6 +119,9 @@ async function run() {
           await button('重试' + name + '列表').waitFor()
           const noun = url === 'comics' ? '漫画' : '书籍'
           assert(await button('导入' + noun).isDisabled(), '列表未知时不能继续向该书架导入')
+          const unavailable = button('导入' + noun)
+          assert.match(await unavailable.getAttribute('title'), /尚未就绪/)
+          assert.equal(await unavailable.evaluate(el => getComputedStyle(el).opacity), '1', '列表失败时导入文字和图标仍应清晰')
           assert.equal(await page.locator('.library-nav .books-category small:visible').count(), 0)
         }
         if (url !== 'books') {
@@ -343,7 +377,7 @@ async function run() {
           })
           await button('写心得').click()
           await page.locator('.book-note-dialog[open] textarea').fill(body)
-          await button('保存摘录').click()
+          await button('保存心得').click()
           await page.locator('.book-note-dialog[open]').waitFor({ state: 'hidden' })
           const saved = (await api(book)).annotations.find(item => item.body === body)
           assert.equal(saved.pdf_anchor?.occurrence, index)
@@ -362,7 +396,7 @@ async function run() {
         await page.waitForSelector('.pdf-highlights i, .pdf-choices[open]')
         assert.equal(await page.locator('.pdf-choices[open]').count(), 0, '从书籍详情进入也必须携带已保存的锚点')
         await assertHit(1)
-        await back()
+        await backToDetail('摘录与笔记', '锚点 1')
         await open()
         await showNotes()
         await entry('锚点 1').click()
@@ -391,6 +425,34 @@ async function run() {
 
         // 窄窗从左边缘查找右栏，避免仅验证文字命中，却没有把命中带入视野。
         await page.setViewportSize({ width: 830, height: 580 })
+        // 从书内进入摘录仍在回顾。PDF 工具并入首行或展开文字时，不可挤压返回和续读。
+        assert.equal(await page.locator('.book-reader .quiet-label').innerText(), '回顾')
+        for (const width of [891, 1240, 1561, 1680, 1681, 830]) {
+          await page.setViewportSize({ width, height: 580 })
+          await page.waitForFunction(docked => !!document.querySelector('.book-pdf-dock .pdf-toolbar') === docked, width >= 1240)
+          const layout = await page.locator('.book-reader-identity').evaluate(el => {
+            const [back, resume] = el.querySelectorAll('button')
+            const label = el.querySelector('.quiet-label').getBoundingClientRect()
+            return back.scrollWidth <= back.clientWidth + 1 && resume.scrollWidth <= resume.clientWidth + 1 &&
+              back.getBoundingClientRect().right <= label.left && label.right <= resume.getBoundingClientRect().left
+          })
+          assert(layout, 'PDF 返回、回顾和续读必须各自完整可见 ' + width)
+          if (width === 1561) {
+            const title = page.locator('.book-reader-identity strong')
+            await page.waitForFunction(() => document.querySelector('.book-reader-identity strong')?.tabIndex === 0)
+            assert(await title.evaluate(el => el.clientWidth >= 90), '工具栏切换文字时仍能辨认长书名')
+            await title.focus()
+            const tip = page.getByRole('tooltip')
+            assert.equal(await tip.innerText(), await title.innerText())
+            await page.keyboard.press('Escape')
+            await tip.waitFor({ state: 'hidden' })
+            assert(await title.evaluate(el => document.activeElement === el && !el.hasAttribute('aria-describedby')))
+          }
+        }
+        await button('从此处续读').click()
+        await page.locator('.book-reader .quiet-label').waitFor({ state: 'hidden' })
+        await page.locator('.book-reader-identity [role=status]').filter({ hasText: '已从此处续读' }).waitFor()
+        assert.equal(await page.locator('.book-status-float').count(), 0, '续读反馈不能盖住 PDF')
         await pdfButton('适合宽度').click()
         await page.waitForFunction(() => {
           const area = document.querySelector('.pdf-scroll')
@@ -596,6 +658,51 @@ async function run() {
         console.log('PDF 高倍横向查找、选区取消、夜读与无文字层整页适配通过')
       }
     }
+    if (!only || only === 'rotation') {
+      const data = mixedPdf()
+      const path = resolve(root, '..', randomUUID() + '.pdf')
+      fs.writeFileSync(path, data, { flag: 'wx' })
+      const sha256 = createHash('sha256').update(data).digest('hex')
+      const imported = await api('/books/import', { generation, items: [{ path, sha256 }] })
+      await page.goto(origin)
+      await openGrid()
+      await page.locator('.books-item[data-book="' + imported.items[0].book.id + '"] .books-cover').click()
+      const field = page.getByLabel('当前页码', { exact: true })
+      // 对比文字层或高亮与真实画布上的黑色像素，避免只检查两个同样偏移的 DOM 元素。
+      const coversInk = el => {
+        const canvas = el.closest('.pdf-paper').querySelector('.pdf-canvas canvas')
+        const { width, height } = canvas
+        const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data
+        const box = canvas.getBoundingClientRect(), rect = el.getBoundingClientRect()
+        let ink = 0, covered = 0
+        for (let i = 0; i < width * height; i++) {
+          if (pixels[4 * i] >= 120 || pixels[4 * i + 3] <= 160) continue
+          ink++
+          const x = box.left + i % width * box.width / width
+          const y = box.top + Math.floor(i / width) * box.height / height
+          if (x >= rect.left - 2 && x <= rect.right + 2 && y >= rect.top - 2 && y <= rect.bottom + 2) covered++
+        }
+        return covered / ink > 0.95
+      }
+      for (const n of [1, 2, 3, 4, 5, 2]) {
+        if (n > 1) {
+          await field.fill(String(n))
+          await field.press('Enter')
+        }
+        const paper = page.locator('.pdf-paper[aria-busy="false"]')
+        await paper.locator('canvas[aria-label="原文第 ' + n + ' 页"]').waitFor()
+        const line = paper.locator('.pdf-text-layer span').filter({ hasText: 'GATE ' + n })
+        assert(await line.evaluate(coversInk), '第 ' + n + ' 页文字层错位')
+      }
+      await button('查找全文').click()
+      const find = page.getByLabel('查找文档全文', { exact: true })
+      await find.fill('GATE 2')
+      await find.press('Enter')
+      assert(await page.locator('.pdf-highlights i').first().evaluate(coversInk), '旋转页高亮与原文不重合')
+      await find.press('Escape')
+      await back()
+      console.log('横竖混排、三个旋转角度的文字层和查找高亮通过')
+    }
     if (!only || only === 'epub') {
       const path = resolve(root, '图册.epub')
       const sha256 = createHash('sha256').update(fs.readFileSync(path)).digest('hex')
@@ -698,7 +805,7 @@ async function run() {
       await page.getByText(/搜索不完整，已跳过 1 章/).waitFor()
       await page.locator('.book-result-list button').filter({ hasText: '最后一篇' }).click()
       await area.getByText('夏日长风', { exact: true }).waitFor()
-      await back()
+      await backToDetail('书签', '第 3 图')
       console.log('EPUB 复用图片建签与回跳、坏章部分检索、UTF-16 正文通过')
     }
     if (!only || only === 'reread') {
@@ -736,6 +843,58 @@ async function run() {
       await page.waitForFunction(title => document.querySelector('.book-chapter h1')?.getAttribute('aria-label') === title, before)
       await back()
       console.log('重读失败后重试、旧错误清除和原位置恢复通过')
+    }
+    if (!only || only === 'compare') {
+      const text = ['第一章 夜航', '  🌙 河畔的暮色。', '沿着细窄的纤道继续向前。'.repeat(106), '山在水那边。'].join('\r\n')
+      const path = resolve(root, '..', randomUUID() + '.txt')
+      fs.writeFileSync(path, text, {flag: 'wx'})
+      const sha256 = createHash('sha256').update(text).digest('hex')
+      const {items} = await api('/books/import', {generation, items: [{path, sha256}]})
+      const book = items[0].book
+      const read = () => api('/books/' + book.id)
+      const before = await read()
+      await page.goto(origin)
+      await rail('书架').click()
+      await button('更多操作').click()
+      await button('双书对照').click()
+      const desk = page.locator('.dual-desk[open]')
+      const left = desk.locator('.paired-page.is-left')
+      await left.locator('.leaf-name').click()
+      await desk.getByLabel('在本地书籍中查找').fill(book.title)
+      await desk.locator('.pair-picker section>div button').filter({hasText: book.title}).first().click()
+      const flow = left.locator('.leaf-flow article').filter({hasText: '河畔的暮色'})
+      const quote = await flow.evaluate(el => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        getSelection().removeAllRanges()
+        getSelection().addRange(range)
+        el.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}))
+        return range.toString().trim()
+      })
+      assert(quote.length > 1000)
+      await button('交换位置').click()
+      const right = desk.locator('.paired-page:not(.is-left)')
+      assert.equal(await right.locator('blockquote span').textContent(), quote)
+      assert.equal(await desk.locator('.paired-page').first().getAttribute('aria-label'), '左侧书籍')
+      // 第一次写入成功而回执丢失，重试必须复用同一请求标识。
+      await page.route('**/api/books/' + book.id + '/annotations', async route => {
+        const result = await route.fetch()
+        assert(result.ok())
+        await route.abort()
+      }, {times: 1})
+      await button('保存摘录').click()
+      await right.locator('.leaf-message').filter({hasText: '重试'}).waitFor()
+      await button('保存摘录').click()
+      await button('已摘录').waitFor()
+      await button('结束对照').click()
+      const after = await read()
+      assert.equal(after.annotations.length, 1)
+      const [mark] = after.annotations
+      assert.equal(mark.quote, quote)
+      const raw = await api('/books/' + book.id + '/chapters/' + mark.chapter)
+      assert.equal(raw.text.slice(mark.offset, mark.offset + quote.length), quote)
+      assert.deepEqual(after.state, before.state)
+      console.log('双书换位、跨段长摘录、回执丢失重试与原进度隔离通过')
     }
     assert.deepEqual(errors, [])
   } finally {

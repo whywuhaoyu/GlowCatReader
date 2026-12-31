@@ -28,18 +28,27 @@
 .shelf-space .books-heading :is(.books-import-wrap,.shelf-return){grid-area:import;justify-self:end}
 .ink-window .shelf-space .books-heading :is(.books-action,.shelf-locate){
   display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:none;
-  min-height:34px;padding:0 12px;white-space:nowrap;font-size:.97em;
+  min-height:36px;padding:0 12px;white-space:nowrap;font-size:1em;
   background:transparent;color:var(--ui-ink);border:1px solid var(--ui-line);border-radius:var(--radius-control)
 }
 .ink-window .shelf-space .books-heading-actions>:is(.shelf-locate,.private-toggle){width:32px;padding:0;border:0;color:var(--ui-muted)}
-.ink-window .shelf-space .books-heading :is(.books-action,.shelf-locate):is(:enabled:hover,[aria-pressed=true],[aria-expanded=true]){
+.ink-window .shelf-space .books-heading :is(.books-action,.shelf-locate):not(.primary):is(:enabled:hover,[aria-pressed=true],[aria-expanded=true]){
   color:var(--ui-accent);border-color:var(--ui-accent);background:var(--chosen)
 }
 .ink-window .shelf-space .books-heading .books-import-wrap>.primary{
   font-weight:600;min-width:102px;background:var(--ui-accent);border-color:transparent;color:var(--ui-on-accent)
 }
 .ink-window .shelf-space .books-heading .books-import-wrap>.primary:is(:enabled:hover,[aria-expanded=true]){
-  background:color-mix(in srgb,var(--ui-accent) 88%,var(--ui-ink))
+  color:var(--ui-on-accent);background:color-mix(in srgb,var(--ui-accent) 88%,var(--ui-ink))
+}
+.ink-window .shelf-space .books-heading .books-import-wrap>.primary:enabled:active{
+  color:var(--ui-on-accent);background:color-mix(in srgb,var(--ui-accent) 80%,var(--ui-ink))
+}
+.ink-window .shelf-space .books-heading .books-import-wrap>.primary:disabled{
+  background:var(--ui-surface);color:var(--ui-muted);border-color:var(--ui-line);opacity:1
+}
+.ink-window .shelf-space .books-heading .books-import-wrap>.primary:focus-visible{
+  outline:2px solid var(--ui-focus);outline-offset:2px
 }
 .ink-window .shelf-space .shelf-quick-search{
   width:clamp(186px,16vw,248px);min-width:120px;max-width:100%;flex:0 1 auto;
@@ -151,12 +160,11 @@
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 58%,transparent)
 }
 .shelf-space .books-jacket .books-card-select{
-  bottom:8px;top:auto;left:8px;width:24px;height:24px;padding:2px;border-radius:50%;
+  top:6px;right:6px;bottom:auto;left:auto;width:24px;height:24px;padding:2px;border-radius:50%;
   box-shadow:0 1px 4px #14211930;z-index:2
 }
-.shelf-space .books-grid[data-view=cover] .books-jacket .books-card-select{bottom:auto;top:7px;left:auto;right:7px}
 .shelf-space .books-jacket .books-card-select input[type=checkbox]{
-  width:20px!important;height:20px!important;border-radius:50%;border-color:var(--ui-line)
+  width:20px!important;height:20px!important;border-radius:50%;border-color:var(--ui-muted)
 }
 .shelf-space .books-jacket .books-card-select input[type=checkbox]:checked{border-color:var(--ui-accent)}
 .shelf-space .books-jacket .books-card-select input[type=checkbox]:checked::after{left:6px;top:3px}
@@ -246,6 +254,12 @@
 }
 .ink-window .shelf-space .shelf-flags button[aria-pressed=true]{background:var(--chosen);color:var(--ui-accent);font-weight:600}
 .ink-window .shelf-flags button[aria-pressed=true] svg{color:inherit;fill:color-mix(in srgb,currentColor 24%,transparent)}
+/* 最小高度留出回收站整行，长题录和大字仍可以逐项滚动。 */
+@media(max-height:650px){
+  .ink-window .shelf-space .shelf-context>button{min-height:30px;padding-block:3px}
+  .shelf-space .shelf-context hr,.shelf-space .shelf-flags{margin-block:3px}
+  .shelf-space .shelf-flags{padding-block:3px}
+}
 .ink-window .shelf-space .shelf-context .shelf-remove,.ink-window .shelf-context .shelf-remove svg{color:var(--sd-danger-fg)}
 .shelf-notice{position:absolute;bottom:36px;left:50%;transform:translateX(-50%);padding:10px 16px;z-index:60;max-width:86%;gap:16px}
 .shelf-space .shelf-notice.is-dragging{pointer-events:none;border-color:var(--ui-accent)}
@@ -254,15 +268,8 @@
 .shelf-space [data-hover-drop=before]{box-shadow:inset 0 2px var(--ui-accent)}
 .shelf-space [data-hover-drop=after]{box-shadow:inset 0 -2px var(--ui-accent)}
 /* 批量操作只在选择后出现，靠下排布，长操作集允许换行。 */
-.shelf-space .books-footer,.shelf-space .books-batch-toolbar{min-height:42px;align-items:center}
+.shelf-space .books-footer{min-height:42px;align-items:center}
 .shelf-space .books-footer{padding:0}
-.shelf-space .books-batch-toolbar{
-  padding:8px 0;margin:0;max-height:124px;overflow:auto;gap:6px;
-  border-top:1px solid var(--ui-line);background:var(--ui-page);border-radius:0
-}
-.shelf-space .books-batch-toolbar strong{font-weight:600;color:var(--ui-accent)}
-.shelf-space .books-batch-toolbar button{font-size:.94em;padding:4px 10px;white-space:nowrap}
-.shelf-space .shelf-mixed-hint{padding-inline:4px;color:var(--ui-muted);font-size:.9em}
 .shelf-space .books-batch-toolbar~.shelf-notice{bottom:74px}
 .shelf-space .shelf-notice:not(:has(button)){pointer-events:none}
 .shelf-space .books-group-dialog,.shelf-space .books-category-dialog,.shelf-space .books-cover-dialog{overflow:auto}
@@ -538,8 +545,6 @@
   .ink-window .shelf-space .books-heading .books-action:not(.private-toggle){min-width:0;gap:5px;padding-inline:10px}
   .ink-window .shelf-space .books-grid[data-view=grid]{row-gap:22px}
   .ink-window .shelf-space .books-footer{font-size:12px;min-height:33px}
-  .ink-window .shelf-space .books-batch-toolbar{gap:5px}
-  .ink-window .shelf-space .books-batch-toolbar button{min-height:32px;padding-inline:6px}
 }
 @media(max-width:880px){
   .ink-window .shelf-space .books-categories{width:172px;padding-right:6px}
@@ -604,6 +609,8 @@
 .shelf-group-picks small,.shelf-assign footer small{flex:none;color:var(--ui-muted);font-size:12px}
 .shelf-group-picks small{margin-left:auto}
 .shelf-assign footer small{margin-right:auto}
+.shelf-assign footer .primary{min-inline-size:6.25em;white-space:nowrap}
+.shelf-assign footer .primary[aria-busy=true]{opacity:1;cursor:progress}
 .ink-window .shelf-group-picks input[type=checkbox]{
   flex:none;width:16px;height:16px;min-width:16px;min-height:16px;accent-color:var(--ui-accent);margin:0
 }

@@ -41,10 +41,7 @@
 .books-group-context{display:flex;align-items:center;gap:10px;flex:none;margin-bottom:12px;min-width:0;overflow-wrap:anywhere}
 .books-group-context>span{color:var(--ui-muted);font-size:12px;white-space:nowrap}
 .books-group-context>button{margin-left:auto}
-.books-batch-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:none;padding:10px 12px;margin-bottom:12px;border:0;border-radius:min(var(--radius-control),6px);background:var(--ui-surface)}
-.books-batch-toolbar>strong{margin-right:6px;white-space:nowrap}
-.books-batch-toolbar>button:last-child{margin-left:auto}
-.books-space :is(.books-batch-toolbar,.books-group-context,.books-group-picker) button{min-height:36px;border-radius:min(var(--radius-control),6px)!important;box-shadow:none;line-height:1.4}
+.books-space :is(.books-group-context,.books-group-picker) button{min-height:36px;border-radius:min(var(--radius-control),6px)!important;box-shadow:none;line-height:1.4}
 .books-group-picker-anchor{position:relative}
 .books-group-picker{position:absolute;left:0;top:calc(100% + 7px);z-index:30;width:min(300px,calc(100vw - 48px));background:var(--ui-control);border:1px solid var(--ui-line);border-radius:min(var(--radius-control),6px);box-shadow:0 4px 16px #0002}
 .books-group-picker>header,.books-group-picker>footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px}

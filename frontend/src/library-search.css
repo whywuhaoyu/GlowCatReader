@@ -5,7 +5,7 @@ dialog.library-search{
  --ls-body:clamp(14px,calc(1.28vw * var(--font-scale,1)),20px);
  position:fixed;inset:0 0 0 var(--left,0px);height:100dvh;width:calc(100vw - var(--left,0px));margin:0;padding:0;
  max-width:none;max-height:none;overflow:hidden;border:0;border-radius:0;box-shadow:none;color:var(--ls-ink);
- background:linear-gradient(112deg,var(--ls-back),var(--ui-page));font:400 var(--ls-body)/1.6 var(--font-ui)}
+ background:var(--ui-page) linear-gradient(112deg,var(--ls-back),var(--ui-page));font:400 var(--ls-body)/1.6 var(--font-ui)}
 dialog.library-search::backdrop{background:transparent}
 .library-search .ls-section{display:grid;height:100%;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);min-height:0}
 .library-search :is(h2,h3,h4,p){margin:0;overflow-wrap:anywhere}
@@ -13,7 +13,7 @@ dialog.library-search::backdrop{background:transparent}
  display:inline-flex;gap:6px;justify-content:center;align-items:center;padding:6px 10px;min-height:0;line-height:1.45}
 .library-search :is(input,select,textarea){font:inherit;color:inherit;min-width:0;accent-color:var(--ui-accent)}
 .library-search button:is(:enabled:hover,[aria-pressed=true],[aria-selected=true]){color:var(--ui-accent);background:var(--ui-hover)}
-.library-search :is(button,select,input):disabled{opacity:.52;cursor:default}
+.library-search :is(button,select,input):disabled{color:var(--ui-muted);cursor:not-allowed}
 .library-search button.ls-primary,.library-search button.ls-primary:enabled:hover{color:var(--ui-on-accent);background:var(--ui-accent);border-color:var(--ui-accent)}
 .library-search button.ls-primary:hover{filter:brightness(1.1)}
 .library-search button>svg,.library-search header>div>svg{width:1.24em;height:1.24em;stroke-width:1.65;flex:none}
@@ -23,16 +23,24 @@ dialog.library-search::backdrop{background:transparent}
 .library-search .ls-main header>div{display:flex;align-items:center;min-width:0;flex:1;background:var(--ui-control);border:1px solid var(--ui-line);border-radius:5px;padding:3px 5px 3px 13px}
 .library-search .ls-main header>div:focus-within{border-color:var(--ui-accent);box-shadow:0 0 0 1px color-mix(in srgb,var(--ui-accent) 12%,transparent)}
 .library-search .ls-main header input{color:var(--ui-ink);padding:6px 10px;border:none;outline:0;box-shadow:none;flex:1;background:none;font-size:1.09em}
-.library-search .ls-main header button{padding:6px}
+.library-search .ls-main header button{padding:6px;flex:none;min-height:36px;min-width:36px}
+.library-search .ls-main header>div{position:relative;padding-right:40px}
+.library-search .ls-main header>div>button{position:absolute;inset-inline-end:4px}
 .library-search .ls-main nav{border-bottom:1px solid var(--ui-line);justify-content:flex-start;margin-top:6px;flex-wrap:wrap}
-.library-search .ls-main nav button{font-size:.98em;padding:10px .54em 9px;border-radius:0}
-.library-search .ls-main nav button[aria-pressed=true]{background:transparent;box-shadow:inset 0 -2px var(--ui-accent);font-weight:600}
-.library-search .ls-main :is(nav,footer) select{background:var(--ui-page);color:var(--ui-ink);border:1px solid transparent;max-width:32%;margin-left:auto;border-radius:4px;padding:.28em;font-size:.87em}
-.library-search .ls-main :is(nav,footer) select:hover{border-color:var(--ui-line)}
-.library-search .ls-impression{display:grid;grid-template-columns:repeat(auto-fit,minmax(113px,1fr));gap:9px;max-height:42vh;overflow:auto;flex:none;padding-block:10px;border-bottom:1px solid var(--ui-line)}
-.library-search .ls-impression label,.note-edit label{display:flex;gap:4px;flex-direction:column;min-width:0;font-size:13px;color:var(--ui-muted)}
+.library-search .ls-main nav>button{font-size:.98em;padding:9px .54em;border-radius:0;min-height:36px;white-space:nowrap}
+.library-search .ls-main nav>button[aria-pressed=true]{background:transparent;box-shadow:inset 0 -2px var(--ui-accent);font-weight:600}
+.library-search .ls-main :is(nav,footer)>.app-select{margin-left:auto;max-width:35%;min-width:min(9em,100%);font-size:.9em}
+.library-search .ls-main nav>.app-select .app-select-value>small{display:none}
+.library-search .ls-main nav>.app-select .app-select-value>span{font:inherit}
+.library-search .ls-main nav>.app-select .app-select-trigger{background:transparent;border-color:transparent}
+.library-search .ls-main nav>.app-select .app-select-trigger:is(:hover,[aria-expanded=true]){background:var(--ui-hover);border-color:var(--ui-line)}
+.library-search .ls-main footer>span[role=status]{font-variant-numeric:tabular-nums;text-wrap:pretty}
+.library-search .ls-main :is(nav,footer)>.app-select .app-select-trigger{padding:5px 8px}
+.library-search .ls-main :is(nav,footer)>.app-select .app-select-menu{font-size:var(--desk-size)}
+.library-search .ls-impression{display:grid;grid-template-columns:repeat(auto-fit,minmax(113px,1fr));gap:9px;max-height:32vh;overflow:auto;overscroll-behavior:contain;flex:none;padding-block:12px;border-bottom:1px solid var(--ui-line)}
+.library-search .ls-impression label,.note-edit label{display:flex;gap:4px;flex-direction:column;min-width:0;font-size:var(--desk-size);color:var(--ui-muted)}
 .library-search .ls-impression .ls-check{align-items:center;flex-direction:row}
-.library-search :is(.ls-impression,.note-edit) :is(select,input:not([type=checkbox]),textarea){color:var(--ui-ink);padding:6px;width:100%;border:1px solid var(--ui-line);border-radius:4px;background:var(--ui-control)}
+.library-search :is(.ls-impression,.note-edit) label>:is(input:not([type=checkbox]),textarea){min-height:36px;color:var(--ui-ink);padding:6px 10px;width:100%;border:1px solid var(--ui-line);border-radius:4px;background:var(--ui-control)}
 .library-search .ls-main :is(#found-books,.note-scroll),.library-search .ls-preview section{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent}
 .library-search #found-books{padding:7px 0 13px}
 .library-search :is(#found-books [role=option],.note-entry){display:flex;width:100%;gap:clamp(10px,1.4vw,22px);align-items:center;justify-content:flex-start;text-align:left;
@@ -48,8 +56,9 @@ dialog.library-search::backdrop{background:transparent}
 .library-search .ls-notice{padding:6px 12px}
 .library-search .ls-blank{margin:auto;min-height:160px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;color:var(--ui-muted)}
 .library-search .ls-main footer{padding:8px 0;border-top:1px solid var(--ui-line);flex-wrap:wrap}
-.library-search .ls-main footer button{padding:4px}
-.library-search .ls-main footer select{font-size:1em;max-width:31%}
+.library-search .ls-main footer>button{padding:4px;min-height:36px;font-variant-numeric:tabular-nums}
+.library-search .ls-main footer>.app-select{font-size:1em;max-width:40%;flex:1}
+.library-search .ls-main footer>.app-select:only-child{max-width:100%}
 .library-search .ls-preview{padding:clamp(32px,6.6vh,76px) var(--ls-space) 0}
 .library-search .ls-preview .ls-x{position:absolute;right:12px;top:12px;font-size:14px;color:var(--ui-muted)}
 .library-search .ls-preview section{padding:4px clamp(4px,1.2vw,25px) 14px;line-height:1.84;font-family:var(--ink-serif)}
@@ -58,11 +67,14 @@ dialog.library-search::backdrop{background:transparent}
 .library-search .ls-preview section p{font-size:clamp(17px,1.61vw,25px);white-space:pre-line;line-height:1.92}
 .library-search .ls-preview .ink-book-cover{display:block;width:min(30%,17vh);margin:22px auto;box-shadow:2px 5px 12px #171f2226,9px 17px 24px #0a120e1f}
 .library-search .ls-preview section>button{font:13px var(--font-ui);color:var(--ui-muted);margin-top:14px}
+.library-search .ls-origin{flex:none;display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;margin-top:8px;color:var(--ui-muted);font-size:clamp(12px,.9em,16px);line-height:1.5}
+.library-search .ls-origin button{min-height:32px;color:var(--ui-accent);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.library-search .ls-preview .ls-origin+footer{padding-top:6px}
 .library-search .ls-preview footer{gap:1.6vw;padding:16px 0 0}
 .library-search .ls-preview footer button{flex:1;min-width:0;border-color:var(--ui-line);padding:.57em 6px;font-size:1.03em}
 .library-search .ls-preview footer .ls-primary{border-color:var(--ui-accent)}
 .library-search .ls-also{display:flex;gap:8px;justify-content:center;margin:6px 0 10px}
-.library-search .reading-index{width:min(430px,95vw);margin:0;padding:20px;border:1px solid var(--ui-line);border-radius:7px;box-shadow:0 10px 37px #070b0b36;background:var(--ui-control);color:var(--ui-ink);font:14px/1.7 var(--font-ui)}
+.library-search .reading-index{box-sizing:border-box;overflow:auto;overscroll-behavior:contain;width:min(430px,100vw - 16px);margin:0;padding:20px;border:1px solid var(--ui-line);border-radius:7px;box-shadow:0 10px 37px #070b0b36;background:var(--ui-control);color:var(--ui-ink);font:14px/1.7 var(--font-ui)}
 .reading-index>p{color:var(--ui-muted);margin:8px 0}
 .reading-index>div{flex-wrap:wrap}
 .library-search .note-section{grid-template-columns:minmax(0,1.24fr) minmax(0,.86fr)}
@@ -81,13 +93,18 @@ dialog.library-search::backdrop{background:transparent}
 .library-search .note-print>svg{width:55%;height:auto;display:block;aspect-ratio:180/76;margin:auto auto -12px;flex:none}
 .note-print>small{color:#496963}
 .library-search .ls-preview section .note-memo{font-size:.95em;margin-top:20px}
-.note-acts{justify-content:center;gap:16px;font:14px var(--font-ui);margin-top:18px}
+.note-acts{justify-content:center;gap:16px;flex-wrap:wrap;font:var(--desk-size) var(--font-ui);margin-top:18px}
+.library-search .note-section .ls-preview .note-confirm{justify-content:center;gap:12px}
+.library-search .note-edit>div{display:flex;gap:8px;flex-wrap:wrap}
+.library-search .note-edit>div button{min-height:36px}
+.library-search .note-edit textarea{resize:vertical;min-height:7.5em;max-height:40vh}
+.library-search .note-section .ls-main footer{min-height:44px}
 .note-edit{display:flex;flex-direction:column;gap:15px;font:15px/1.65 var(--font-ui)}
 @media(max-width:1090px){
- .library-search .ls-main nav button{padding-inline:6px}
- .library-search .ls-main nav select{max-width:25%}
- .library-search .ls-main footer span{display:none}
- .library-search .ls-main footer select{max-width:39%}
+ .library-search .ls-main nav>button{padding-inline:6px}
+ .library-search .ls-main nav>.app-select{min-width:7.5em}
+ .library-search .ls-main footer>.app-select{min-width:8em}
+ .library-search .ls-main footer>button{font-size:var(--desk-small)}
  .library-search .note-section .ls-preview{padding-inline:14px}
  .library-search .note-section .ls-main{padding-inline:12px}
 }
@@ -95,4 +112,4 @@ dialog.library-search::backdrop{background:transparent}
 
 .note-confirm{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:auto;padding:32px 12px}
 .note-confirm strong{width:100%;text-align:center}
-.library-search .note-confirm button{border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+.library-search .note-confirm button{border:1px solid var(--ui-line);border-radius:6px;padding:8px 12px}

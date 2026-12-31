@@ -4,11 +4,26 @@ import {saveLibraryPreference,preferenceWarning} from './preferences_sync'
 import {keyFor,workKey,type Work} from './catalogue'
 import type {BookAnnotation,BookMark,ReadingTarget} from './book_types'
 import type {Family} from './privacy'
+import {comicPageCaption} from './comic_pages'
 
 export type NoteEntry={
  family:Family;kind:'bookmark'|'annotation';id:string;book_id:string;chapter:number;offset:number;created_at:string
  page?:number;half?:'left'|'right';chapter_id?:string;missing?:boolean;heading?:string;title?:string;quote?:string;body?:string
  pdf_anchor?:BookAnnotation['pdf_anchor'];image_anchor?:BookMark['image_anchor']
+}
+export type ReviewPlace={
+ period:'日'|'周'|'月'|'年';cursor:Date;collection:string;term:string;status:string;focus:string
+ calendarTop:number;ledgerTop:number
+}
+export type NotePlace={
+ query:string;sort:string;starred:boolean;color:string;topic:string;tag:string;work:string;focus:string;controls:boolean
+}
+// 只随当前窗口保存命中键和筛选条件。切库、启用无痕或关闭搜索时丢弃。
+export type LibraryPlace={
+ query:string;key:string;index:number;range:string;here?:string[];notes?:NotePlace
+ scope:'all'|'shelf'|'comics'|'favorite'|'later'|'following'
+ kind:'all'|'work'|'body'|'bookmark'|'annotation'
+ filter:ReturnType<typeof import('./impression').useImpression>['filter']
 }
 export type Label={star?:boolean;tag?:string;color?:string;topic?:string}
 export type Hit={book_id:string;chapter:number;title:string;offset:number;quote:string}
@@ -38,10 +53,11 @@ export function saveLabel(n:NoteEntry,label:Label){
  if(!label.star&&!label.tag&&!label.color&&!label.topic)delete next[labelKey(n)]
  else next[labelKey(n)]={...label}
  try{saveLibraryPreference(key,next);labels.value=next;return true}
- catch{preferenceWarning.value='本次笔记标记未保存。';return false}
+ // 本机写入失败时尚未加入同步队列，由编辑器保留草稿并提示重试。
+ catch{return false}
 }
 export function caption(n:NoteEntry,w:Work){
- return n.family==='comic'?[n.heading,'第 '+((n.page||0)+1)+' 页'].filter(Boolean).join(' · '):
+ return n.family==='comic'?[n.heading,comicPageCaption(n.page??0,n.half)].filter(Boolean).join(' · '):
   'format' in w&&w.format==='pdf'?'第 '+(n.chapter+1)+' 页':n.heading||'第 '+(n.chapter+1)+' 章'
 }
 export function linkTo(n:NoteEntry):{position?:ReadingTarget;frame?:Frame}{

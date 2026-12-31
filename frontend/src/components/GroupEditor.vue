@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue'
 import {iconMap} from '../group_icons'
-import {ArrowDown,ArrowUp,Plus,Search,X} from 'lucide-vue-next'
+import {ArrowDown,ArrowUp,Plus,X} from 'lucide-vue-next'
+import SourceSearch from './SourceSearch.vue'
 import {icons,colors,entryMap,visibleEntries,mayJoinGroup,putGroup,health,familyName,type Group} from '../source_center'
 import {showRestricted,privacy} from '../privacy'
 import {friendlyError} from '../online'
@@ -99,7 +100,7 @@ defineExpose({changed,leave})
           <button :aria-current="!membersOnly?'page':undefined" @click="switchTab(false)"><Plus/>添加来源</button>
         </nav>
         <div class="group-find">
-          <div class="field-search"><Search/><input v-model="query" @input="filter" type="search" placeholder="来源、域名或题材" aria-label="查找组合成员"></div>
+          <SourceSearch v-model="query" @update:model-value="filter" label="查找组合成员" hint="名称、域名或题材"/>
           <select v-model="family" aria-label="成员类型" @change="filter"><option value="all">全部类型</option><option value="novel">小说</option><option value="comic">漫画</option><option value="official">官方平台</option></select>
           <button class="link" :disabled="!available.length" @click="checked=checked.length===available.length?[]:[...available]">{{checked.length&&checked.length===available.length?'清空勾选':'全选 '+available.length}}</button>
           <button :disabled="!checked.length" @click="apply(checked)">{{membersOnly?'移出':'加入'}} {{checked.length}} 项</button>
@@ -180,7 +181,7 @@ defineExpose({changed,leave})
 .group-looks button[aria-pressed=true]{color:var(--ui-accent);border-color:currentColor;background:var(--chosen)}
 .source-swatch{display:block;width:16px;height:16px;border-radius:50%;background:var(--group-ink)}
 .group-find{flex-wrap:wrap}
-.group-find .field-search{flex:1;min-width:168px}
+.group-find .field-search{flex:1;min-width:192px}
 .group-find select{width:auto}
 .member-line{min-height:53px;padding:5px 0;border-bottom:1px solid var(--ui-line)}
 .member-line label{flex:1;min-width:0;cursor:pointer}

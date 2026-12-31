@@ -1,15 +1,18 @@
 <script setup lang="ts">
+import {vReaderTitle} from '../reader_title'
 import {adoptPicture,asComicCover,savedChoice} from '../cover_design'
 import {computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, watch} from 'vue'
 import {ArrowLeft, ArrowLeftRight, Crop, BookOpen, Bookmark, BookmarkCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Check, GalleryHorizontalEnd, GalleryVerticalEnd, Image as ImageIcon, List, Maximize, Minimize, Minus, Pin, Plus, RectangleVertical, RotateCw, Settings2, Trash2, Undo2, WandSparkles, X} from 'lucide-vue-next'
 import {api,ApiError} from '../api'
 import {curtainOpen,quietReading} from '../privacy'
-import {adjacent, canReadPage,canReadChapter, chapterMatcher, chapterNotice, clamp, defaults, measure, nearby, pageKey, pictureSize, spread, type Chapter, type Fit, type Layout, type Page, type Picture, type Preferences} from '../comic_pages'
+import {adjacent, comicPageCaption, canReadPage,canReadChapter, chapterMatcher, chapterNotice, clamp, defaults, comicReaderPreferences, setComicMode, setComicFit, measure, nearby, pageKey, pictureSize, spread, type Chapter, type Fit, type Layout, type Page, type Picture, type Preferences} from '../comic_pages'
 
 type Half='left'|'right'
 type Mark={half?:Half;id:string;chapter_id:string;page:number;offset:number;note:string}
-const props=defineProps<{review?:boolean;comic:any;generation:string;startChapter?:string;startPage?:number;startOffset?:number;startHalf?:Half}>()
-const quiet=quietReading.value||!!props.review
+const props=defineProps<{review?:boolean;backLabel?:string;comic:any;generation:string;startChapter?:string;startPage?:number;startOffset?:number;startHalf?:Half}>()
+const privateReading=quietReading.value
+const reviewing=ref(!!props.review)
+const quiet=computed(()=>privateReading||reviewing.value)
 const generation=props.generation
 const emit=defineEmits<{close:[]}>()
 // #序号以原目录为准，不受暂时没有可读画页的章节影响。
@@ -25,9 +28,8 @@ const here=ref<Page>({chapter:chapterIndex,page:clamp(props.startPage??(resume?i
 const offset=ref(clamp(props.startOffset??(resume?initial.offset||0:0),0,1))
 const chapter=computed(()=>chapters[here.value.chapter])
 // 仅新书和主动恢复默认时采用深石板色，已存的全局及单本背景优先。
-const readerDefaults={...defaults,bg:'#20262d'}
 const {wideOverrides,...settings}=props.comic.settings||{}
-const prefs=reactive<Preferences>({...readerDefaults,...settings})
+const prefs=reactive<Preferences>(comicReaderPreferences(settings))
 type WideRule='whole'|'split'
 const overrides=reactive<Record<string,WideRule>>({})
 if(wideOverrides&&typeof wideOverrides==='object'){
@@ -37,11 +39,9 @@ if(wideOverrides&&typeof wideOverrides==='object'){
 }
 const isSecond=(side?:Half)=>side===(prefs.rtl?'left':'right')
 const secondHalf=ref(isSecond(resume?initial.half:props.startHalf))
-// 旧版智能模式只会自动设为适应宽度或窗口，另外两种是手动选择。
-if(props.comic.settings?.autoFit===undefined&&(prefs.fit==='height'||prefs.fit==='actual'))prefs.autoFit=false
 const modes:[Layout,string][]=[['single','单页'],['spread','双页'],['auto','智能'],['strip','纵向连续'],['horizontal','横向连续']]
 const shortModes:Record<Layout,string>={single:'单页',spread:'双页',auto:'智能',strip:'纵向',horizontal:'横向'}
-const papers=[['深石板',readerDefaults.bg],['纯黑','#000000'],['暖纸色','#faf9f5']]
+const papers=[['深石板',defaults.bg],['纯黑','#000000'],['暖纸色','#faf9f5']]
 const otherPapers=[['深炭灰','#181b19'],['深灰','#202123'],['浅灰','#e5e5e5'],['白色','#ffffff'],['浅绿','#c7e5ce']]
 const modeIcons={auto:WandSparkles,single:RectangleVertical,strip:GalleryVerticalEnd,spread:BookOpen,horizontal:GalleryHorizontalEnd}
 const fits:[Fit,string][]=[['contain','适应窗口'],['width','适应宽度'],['height','适应高度'],['actual','原始尺寸']]
@@ -103,7 +103,10 @@ const note=computed({
   set:(value:string)=>{
     const key=pageKey(here.value)
     if(value===(currentMark.value?.note||''))drafts.delete(key)
-    else drafts.set(key,{position:{...here.value},offset:drafts.get(key)?.offset??offset.value,half:drafts.get(key)?.half??half.value,note:value})
+    else{
+      const origin=drafts.get(key)??currentMark.value??{offset:offset.value,half:half.value}
+      drafts.set(key,{position:{...here.value},offset:origin.offset,half:origin.half,note:value})
+    }
   }
 })
 const exitDialog=ref<HTMLDialogElement>()
@@ -134,8 +137,9 @@ function setWideRule(rule?:WideRule){
   secondHalf.value=false
   changed()
 }
-watch([()=>prefs.rtl,()=>prefs.splitWide,()=>prefs.rotation,mode],()=>{
-  secondHalf.value=false
+watch([()=>prefs.rtl,()=>prefs.splitWide,()=>prefs.rotation,mode],([rtl],[oldRtl])=>{
+  // 翻页顺序反转时，眼前仍是同一半页。
+  secondHalf.value=splitting.value&&rtl!==oldRtl?!secondHalf.value:false
   void nextTick(align)
 })
 const pages=computed(()=>{
@@ -312,16 +316,10 @@ function retryCross(){
   else retry(pageKey(p))
 }
 function chooseMode(value:Layout){
-  if(value===prefs.mode&&(value!=='auto'||prefs.autoFit))return
-  prefs.autoFit=value==='auto'
-  prefs.mode=value
-  prefs.zoom=100
-  prefs.fit=mode.value==='strip'?'width':horizontal.value?'height':'contain'
+  setComicMode(prefs,value,stripChapters.has(here.value.chapter))
 }
 function chooseFit(key:Fit){
-  prefs.autoFit=false
-  prefs.fit=key
-  prefs.zoom=100
+  setComicFit(prefs,key)
 }
 function inlineMode(event:Event){
   chooseMode((event.target as HTMLSelectElement).value as Layout)
@@ -341,7 +339,9 @@ watch(()=>prefs.trim,enabled=>{
   })
 })
 let noticeTimer:number,hideTimer:number
-function notify(value:string){
+const toolbarFeedback=ref(false)
+function notify(value:string,inToolbar=false){
+  toolbarFeedback.value=inToolbar
   status.value=value
   clearTimeout(noticeTimer)
   noticeTimer=window.setTimeout(()=>{status.value=''},2800)
@@ -446,7 +446,7 @@ type ProgressBatch=ReturnType<typeof payload>&{request_id:string;seconds:number;
 const batches:ProgressBatch[]=[],syncing=reactive(new Set<string>()),stale=ref(false)
 let pending:Promise<void>|undefined
 function changed(){
-  if(quiet||!chapter.value||stale.value)return
+  if(quiet.value||!chapter.value||stale.value)return
   dirty=true
   clearTimeout(saveTimer)
   saveTimer=window.setTimeout(()=>{void savePosition().catch(()=>{})},650)
@@ -478,11 +478,12 @@ function pageReady(p=here.value){
   return !!chapters[p.chapter]&&renderedPages.has(key)&&!broken.has(key)&&!preparing.has(p.chapter)&&!prepareErrors.has(p.chapter)
 }
 function canCountTime(){
-  return !quiet&&!curtainOpen.value&&pageReady()&&!crossing.value&&!exitDialog.value?.open&&!removeDialog.value?.open
+  return !quiet.value&&!curtainOpen.value&&pageReady()&&!crossing.value&&!exitDialog.value?.open&&!removeDialog.value?.open
 }
 function persist(finished=false,retry=false,exitArea?:HTMLElement):Promise<void>{
-  if(quiet||stale.value)return Promise.resolve()
-  if((dirty||activeSeconds.length||finished)&&(exitArea?displayedPage(exitArea):pageReady())){
+  if(stale.value)return Promise.resolve()
+  // 回顾中只重试查阅前已入队的请求，不拿正在回看的半页替换它。
+  if(!quiet.value&&(dirty||activeSeconds.length||finished)&&(exitArea?displayedPage(exitArea):pageReady())){
     clearTimeout(saveTimer)
     const body={...payload(),request_id:crypto.randomUUID(),seconds:activeSeconds.length,active_seconds:activeSeconds.splice(0),finished}
     // 队首可能已提交，重试必须原样发送。只合并尚未发送的同话位置，不丢弃跨话完成记录。
@@ -519,7 +520,7 @@ async function flush(){
   do{
     await persist(false,true,viewport.value)
     syncPendingScroll()
-  }while(dirty&&!stale.value&&viewport.value&&displayedPage(viewport.value))
+  }while(!quiet.value&&dirty&&!stale.value&&viewport.value&&displayedPage(viewport.value))
   if(!drafts.size)return
   if(answerExit||!exitDialog.value)throw Error('请先处理未保存的书签备注')
   exitDialog.value.showModal()
@@ -552,17 +553,22 @@ function askRemove(mark:Mark){
   removing.value={...mark}
   removeDialog.value?.showModal()
 }
-function bookmark(remove?:Mark){
+const canMoveMark=computed(()=>!!currentMark.value&&(
+  (currentMark.value.half??undefined)!==half.value||Math.abs(currentMark.value.offset-offset.value)>.001))
+function bookmark(remove?:Mark,move=false){
   if(working.value)return
   removeDialog.value?.close()
   const key=pageKey(here.value),draft=drafts.get(key)
+  // 每页只有一个签。修改备注不写 half，也不改变原签的页内偏移。
+  const origin=move?undefined:currentMark.value??draft
   const body=remove?{generation,id:props.comic.id,remove_id:remove.id,note:remove.note}:
-    {generation,id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:draft?.offset??offset.value,half:draft?.half??half.value??null,note:note.value}
+    {generation,id:props.comic.id,chapter_id:chapter.value.id,page:here.value.page,offset:origin?.offset??offset.value,
+      ...(!move&&currentMark.value?{}:{half:(origin?origin.half:half.value)??null}),note:note.value}
   return action(async()=>{
     const result=await api('/comics/bookmarks',body)
     marks.value=result.bookmarks
     if(!remove&&draft===drafts.get(key))drafts.delete(key)
-  },remove?'已移除书签':'书签已保存')
+  },remove?'已移除书签':move?'已将书签移到当前位置':'书签已保存')
 }
 const fixedCover=computed(()=>savedChoice(asComicCover(props.comic)).locked)
 function setCover(){
@@ -683,7 +689,7 @@ function unreadTail(){
   return ''
 }
 function markRead(){
-  if(quiet||stale.value||!chapter.value||lastFinished===chapter.value.id||syncing.has(chapter.value.id)||unreadTail())return
+  if(quiet.value||stale.value||!chapter.value||lastFinished===chapter.value.id||syncing.has(chapter.value.id)||unreadTail())return
   lastFinished=chapter.value.id
   void persist(true).catch(()=>{})
 }
@@ -738,7 +744,7 @@ function jump(p:Page,fraction=0,reading=true,second=false){
   void nextTick(align)
 }
 // 只记本次主动查阅前的可读页。翻页不覆盖返回点，跳到相邻话也不代表读完了原话。
-const returnPoint=ref<{position:Page;offset:number;horizontal:boolean;second:boolean;cross?:number}>()
+const returnPoint=ref<{review:boolean;position:Page;offset:number;horizontal:boolean;half?:Half;cross?:number}>()
 function displayedPage(el:HTMLElement){
   if(pageReady())return true
   // 缓存命中时原图可能先于 load 回调可见。只在查阅取点和退出时认实际画面，不扩大计时和读完条件。
@@ -750,14 +756,19 @@ function displayedPage(el:HTMLElement){
   const box=frame.getBoundingClientRect(),area=el.getBoundingClientRect()
   return box.width>0&&box.height>0&&box.left<area.right&&box.right>area.left&&box.top<area.bottom&&box.bottom>area.top
 }
-function lookup(p:Page,fraction=0,fromPanel=false,side?:Half){
+function lookup(p:Page,fraction=0,fromPanel=false,side?:Half,review=false){
   if(!canReadChapter(chapters[p.chapter])){notify(chapterNotice(chapters[p.chapter])||'该章节已不可用');return}
   syncPendingScroll()
   const el=viewport.value
   if(el&&displayedPage(el)&&(pageKey(p)!==pageKey(here.value)||fraction!==offset.value||isSecond(side)!==secondHalf.value)){
     const extent=horizontal.value?el.scrollHeight-el.clientHeight:el.scrollWidth-el.clientWidth
     const cross=extent>0?(horizontal.value?el.scrollTop:el.scrollLeft)/extent:undefined
-    returnPoint.value={position:{...here.value},offset:offset.value,horizontal:horizontal.value,second:secondHalf.value,cross}
+    returnPoint.value={review:reviewing.value,position:{...here.value},offset:offset.value,horizontal:horizontal.value,half:half.value,cross}
+  }
+  if(review&&!quiet.value){
+    if(!el||!displayedPage(el)){notify('请等当前页显示后再回看书签。');return}
+    void persist(false,true,el).catch(()=>{})
+    reviewing.value=true
   }
   if(fromPanel&&!pinned.value){
     left.value=''
@@ -766,13 +777,22 @@ function lookup(p:Page,fraction=0,fromPanel=false,side?:Half){
   jump(p,fraction,false,isSecond(side))
   reveal()
 }
+function continueHere(){
+  if(privateReading||!reviewing.value||stale.value||!pageReady())return
+  syncPendingScroll()
+  if(!pageReady()||crossing.value)return
+  reviewing.value=false
+  changed()
+  void persist(false,true).then(()=>{if(!savingError.value&&!reviewing.value)notify('已从此处续读',true)}).catch(()=>{})
+}
 function revisit(){
   const origin=returnPoint.value
   if(!origin)return
   syncPendingScroll()
   returnPoint.value=undefined
   if(!pinned.value)left.value=''
-  jump(origin.position,origin.horizontal===horizontal.value?origin.offset:0,false,origin.second)
+  jump(origin.position,origin.horizontal===horizontal.value?origin.offset:0,false,isSecond(origin.half))
+  reviewing.value=origin.review
   void nextTick(()=>{
     const el=viewport.value
     if(!el||pageKey(here.value)!==pageKey(origin.position))return
@@ -908,7 +928,7 @@ function narrowWindow(){
   if(singleDrawer()&&right.value)left.value=''
 }
 function keyboard(event:KeyboardEvent){
-  if(event.defaultPrevented||event.isComposing||event.keyCode===229||!chapter.value||exitDialog.value?.open||removeDialog.value?.open)return
+  if(event.defaultPrevented||event.isComposing||event.keyCode===229||curtainOpen.value||!chapter.value||exitDialog.value?.open||removeDialog.value?.open)return
   if(event.key==='Tab'){reveal();return}
   if(event.key==='F11'&&!event.altKey&&!event.metaKey&&!event.ctrlKey){
     event.preventDefault()
@@ -1010,7 +1030,7 @@ onBeforeUnmount(()=>{
 
 <template>
   <section ref="root" class="comic-reader" :class="{'cr-dark-hud':isDarkCanvas,'with-reel':showReel,'cr-open-book':mode==='spread'&&pages.length===2&&!prefs.gap&&effectiveFit==='contain'&&!prefs.rotation}" aria-label="漫画阅读器" :style="{'--cr-bg':prefs.bg}" @mousemove="track" @focusin="toolFocused" @focusout="keyboardTools=false">
-    <div v-if="!chapter" class="cr-unavailable">本漫画暂无可阅读的章节。<button @click="close">返回漫画空间</button></div>
+    <div v-if="!chapter" class="cr-unavailable">本漫画暂无可阅读的章节。<button :title="backLabel||'返回漫画空间'" @click="close">{{backLabel||'返回漫画空间'}}</button></div>
     <template v-else>
       <div ref="viewport" class="cr-viewport" role="region" aria-label="漫画画面" tabindex="-1" :style="{'--cr-vw':dimensions.width+'px','--cr-vh':dimensions.height+'px'}" :class="{'cr-horizontal':horizontal,'cr-reversed':reversed,'cr-reserved':reserved,'cr-pin-left':left,'cr-pin-right':right,'cr-pan':canPan}"
         @scroll.passive="onScroll" @wheel="wheel" @click="onViewportClick" @dblclick="onViewportDblClick"
@@ -1042,12 +1062,14 @@ onBeforeUnmount(()=>{
       <canvas ref="lens" width="432" height="432" class="cr-lens" hidden aria-hidden="true"/>
       <header class="cr-top" :class="{hidden:!shown}" data-tauri-drag-region @mouseenter="reveal" @mouseleave="controls&&reveal()">
         <div class="cr-nav" data-tauri-drag-region>
-          <button aria-label="返回漫画空间" title="返回漫画空间" @click="close"><ArrowLeft/><span>返回</span></button>
+          <button :aria-label="backLabel||'返回漫画空间'" :title="backLabel||'返回漫画空间'" @click="close"><ArrowLeft/><span>{{backLabel||'返回漫画空间'}}</span></button>
           <button v-if="returnPoint" class="cr-return" aria-label="返回原处" aria-keyshortcuts="Alt+ArrowLeft"
             :title="'返回 '+chapters[returnPoint.position.chapter].title+' · 第 '+(returnPoint.position.page+1)+' 页（Alt + ←）'" @click="revisit"><Undo2/><span>返回原处</span></button>
+          <span v-if="quiet" class="quiet-label" title="本次阅读不更新进度、时长与阅读记录">{{reviewing?'回顾':'无痕'}}</span>
+          <button v-if="reviewing&&!privateReading" class="review-continue" title="从当前画面开始更新阅读进度" :disabled="stale||!pageReady()||!!crossing" @click="continueHere">从此处续读</button>
+          <span v-if="toolbarFeedback&&status&&!quiet&&!savingError&&!crossing" class="reader-brief-feedback" role="status">{{status}}</span>
         </div>
-        <strong class="folio-title" :title="comic.title+' · '+chapter.title" data-tauri-drag-region>
-          <span v-if="quiet" class="quiet-label" title="本次阅读不更新进度、时长与阅读记录">{{review?'回顾':'无痕'}}</span>
+        <strong class="folio-title" v-reader-title="comic.title+' · '+chapter.title" data-tauri-drag-region>
           <span data-tauri-drag-region>{{comic.title}}</span>
           <small data-tauri-drag-region>{{chapter.missing?'离线副本 · ':chapter.revised?'本机旧版 · ':''}}{{chapter.title}}</small>
         </strong>
@@ -1111,19 +1133,21 @@ onBeforeUnmount(()=>{
         </template>
         <template v-else>
           <div class="cr-mark">
-            <strong>{{chapter.title}} · 第 {{here.page+1}} 页</strong>
+            <strong>{{chapter.title}} · {{comicPageCaption(here.page,half)}}</strong>
+            <small class="cr-muted" v-if="currentMark">每页保留一个书签。修改备注会保留原位置（{{comicPageCaption(currentMark.page,currentMark.half)}}）。</small>
             <textarea :key="pageKey(here)" v-model="note" :disabled="working" placeholder="添加书签备注（可选）" aria-label="书签备注" maxlength="500" rows="3"/>
-            <button :disabled="working" class="cr-save" @click="bookmark()">{{currentMark?'更新备注':'添加书签'}}</button>
+            <button :disabled="working||!!currentMark&&!drafts.has(pageKey(here))" class="cr-save" @click="bookmark()">{{currentMark?'更新备注':'添加书签'}}</button>
+            <button v-if="canMoveMark" :disabled="working" @click="bookmark(undefined,true)">{{drafts.has(pageKey(here))?'保存备注并移动书签至当前位置':'将书签移到当前位置'}}</button>
             <button v-if="drafts.has(pageKey(here))" :disabled="working" @click="drafts.delete(pageKey(here))">放弃本页草稿</button>
             <button v-else-if="drafts.size" @click="editDraft">返回未保存的备注（{{drafts.size}}）</button>
           </div>
           <div class="cr-list">
             <p v-if="!marks.length" class="cr-muted">暂时没有书签</p>
             <div v-for="m in marks" :key="m.id" class="cr-mark-row">
-              <button :disabled="!canReadPage(chapterFor(m.chapter_id),m.page)" @click="lookup({chapter:byId.get(m.chapter_id)??-1,page:m.page},m.offset,true,m.half)">
+              <button :disabled="!canReadPage(chapterFor(m.chapter_id),m.page)" title="回看书签，不改进度" @click="lookup({chapter:byId.get(m.chapter_id)??-1,page:m.page},m.offset,true,m.half,true)">
                 <img v-if="canReadPage(chapterFor(m.chapter_id),m.page)&&!unavailable.has(thumb(m.chapter_id,m.page))" loading="lazy" :src="thumb(m.chapter_id,m.page)" alt="" @error="unavailable.add(thumb(m.chapter_id,m.page))"/>
                 <ImageIcon v-else aria-label="暂无预览"/>
-                <span>{{chapterFor(m.chapter_id)?.title}} · 第 {{m.page+1}} 页<small v-if="chapterNotice(chapterFor(m.chapter_id))">{{chapterNotice(chapterFor(m.chapter_id))}}</small><small v-if="m.note">{{m.note}}</small></span>
+                <span>{{chapterFor(m.chapter_id)?.title}} · {{comicPageCaption(m.page,m.half)}}<small v-if="chapterNotice(chapterFor(m.chapter_id))">{{chapterNotice(chapterFor(m.chapter_id))}}</small><small v-if="m.note">{{m.note}}</small></span>
               </button>
               <button :disabled="working" aria-label="移除书签" @click="askRemove(m)"><Trash2/></button>
             </div>
@@ -1239,7 +1263,7 @@ onBeforeUnmount(()=>{
         </div>
         <div class="cr-defaults">
           <small>{{quiet?'仅本次生效':'本漫画自动保存'}}</small>
-          <button title="恢复初始阅读设置" @click="Object.assign(prefs,readerDefaults)">恢复默认</button>
+          <button title="恢复初始阅读设置" @click="Object.assign(prefs,defaults)">恢复默认</button>
           <button :disabled="working" class="cr-save" @click="asDefault">设为全局默认</button>
         </div>
       </aside>
@@ -1311,7 +1335,7 @@ onBeforeUnmount(()=>{
         <button v-if="crossError" @click="retryCross">重试</button>
         <button @click="crossing=undefined">取消</button>
       </div>
-      <div v-else-if="status" class="cr-status" role="status">{{status}}</div>
+      <div v-else-if="status&&!toolbarFeedback" class="cr-status" role="status">{{status}}</div>
     </template>
   </section>
 </template>
@@ -1338,7 +1362,7 @@ onBeforeUnmount(()=>{
 .comic-reader button:hover:not(:disabled){background:var(--hover)}
 .comic-reader button[aria-pressed=true]{color:var(--selected-ink);background:var(--cr-selected)}
 .comic-reader button[aria-pressed=true]:not(:disabled):hover{background:color-mix(in srgb,var(--cr-selected) 86%,var(--cr-accent));color:var(--selected-ink)}
-.comic-reader button:disabled{cursor:default;opacity:.45}
+.comic-reader button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .comic-reader button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 .comic-reader button svg,.cr-placeholder svg{width:16px;height:16px;flex:none;stroke-width:1.7}
 .comic-reader input[type=range],.comic-reader input[type=checkbox]{accent-color:var(--cr-accent)}
@@ -1389,7 +1413,12 @@ onBeforeUnmount(()=>{
 .cr-nav{padding-right:clamp(5px,1vw,16px);border-right:1px solid color-mix(in srgb,var(--muted) 22%,transparent)}
 .cr-actions,.cr-view-options{justify-content:flex-end}
 .cr-top button{flex:none}
-.cr-top button.cr-return{color:var(--cr-accent)}
+.cr-top button.cr-return,.cr-top button.review-continue{color:var(--cr-accent)}
+.cr-top button.review-continue{
+  background:color-mix(in srgb,var(--cr-accent) 9%,transparent);
+  border:1px solid color-mix(in srgb,var(--cr-accent) 24%,transparent);
+  font-weight:550;white-space:nowrap
+}
 .cr-top .cr-drafts{font:600 12px/1.25 var(--font-ui);color:var(--selected-ink);font-variant-numeric:tabular-nums}
 .cr-top .folio-title{
   min-width:0;display:flex;align-items:baseline;justify-content:flex-start;gap:0;
@@ -1400,7 +1429,7 @@ onBeforeUnmount(()=>{
 .cr-top strong small::before{content:'·';margin-inline:7px;color:var(--muted)}
 .cr-top .folio-title{font:450 calc(21px * var(--font-scale,1))/1.5 var(--font-ui)}
 .cr-top strong small{font:400 .67em/1.5 var(--font-ui);color:var(--muted)}
-.cr-nav>button:first-child span{display:none}
+.cr-nav>button:first-child span{white-space:nowrap}
 .cr-nav>button:first-child svg{height:24px;width:24px;stroke-width:1.35}
 .cr-quick-modes{background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:4px}
 .cr-dark-hud .cr-quick-modes{background:#252c35}
@@ -1604,7 +1633,7 @@ onBeforeUnmount(()=>{
   .cr-pagination button span{display:none}
 }
 @media(max-width:830px){
-  .cr-top button span,.cr-current span{display:none}
+  .cr-actions button span,.cr-current span{display:none}
   .cr-top,.cr-bottom{gap:4px;padding-inline:6px}
   .cr-bottom{grid-template-columns:auto minmax(0,1fr) auto}
   .cr-bottom button{padding-inline:4px}

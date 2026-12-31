@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
-import {Activity,ArrowDown,ArrowDownUp,ArrowLeft,ArrowUp,ArrowRight,ArrowUpRight,BookOpen,Check,ChevronDown,Cloud,Compass,Copy,Download,FolderPlus,Globe2,Grid2X2,Heart,LibraryBig,List,PanelsTopLeft,PenLine,Pin,Plus,RefreshCw,Search,Settings2,SlidersHorizontal,Stethoscope,TableProperties,Upload,X} from 'lucide-vue-next'
-import {api} from '../api'
+import {Activity,ArrowDown,ArrowDownUp,ArrowLeft,ArrowUp,ArrowRight,ArrowUpRight,BookOpen,Check,ChevronDown,Cloud,Compass,Copy,Download,FolderPlus,Globe2,Grid2X2,Heart,LibraryBig,List,PanelsTopLeft,PenLine,Pin,Plus,RefreshCw,Settings2,SlidersHorizontal,Stethoscope,TableProperties,Upload,X} from 'lucide-vue-next'
+import SourceSearch from './SourceSearch.vue'
+import {api,ApiError} from '../api'
 import {supportsComicUpdates} from '../comic_pages'
 import {flushPreferences} from '../preferences_sync'
 import {canShow,privacy,ratingNames,showRestricted,updatePrivacy,type Family,type Rating} from '../privacy'
 import {dateLabel,kindNames,friendlyError,sourceBase,type NetworkBook,type Source} from '../online'
-import {accessName,center,centerError,centerLoading,changeSources,downloadJSON,entryMap,familyName,getGroup,groups,hasUpdates,health,joinGroup,loadCenter,markSource,memberships,moveSource,newGroup,offline,saveCenter,testSource,visibleEntries,type CenterEntry,type CenterFilter,type CenterSection,type DiscoverEntry,type Entry,type Group} from '../source_center'
+import {accessName,center,centerError,centerLoading,changeSources,downloadJSON,diagnosticAction,entryMap,familyName,getGroup,groups,hasUpdates,health,joinGroup,loadCenter,markSource,memberships,moveSource,newGroup,offline,saveCenter,testSource,visibleEntries,type CenterEntry,type CenterFilter,type CenterSection,type DiscoverEntry,type Entry,type Group} from '../source_center'
 import {openPlatform,openExternal,homeUrl,addPlatform,setSiteAccess} from '../platforms'
 import SourceEmblem from './SourceEmblem.vue'
 import GroupEditor from './GroupEditor.vue'
@@ -23,7 +24,11 @@ const emit=defineEmits<{back:[];discover:[entry:DiscoverEntry];settings:[]}>()
 const sections:Record<CenterSection,string>={browse:'浏览来源',enabled:'已启用',groups:'我的组合',feeds:'来源订阅',health:'来源检测',custom:'自定义'}
 const types:Record<CenterFilter,string>={all:'全部',novel:'小说',comic:'漫画',official:'官方平台',open:'开放文库',server:'私人书库'}
 const section=ref<CenterSection>(props.entry?.section||'browse'),category=ref<CenterFilter>(props.entry?.filter||'all')
-const query=ref(''),page=ref(1),filters=ref(false),ordering=ref('priority')
+const prior=props.entry?.place
+const query=ref(prior?.query??''),page=ref(prior?.page??1),filters=ref(prior?.filters??false),ordering=ref(prior?.ordering??'priority')
+const chosen=ref(prior?.anchor??''),expanded=ref(prior?.expanded??'')
+const groupPanel=ref<InstanceType<typeof SourceGroups>>(),sourceSettings=ref<HTMLButtonElement>()
+const groupStart=ref(prior?.groups),feedStart=ref(prior?.feed)
 const testWord=ref(''),checked=ref<string[]>([]),busy=ref(false),message=ref(''),error=ref('')
 const work=ref<HTMLElement>(),top=ref<HTMLElement>(),detailBox=ref<HTMLDialogElement>(),confirm=ref<HTMLDialogElement>()
 const selected=ref(''),groupEditor=ref<Group>(),importer=ref<Family>(),ruleImport=ref<InstanceType<typeof RuleImport>>()
@@ -31,8 +36,8 @@ const feedPanel=ref<InstanceType<typeof SourceFeeds>>(),editor=ref<InstanceType<
 const picker=ref<HTMLDialogElement>(),joinBox=ref<HTMLDialogElement>(),joining=ref<string[]>([]),newName=ref(''),targetGroup=ref('')
 const siteBox=ref<HTMLDialogElement>(),platformName=ref(''),domain=ref(''),platformFamily=ref<Family>('novel')
 const checkedSet=computed(()=>new Set(checked.value))
-const empty=()=>({language:'',genre:'',access:'',state:'',origin:'',ability:'',rating:'',group:'',health:''})
-const filter=ref({...empty(),group:props.entry?.group||''})
+const empty=()=>({language:'',genre:'',access:'',state:'',origin:'',ability:'',rating:'',group:'',health:'',action:''})
+const filter=ref({...empty(),group:props.entry?.group||'',...prior?.conditions})
 const option=(items:(string|undefined)[])=>[...new Set(items.filter((x):x is string=>!!x))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
 const languageOptions=computed(()=>option(visibleEntries.value.map(s=>s.language)))
 const genreOptions=computed(()=>option(visibleEntries.value.flatMap(s=>s.genres||[])))
@@ -43,13 +48,13 @@ const isOpen=(s:Entry)=>!s.platform&&s.builtin&&s.access!=='server'
 const people=computed(()=>visibleEntries.value.filter(s=>s.enabled))
 const selectedItem=computed(()=>visibleEntries.value.find(s=>s.key===selected.value))
 const selectedRows=computed(()=>visibleEntries.value.filter(s=>checkedSet.value.has(s.key)))
-const reversed=ref(false)
+const reversed=ref(prior?.reversed??false)
 const headers={name:'来源名称',language:'语言',family:'类型',access:'访问方式',tested:'最近检测状态'}
 const orderBy={priority:'我的顺序',name:'名称',language:'语言',family:'类型',access:'访问方式',used:'最近使用',added:'最近加入',tested:'最近检测',available:'可用状态'}
 const views={grid:{name:'宫格',icon:Grid2X2},list:{name:'列表',icon:List},manage:{name:'批量管理',icon:TableProperties}}
-const runs=ref(new Map<string,{phase:string;ms?:number;error?:string}>())
+const runs=ref(new Map<string,{phase:string;ms?:number;error?:string;code?:number}>())
 const phases={all:'全部',running:'检测中',pending:'待复核',ready:'已核对',failed:'异常'}
-const phase=ref<keyof typeof phases>('all')
+const phase=ref<keyof typeof phases>(prior?.phase??'all')
 function classify(item:Entry){
   const run=runs.value.get(item.key)
   if(run?.phase==='检测中')return 'running'
@@ -59,11 +64,14 @@ function classify(item:Entry){
   if(item.platform&&result.state!=='page'||result.level==='connected'&&!item.platform)return 'pending'
   return 'ready'
 }
+const actionFor=(s:Entry)=>diagnosticAction(s,runs.value.get(s.key)?.error)
+const actionOptions=computed(()=>option([...visibleEntries.value.filter(s=>classify(s)==='failed').map(actionFor),filter.value.action]))
 const results=computed(()=>{
   const f=filter.value,word=query.value.trim().toLocaleLowerCase()
   const list=visibleEntries.value.filter(s=>{
     if(section.value==='enabled'&&!s.enabled||section.value==='health'&&s.platform&&category.value!=='official'||section.value==='custom'&&s.builtin)return false
     if(section.value==='health'&&phase.value!=='all'&&classify(s)!==phase.value)return false
+    if(f.action&&(classify(s)!=='failed'||actionFor(s)!==f.action))return false
     const kind=category.value
     if(kind==='official'&&!s.platform||kind==='server'&&s.access!=='server'||kind==='open'&&!isOpen(s))return false
     if((kind==='novel'||kind==='comic')&&s.family!==kind)return false
@@ -71,7 +79,7 @@ const results=computed(()=>{
     if(f.language&&f.language!==s.language||f.genre&&!s.genres?.includes(f.genre)||f.access&&f.access!==s.access)return false
     if(f.rating&&s.rating!==f.rating||f.health&&health(s)!==f.health||selectedGroup.value&&!selectedGroup.value.has(s.key))return false
     if(f.origin==='builtin'&&!s.builtin||f.origin==='import'&&(s.builtin||s.feed)||f.origin==='feed'&&!s.feed)return false
-    if(f.state==='on'&&!s.enabled||f.state==='off'&&s.enabled||f.state==='favorite'&&!s.favorite||f.state==='error'&&!s.test?.error)return false
+    if(f.state==='on'&&!s.enabled||f.state==='off'&&s.enabled||f.state==='favorite'&&!s.favorite||f.state==='error'&&classify(s)!=='failed')return false
     if(['search','catalog','fixed'].includes(f.ability)&&(s.platform||f.ability!==s.discovery)||f.ability==='offline'&&!offline(s)||f.ability==='update'&&!hasUpdates(s)||f.ability==='paged'&&!s.paged)return false
     return true
   })
@@ -121,14 +129,28 @@ function summary(s:Entry){
 }
 const sortLabel=(s:Entry)=>s.test?.checked?dateLabel(s.test.checked):''
 function switchTo(id:CenterSection,kind:CenterFilter='all',group=''){
+  groupStart.value=feedStart.value=undefined
+  chosen.value=expanded.value=''
   section.value=id;category.value=kind;query.value='';phase.value='all'
   filter.value={...empty(),group};filters.value=!!group;message.value=error.value=''
   checked.value=[];page.value=1;work.value?.scrollTo(0,0)
 }
 function turn(n:number){page.value=n;work.value?.scrollTo(0,0)}
-function clear(){phase.value='all';category.value='all';filter.value=empty();query.value='';ordering.value='priority'}
+function clear(){phase.value='all';category.value='all';filter.value=empty();query.value=''}
+const inResults=computed(()=>results.value.filter(r=>checkedSet.value.has(r.key)))
+const hiddenCount=computed(()=>selectedRows.value.length-inResults.value.length)
+function toggleResults(){
+  const next=new Set(checked.value),remove=allChecked.value
+  for(const row of results.value)if(remove)next.delete(row.key);else next.add(row.key)
+  checked.value=[...next]
+  selectionFrom=''
+}
+watch(visibleEntries,entries=>{
+  const keys=new Set(entries.map(s=>s.key))
+  if(checked.value.some(k=>!keys.has(k)))checked.value=checked.value.filter(k=>keys.has(k))
+})
 let selectionFrom=''
-watch([filter,category,query,phase],()=>{turn(1);checked.value=[]},{deep:true})
+watch([filter,category,query,phase],()=>{turn(1);selectionFrom=''},{deep:true})
 watch(checked,keys=>{if(!keys.length)selectionFrom=''})
 watch(ordering,()=>{reversed.value=false;turn(1);selectionFrom=''},{flush:'sync'})
 function sortColumn(key:keyof typeof headers){
@@ -189,10 +211,31 @@ function join(){
     checked.value=[];joinBox.value?.close();leaveDetails()
   }catch(e){error.value=friendlyError(e)}
 }
+// 异步保存会临时禁用按钮，浏览器可能先清空焦点，再打开确认框。
+let changeOrigin:HTMLElement|null=null
+function restoreChangeFocus(){
+  const from=changeOrigin
+  changeOrigin=null
+  const detail=detailBox.value
+  if(detail?.open&&!selectedItem.value)leaveDetails()
+  if(!top.value?.isConnected||document.activeElement!==document.body&&document.activeElement!==detail)return
+  if(from?.isConnected&&!from.matches(':disabled'))from.focus()
+  if(document.activeElement===document.body||document.activeElement===detail){
+    const fallback=detail?.open?detail.querySelector('button:not(:disabled)'):top.value.querySelector('input,button[aria-current=true]')
+    if(fallback instanceof HTMLElement)fallback.focus()
+  }
+}
+async function confirmChange(){
+  if(busy.value)return
+  await run(applyChange)
+  await nextTick()
+  if(confirm.value?.open)confirm.value.querySelector<HTMLElement>('[role=alert]')?.focus()
+}
 const operation=ref<'enable'|'disable'|'permit'|'revoke'>('enable')
 const planned=ref<Entry[]>([]),affected=ref<string[]>([]),related=ref<string[]>([]),excluded=ref(0)
 async function reviewChange(items:Entry[],op:typeof operation.value,batch=false){
   if(blocked.value)return
+  changeOrigin=document.activeElement instanceof HTMLElement?document.activeElement:null
   await run(async()=>{
     const targets=items.filter(item=>op==='enable'?!item.enabled&&(!batch||item.rating!=='adult'):op==='disable'?item.enabled:true)
     if(!targets.length)throw Error('没有符合条件的成员。成人向来源请单独确认。')
@@ -211,6 +254,9 @@ async function reviewChange(items:Entry[],op:typeof operation.value,batch=false)
     if(op==='enable'&&!batch&&targets[0].rating!=='adult')await applyChange()
     else confirm.value?.showModal()
   })
+  await nextTick()
+  if(confirm.value?.open)confirm.value.querySelector<HTMLButtonElement>('button[autofocus]')?.focus()
+  else restoreChangeFocus()
 }
 async function applyChange(){
   const op=operation.value,list=planned.value
@@ -294,7 +340,7 @@ async function test(){
   const stop=new AbortController()
   cancellation=stop
   testTotal.value=jobs.length;testCount.value=0;testing.value=true
-  let passed=0,official=0,identified=0,privateNote=''
+  let passed=0,official=0,identified=0,failed=0,privateNote=''
   try{await flushPreferences()}catch(e){
     error.value=friendlyError(e)
     testing.value=false;cancellation=undefined
@@ -305,22 +351,28 @@ async function test(){
     while(jobs.length&&!stop.signal.aborted){
       const item=jobs.shift()!
       const started=performance.now()
-      let issue=''
+      let issue='',code:number|undefined
       runs.value.set(item.key,{phase:'检测中'})
       try{
         const result=await testSource(item,testWord.value.trim(),stop.signal,props.generation)
+        if(stop.signal.aborted)break
+        if(result.error||result.level==='failed')failed++
         if(item.platform){
-          official++
           if(result.state==='page')identified++
           if(item.rating==='adult')privateNote=(result.sample||result.error)+'。'
         }
         if(result.level==='readable'&&!result.error)passed++
       }catch(e){
-        if(!stop.signal.aborted)issue=error.value=friendlyError(e)
+        if(stop.signal.aborted)break
+        failed++
+        issue=friendlyError(e)
+        if(e instanceof ApiError)code=e.status??undefined
+        if(item.rating==='adult')privateNote='该来源未完成检测，请稍后重试。'
       }
       if(stop.signal.aborted)break
+      if(item.platform)official++
       if(item.rating==='adult')runs.value.delete(item.key)
-      else runs.value.set(item.key,{phase:'',ms:Math.round(performance.now()-started),error:issue})
+      else runs.value.set(item.key,{phase:'',ms:Math.round(performance.now()-started),error:issue,code})
       testCount.value++
       if(jobs.length)await new Promise<void>(resolve=>setTimeout(resolve,350))
     }
@@ -328,9 +380,10 @@ async function test(){
   await Promise.all(Array.from({length:Math.min(2,jobs.length)},runJob))
   if(cancellation!==stop)return
   for(const [key,result] of runs.value)if(result.phase)runs.value.delete(key)
-  if(phase.value!=='all')checked.value=[]
+  selectionFrom=''
   testing.value=false
   message.value=(stop.signal.aborted?'已停止后续检测。':'检测结束。')+'已完成 '+testCount.value+' 项。'+
+    (failed?failed+' 项异常，请在来源检测中查看详情。':'')+
     (testCount.value>official?passed+' 个来源取得正文或图片。':'')+
     (official&&!privateNote?'已核对 '+identified+' / '+official+' 个官网入口。':'')+privateNote
   cancellation=undefined
@@ -343,14 +396,35 @@ function requestSourceLeave(next:()=>void){
   if(editor.value)editor.value.requestSourceLeave(next)
   else next()
 }
+function sourcePlace():CenterEntry{
+  const active=section.value==='health'?expanded.value:chosen.value
+  const anchor=shown.value.find(s=>s.key===active)?.key??shown.value[0]?.key??''
+  return {section:section.value,filter:category.value,place:{
+    query:query.value,page:page.value,top:work.value?.scrollTop??0,ordering:ordering.value,reversed:reversed.value,
+    filters:filters.value,conditions:{...filter.value},phase:phase.value==='running'?'all':phase.value,
+    checked:[...checked.value],anchor,expanded:expanded.value,fromSettings:document.activeElement===sourceSettings.value,
+    groups:groupPanel.value?.place(),feed:feedPanel.value?.place()
+  }}
+}
 onMounted(async()=>{
-  if(props.entry?.id){
+  if(prior){
+    if(!noCatalog.value){
+      const visible=new Set(visibleEntries.value.map(s=>s.key))
+      if(listMode.value==='manage'||section.value==='health')checked.value=prior.checked.filter(k=>visible.has(k))
+      const at=results.value.findIndex(s=>s.key===prior.anchor)
+      page.value=at>=0?Math.floor(at/center.value.size)+1:Math.min(prior.page,Math.max(1,Math.ceil(results.value.length/center.value.size)))
+      if((prior.anchor&&at<0)||checked.value.length!==prior.checked.length)message.value='来源列表有变化，已保留仍可见的选择。'
+    }
+    await nextTick()
+    work.value?.scrollTo(0,prior.top)
+    if(prior.fromSettings&&document.activeElement===document.body)sourceSettings.value?.focus({preventScroll:true})
+  }else if(props.entry?.id){
     const entry=visibleEntries.value.find(s=>s.key===props.entry?.id)
     if(entry){await nextTick();inspect(entry)}
   }
 })
 onBeforeUnmount(()=>{cancellation?.abort();cancellation=undefined})
-defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来源设置正在保存。')}})
+defineExpose({sourcePlace,requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来源设置正在保存。')}})
 </script>
 <template>
   <RuleImport v-if="importer" ref="ruleImport" :generation="generation" :comic="importer==='comic'" @back="imported"/>
@@ -360,8 +434,9 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
         <button class="compact center-back" aria-label="返回上一页" title="返回上一页　Alt + ←" @click="emit('back')"><ArrowLeft/></button>
         <h1 class="harbor-primary">来源中心<span v-if="listMode==='list'&&!noCatalog&&section!=='health'"> · 可用性与范围</span></h1>
         <div class="center-tools">
-          <div v-if="section!=='feeds'" class="field-search"><Search/><input type="search" v-model="query" :placeholder="section==='groups'?'搜索组合':'搜索名称、域名或题材'" aria-label="搜索来源"></div>
-          <button class="compact" aria-label="内容与隐私设置" title="内容与隐私设置" @click="emit('settings')"><Settings2/></button>
+          <SourceSearch v-if="section!=='feeds'" v-model="query" :label="section==='groups'?'搜索组合':'搜索来源'"
+            :hint="section==='groups'?'搜索组合':'名称、域名或题材'"/>
+          <button ref="sourceSettings" class="compact" aria-label="来源与网络设置" title="来源与网络设置" @click="emit('settings')"><Settings2/></button>
           <button :class="{primary:!noCatalog}" :disabled="blocked" @click="picker?.showModal()"><Plus/>添加来源</button>
         </div>
       </header>
@@ -393,25 +468,29 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
           <select aria-label="分级" v-model="filter.rating"><option value="">内容分级</option><template v-for="(v,k) in ratingNames" :key="k"><option v-if="k!=='adult'||showRestricted" :value="k">{{v}}</option></template></select>
           <select aria-label="所属组合" v-model="filter.group"><option value="">全部组合</option><option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option></select>
           <select aria-label="检测状态" v-model="filter.health"><option value="">检测状态</option><option v-for="v in healthOptions" :key="v">{{v}}</option></select>
-          <button class="link" @click="clear">重置筛选</button>
+          <select v-if="section==='health'&&actionOptions.length" v-model="filter.action" aria-label="异常处理建议"><option value="">全部处理建议</option><option v-for="v in actionOptions" :key="v">{{v}}</option></select>
+          <button class="link" @click="filter=empty()" title="保留关键词、类型、检测进度、排序和选择">重置筛选</button>
         </div>
+        <p role="status" v-if="hiddenCount">批量操作已暂停。请先排除筛选外的选择，或清除全部条件后核对。</p>
         <div class="catalog-summary" :class="{batching:checked.length}">
           <label v-if="listMode==='manage'||section==='health'">
-            <input type="checkbox" aria-label="全选筛选结果" :checked="allChecked" :indeterminate="!!checked.length&&!allChecked" :disabled="!results.length" @change="checked=allChecked?[]:results.map(s=>s.key)">
+            <input type="checkbox" aria-label="全选筛选结果" :checked="allChecked" :indeterminate="!!inResults.length&&!allChecked" :disabled="!results.length" @change="toggleResults">
             {{checked.length?'已选 '+checked.length+' 个来源':'全选结果'}}
           </label>
           <span v-if="!checked.length">{{catalogTotals}}</span>
           <small v-if="listMode==='manage'&&!checked.length" class="shift-hint">按住 Shift 可连续选择</small>
           <template v-if="checked.length">
-            <button class="link" :disabled="blocked" @click="reviewChange(selectedRows,'enable',true)">启用</button>
-            <button class="link" :disabled="blocked" @click="reviewChange(selectedRows,'disable',true)">全局停用</button>
-            <button class="link" :disabled="blocked" @click="askJoin(checked)">加入组合</button>
-            <button class="link" :disabled="blocked||privacy.localOnly" @click="planTest(selectedRows)">检测所选</button>
+            <small role="status">本页已选 {{pageSelection}} · 结果 {{results.length}} 个 · 已选 {{selectedRows.length}} 个</small>
+            <button v-if="hiddenCount" class="link" @click="checked=inResults.map(s=>s.key)">排除筛选外 {{hiddenCount}} 个</button>
+            <button class="link" :disabled="blocked||!!hiddenCount" @click="reviewChange(selectedRows,'enable',true)">启用</button>
+            <button class="link" :disabled="blocked||!!hiddenCount" @click="reviewChange(selectedRows,'disable',true)">全局停用</button>
+            <button class="link" :disabled="blocked||!!hiddenCount" @click="askJoin(checked)">加入组合</button>
+            <button class="link" :disabled="blocked||privacy.localOnly||!!hiddenCount" @click="planTest(selectedRows)">检测所选</button>
             <button class="link" @click="checked=[]">取消选择</button>
           </template>
           <button v-else-if="section==='health'" class="link" :disabled="blocked||privacy.localOnly||!results.length" @click="planTest(results)">检测当前范围</button>
           <button v-if="retryable.length&&!checked.length" class="link" :disabled="blocked||privacy.localOnly" @click="planTest(retryable)">重试异常 {{retryable.length}}</button>
-          <button class="link reset" v-if="activeFilters||query" @click="clear">清除条件</button>
+          <button class="link reset" v-if="activeFilters||query||phase!=='all'||category!=='all'" @click="clear">清除全部条件</button>
           <div class="type-options health-phases" v-if="section==='health'" role="group" aria-label="检测进度筛选">
             <button v-for="(text,key) in phases" :key="key" :aria-pressed="phase===key" @click="phase=key">{{text}}</button>
           </div>
@@ -420,17 +499,17 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
       <div class="center-status" role="status" v-if="testing||message||error||centerError||privacy.localOnly">
         <template v-if="testing"><Activity/>检测中 {{testCount}} / {{testTotal}}<progress :value="testCount" :max="testTotal" aria-label="检测进度"/><button class="link" @click="cancellation?.abort()">停止检测</button></template>
         <template v-else-if="centerError"><span class="harbor-error">{{centerError}}</span><button class="link" @click="loadCenter">重新读取</button></template>
-        <template v-else-if="error||message"><span :class="{'harbor-error':error}">{{error||message}}</span><button class="compact" aria-label="关闭消息" @click="clearNote"><X/></button></template>
+        <template v-else-if="error||message"><span class="source-feedback" :class="{'harbor-error':error}">{{error||message}}</span><button class="compact" aria-label="关闭消息" @click="clearNote"><X/></button></template>
         <template v-else>仅本地阅读已开启，在线访问已暂停。<button class="link" @click="emit('settings')">调整</button></template>
       </div>
     </div>
     <div ref="work" class="center-scroll">
       <div class="center-inner">
-        <SourceGroups v-if="section==='groups'" :query="query" :busy="blocked" @edit="editGroup" @show="g=>switchTo('browse','all',g.id)"
+        <SourceGroups ref="groupPanel" :initial="groupStart" v-if="section==='groups'" :query="query" :busy="blocked" @edit="editGroup" @show="g=>switchTo('browse','all',g.id)"
           @top="work?.scrollTo(0,0)" @pick="switchTo('browse');applyView('manage')"
           @test="planTest" @message="message=$event" @disable="reviewChange($event,'disable',true)" @discover="emit('discover',$event)"/>
-        <SourceFeeds v-else-if="section==='feeds'" ref="feedPanel" :generation="generation"/>
-        <SourceHealth v-else-if="section==='health'&&shown.length" :shown="shown" :selected="checkedSet" :locked="blocked" :runs="runs"
+        <SourceFeeds :initial="feedStart" v-else-if="section==='feeds'" ref="feedPanel" :generation="generation"/>
+        <SourceHealth v-model:expanded="expanded" v-else-if="section==='health'&&shown.length" :shown="shown" :selected="checkedSet" :locked="blocked" :runs="runs"
           @toggle="toggle" @inspect="inspect" @test="planTest([$event])"/>
         <div v-else-if="!shown.length" class="harbor-empty">
           <LibraryBig/><h2>{{centerLoading?'正在读取来源':section==='enabled'?'还没有匹配的已启用来源':'没有符合条件的来源'}}</h2>
@@ -439,7 +518,7 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
           <button v-else-if="section==='health'&&phase!=='all'" @click="phase='all'">查看所有状态</button>
           <button v-else @click="switchTo('browse')">浏览全部</button>
         </div>
-        <SourceRegister v-else-if="listMode==='list'" :shown="shown" :locked="blocked" :runs="runs"
+        <SourceRegister v-model:chosen="chosen" v-else-if="listMode==='list'" :shown="shown" :locked="blocked" :runs="runs"
           @inspect="inspect" @test="planTest([$event])" @toggle="change" @browse="browse"/>
         <div v-else class="source-items" :class="'source-'+listMode">
           <div v-if="listMode==='manage'" class="manage-header">
@@ -557,11 +636,11 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
             <button v-if="!selectedItem.builtin&&!selectedItem.platform&&selectedItem.kind!=='legado'" @click="editSite(selectedItem)"><PenLine/>编辑</button>
             <button v-if="!selectedItem.builtin&&selectedItem.kind==='legado'" @click="beginImport(selectedItem.family)">导入更新</button>
           </div>
-          <p v-if="error||message" :class="{'harbor-error':error}" role="status">{{error||message}}</p>
         </div>
+        <p v-if="error||message" class="plate-status" :class="{'harbor-error':error}" role="status">{{error||message}}</p>
       </section>
     </dialog>
-    <dialog ref="confirm" class="ui" aria-label="确认来源变更">
+    <dialog ref="confirm" class="ui source-change" aria-label="确认来源变更" :aria-busy="busy" @cancel="busy&&$event.preventDefault()" @close="restoreChangeFocus">
       <section class="sheet">
         <header class="sheet-top"><h2>{{({enable:'启用来源',disable:'全局停用来源',permit:'确认离线许可',revoke:'撤回离线许可'})[operation]}}</h2></header>
         <div class="sheet-body">
@@ -575,9 +654,9 @@ defineExpose({requestSourceLeave,flush:async()=>{if(busy.value)throw Error('来�
           <p v-else-if="operation==='permit'">仅在你已取得原站许可时允许保存。规则、账号或访问范围变化时需要重新确认。</p>
           <p v-else-if="planned.some(s=>s.rating==='adult')">本次只启用已选中的成人向来源。请确认你符合原站与所在地的年龄及访问要求。普通页面仍按分级偏好过滤。</p>
           <p v-else>启用后，来源可在你选定的范围内参与发现、检索与追更。官网需要手动打开。</p>
-          <p v-if="error" role="alert" class="harbor-error">{{error}}</p>
+          <p v-if="error" tabindex="-1" role="alert" class="harbor-error">{{error}}</p>
         </div>
-        <footer class="sheet-actions"><button autofocus :disabled="busy" @click="confirm?.close()">取消</button><button class="primary" :disabled="busy" @click="run(applyChange)">{{({enable:'确认启用',disable:'确认停用',permit:'我已获准，允许离线',revoke:'确认撤回'})[operation]}}</button></footer>
+        <footer class="sheet-actions"><button autofocus :disabled="busy" @click="confirm?.close()">取消</button><button class="primary" :disabled="busy" @click="confirmChange">{{({enable:'确认启用',disable:'确认停用',permit:'我已获准，允许离线',revoke:'确认撤回'})[operation]}}</button></footer>
       </section>
     </dialog>
     <dialog ref="testBox" class="ui" aria-label="检测来源">

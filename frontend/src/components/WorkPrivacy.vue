@@ -38,7 +38,7 @@ onBeforeUnmount(()=>box.value?.close())
         <label>隐藏封面<input type="checkbox" role="switch" v-model="form.hideCover"></label>
         <label>从最近和首页隐藏<input type="checkbox" role="switch" v-model="form.hideRecent"></label>
         <label>在公开列表隐藏标题和作品<input type="checkbox" role="switch" v-model="form.hideTitle"></label>
-        <p v-if="form.rating==='adult'&&!privacy.showAdult">保存后此书将隐藏。在「设置 · 内容与隐私」允许显示成人向内容后，可以在私密书架找到它。</p>
+        <p v-if="form.rating==='adult'&&!privacy.showAdult">保存后此书将隐藏。在「设置 → 隐私与记录」开启「显示成人向来源」后，可以在私密书架找到它。</p>
         <p v-else>私密作品仅在主动打开私密书架时显示。设置只改变光猫中的可见范围，原始文件、下载和阅读进度保留，备份仍包含这些数据。</p>
         <p v-if="error" role="alert" class="harbor-error">{{error}}</p>
       </div>

@@ -15,6 +15,38 @@
   background: var(--chosen) !important;
 }
 .book-reader .book-quick-nav { margin-inline-start: auto; }
+/* 退出本书与退回查阅前的位置是两个动作，优先保留退出去向。 */
+.book-immersive .book-reader-identity>.book-tool:first-child { flex:none; white-space:nowrap; }
+.book-reader.notes-quiet .book-note-mode {
+  white-space:nowrap; color:var(--reader-calm); font-size:calc(13px * var(--font-scale,1));
+}
+.book-reader .book-reader-toolbar .book-tool.review-continue {
+  flex:none; gap:0; white-space:nowrap; margin-inline:4px;
+  font-size:calc(13px * var(--font-scale,1)); font-weight:550;
+  color:var(--ui-accent); background:color-mix(in srgb,var(--ui-accent) 9%,transparent);
+  border:1px solid color-mix(in srgb,var(--ui-accent) 24%,transparent);
+}
+.book-reader .book-reader-toolbar .review-continue:disabled { opacity:.6; }
+@media(max-width:1210px){
+  .book-immersive.compact-reading-tools .book-reader-toolbar .book-window-tools>button>span,
+  .book-immersive.compact-reading-tools .book-margin-tools :is(.book-margin-format,.book-margin-more,.guide-control) span {display:none}
+}
+@media(max-width:1120px){
+  .book-immersive.compact-reading-tools .book-reader-toolbar .book-travel button span {display:none}
+}
+@media(max-width:1010px){
+  .book-immersive.compact-reading-tools .book-reader-toolbar .book-quick-nav .book-tool>span,
+  .book-immersive.compact-reading-tools .book-margin-tools button span {display:none}
+}
+@container reading-title (max-width: 555px){
+  .book-immersive .review-continue~.book-toolbar-chapter {display:none}
+}
+@container reading-title (max-width:386px){
+  .book-immersive .review-continue~strong.book-toolbar-title {display:none}
+}
+@container reading-title (max-width:340px){
+  .book-immersive .review-continue>span {display:none}
+}
 .book-reader-main:has(> .book-pdf-host) > :is(.book-reader-left,.book-reader-assistant) {
   position: absolute;
   inset-block: 0;
@@ -232,7 +264,7 @@
 .book-result-list .search-limit {display:block;padding:2px 6px 8px;color:var(--ui-muted);font-size:12px;line-height:1.6}
 .book-search-pager > span { margin-right:auto; white-space:nowrap; }
 .book-reader .book-search-pager > button,.book-reader .book-reader-left .book-note-entry > button:not(:first-child) {
-  display:inline-flex; align-items:center; justify-content:center; min-width:26px; min-height:30px; padding:4px;
+  display:inline-flex; align-items:center; justify-content:center; min-width:32px; min-height:32px; padding:4px; white-space:nowrap;
   border:0; border-radius:5px; box-shadow:none; background:transparent; color:var(--ui-accent); font-size:12px;
 }
 .book-reader .book-search-pager > button:hover:not(:disabled),.book-reader .book-reader-left .book-side-entry:hover {
@@ -359,7 +391,7 @@
 .book-reader .journey-tabs button[aria-pressed=true],.book-reader .journey-actions button:enabled:hover{color:var(--ui-accent);background:var(--ui-hover)}
 .book-reader .journey-list>small{display:block;margin:7px 0 12px;color:var(--ui-muted);line-height:1.65}
 
-.book-reader.notes-quiet .book-reader-identity>.book-tool:not(:first-child),
+.book-reader.notes-quiet .book-reader-identity>.book-tool:not(:first-child,.review-continue),
 .book-reader.notes-quiet .book-quick-nav .book-tool:not([aria-label="目录"],[aria-label="书签"],.book-finish-trigger),
 .book-reader.notes-quiet .book-window-tools>button:not([aria-label="排版"]){display:none}
 .book-reader.notes-quiet .book-quick-nav{margin-left:auto}

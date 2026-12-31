@@ -222,8 +222,8 @@ class WritingWorkspace:
                     for entry in value['chapters']:
                         note = notes.get(entry['note_id'])
                         if note:
-                            # 与编辑器去除空白后的 UTF-16 字数一致。
-                            words = len(re.sub(r'\s+', '', note['body']).encode('utf-16-le')) // 2
+                            # 字数按非空白 Unicode 码点统计，扩展汉字计一字。光标仍按 UTF-16 定位。
+                            words = len(re.sub(r'[\s\ufeff]+', '', note['body']))
                             chapters.append(dict(id=entry['id'], title=note['title'], updated_at=note['updated_at'], words=words))
                     summary.update(chapters=chapters, chapter_count=len(chapters))
                 result.append(summary)

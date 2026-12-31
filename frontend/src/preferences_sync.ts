@@ -29,7 +29,7 @@ const libraryKeys = new Set([
 // 这些内容只能在完整读出后修改。新一代书库重新核对，不能把失败时的空白界面写回。
 const guardedKeys = new Set(['inkdesk.cover.design','inkdesk.study.v1','inkdesk.desk.v1','inkdesk.catalogue.v1','inkdesk.notebook.v1'])
 const deviceKeys = [
-  'inkdesk.theme', 'inkdesk.pdf.night', 'inkdesk.appearance',
+  'inkdesk.version.seen', 'inkdesk.theme', 'inkdesk.pdf.night', 'inkdesk.appearance',
   'inkdesk.shelf.view', 'inkdesk.shelf.density', 'inkdesk.comics.view', 'inkdesk.comics.density',
   'inkdesk.reading.display', 'inkdesk.navigation-order', 'inkdesk.navigation-layout',
   'inkdesk.sidebar-collapsed', 'inkdesk.corner-style', 'inkdesk.corner-custom', 'inkdesk.font-scale',

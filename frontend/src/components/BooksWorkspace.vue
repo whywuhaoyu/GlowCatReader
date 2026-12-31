@@ -19,9 +19,10 @@ import ShelfRoom from './ShelfRoom.vue'
 import ShelfWalk from './ShelfWalk.vue'
 import {activeList,currentList,showStudio,arranged,catalogue,automaticSort} from '../catalogue'
 import StudyBar from './StudyBar.vue'
-import {startTrail,type Trail,useRoomWorkspace,studyImmersive} from '../study'
+import ShelfBatchBar from './ShelfBatchBar.vue'
+import {updateStudy,startTrail,type Trail,useRoomWorkspace,studyImmersive} from '../study'
 import ShelfFilter from './ShelfFilter.vue'
-import {cycleDialogFocus,leadingItem,revealItem} from '../shelf_layout'
+import {cycleDialogFocus,leadingItem,revealItem,useShelfSelection} from '../shelf_layout'
 import {useBookShelfWindow} from '../book_shelf_window'
 import BookShelfImport from './BookShelfImport.vue'
 import BookGroupPicker from './BookGroupPicker.vue'
@@ -35,7 +36,7 @@ import DiscoveryPage from './DiscoveryPage.vue'
 import WorkPrivacy from './WorkPrivacy.vue'
 import {Shield} from 'lucide-vue-next'
 import {entryMap,type CenterEntry,type DiscoverEntry} from '../source_center'
-import {canShow,inPrivate,shield} from '../privacy'
+import {canShow,inPrivate,shield,privacyVersion,quietReading} from '../privacy'
 import NovelNetwork from './NovelNetwork.vue'
 import NetworkHeader from './NetworkHeader.vue'
 import NovelDetail from './NovelDetail.vue'
@@ -52,9 +53,12 @@ const props=defineProps<{
   generation:string
   initialSection?:Section
   initialQuery?:string
+  initialShelfState?:unknown
   initialDiscovery?:DiscoverEntry
   initialTrash?:boolean
   initialBookId?:string
+  recentReturn?:string
+  resultsReturn?:string
   initialDetailId?:string
   fromCatalogue?:boolean
   initialLocateId?:string
@@ -67,7 +71,7 @@ const props=defineProps<{
   initialAssistantIntent?:'question'|'outline'|'draft'
   assistantBeforeClose?:()=>Promise<void>
 }>()
-const emit=defineEmits<{phone:[];comics:[ids:string[]];changed:[];'close-preview':[];'view-change':[reading:boolean];'section-change':[section:Section];sources:[entry:CenterEntry];discover:[entry:DiscoverEntry];downloads:[comic:boolean];updates:[comic:boolean];back:[]}>()
+const emit=defineEmits<{'study-settings':[family:'novel'|'comic'];phone:[];comics:[ids:string[]];changed:[];'close-preview':[];'view-change':[reading:boolean];'section-change':[section:Section];sources:[entry:CenterEntry];discover:[entry:DiscoverEntry];downloads:[comic:boolean];updates:[comic:boolean];back:[]}>()
 const section=ref<Section>(props.initialSection||'shelf')
 watch(section,next=>emit('section-change',next))
 watch(()=>props.initialSection,next=>{
@@ -81,13 +85,14 @@ async function openNoteSource(page:number,offset:number,mark?:BookAnnotation){
   notePreview.value=undefined
   await nextTick()
   if(reader.value)await reader.value.jump(page,offset,mark)
-  else await open(book.id,page,offset,mark)
+  else await open(book.id,page,offset,mark,mark?.chapter_id,undefined,'review')
 }
 const network=ref<NetworkBook[]>([]),onlineTarget=ref<string|NovelResult>(),switchFrom=ref<NetworkBook>()
 const novelPage=ref<InstanceType<typeof NovelNetwork>>()
 const onlineVariants=ref<Hit[]>([])
-const returnLabel=computed(()=>section.value==='updates'?'返回追更':section.value==='discover'?'返回找书':
-  section.value==='downloads'?'返回下载管理':physical.value?'返回书房':'返回书架')
+const openedFromRecent=ref(false)
+const returnLabel=computed(()=>props.resultsReturn||(detail.value?'返回书籍详情':undefined)||(openedFromRecent.value&&props.recentReturn)||(section.value==='updates'?'返回追更':section.value==='discover'?'返回找书':
+  section.value==='downloads'?'返回下载管理':physical.value?'返回书房':'返回书架'))
 let networkOrigin:HTMLElement|undefined
 function rememberNetworkOrigin(){
   const button=document.activeElement
@@ -173,6 +178,7 @@ const groupDialog=ref(false),editingGroup=ref<BookGroup|null>(null),groupName=re
 const ungroupedCount=computed(()=>onShelf.value.filter(book=>!book.group_ids.length).length)
 const editTitleInput=ref<HTMLInputElement>()
 const coverBusy=ref(false),editError=ref(''),coverNotice=ref('')
+const coverWorkshop=ref<InstanceType<typeof CoverWorkshop>>()
 const coverTargets=ref<Book[]>([])
 const editing=ref<Book|null>(null),editTitle=ref(''),editAuthor=ref(''),editCategory=ref(''),editStatus=ref<Book['status']>('want')
 const fail=(e:unknown)=>e instanceof Error?e.message:'操作未完成，请重试。'
@@ -218,7 +224,7 @@ async function load(initialId?:string,action:'read'|'details'|'locate'='read'){
     // 从首页打开图书、详情或定位新书只依赖对应来源，不等待另一份列表。
     await (initialId.startsWith('web-')?online:local)
     if(!unmounted&&!bookId.value&&revision===openRevision){
-      if(action==='read')await open(initialId,props.initialSourcePage,props.initialSourceOffset,props.initialMark,props.initialChapterId,undefined,props.initialMode)
+      if(action==='read')await open(initialId,props.initialSourcePage,props.initialSourceOffset,props.initialMark,props.initialChapterId,undefined,props.initialMode,!!props.recentReturn)
       else if(action==='details'){
         // 从藏书卡返回原书架，最近阅读沿用首页自己的显示范围。
         const catalog=initialId.startsWith('web-')?network.value:books.value
@@ -311,10 +317,11 @@ function closeEdit(){
 }
 // 桌面关闭请求也要检查尚未交给书架的输入，包含正在核对的批量修改。
 function requestExit(exit:()=>void){
+  if(reader.value?.guardNoteExit(exit))return
   if(compare.value&&dual.value?.saving)return
   if(discardDraft.value||removeTargets.value.length||busy.value||coverBusy.value||trashBusy.value||metadataDialog.value?.saving)return
   if(privacyTarget.value){privacyTarget.value=undefined;return}
-  if(coverTargets.value.length){coverTargets.value=[];return}
+  if(coverTargets.value.length){coverWorkshop.value?.requestExit(()=>requestExit(exit));return}
   const count=metadataDialog.value?.manualChanges
   const changes=count?count+' 本书的手动修改':changedFields()
   if(changes)discardDraft.value={changes,exit}
@@ -463,12 +470,13 @@ async function restoreShelf(list:HTMLElement,id:string){
   }
   // 查阅范围外的藏书后留在原浏览区。用户可用“定位上本书”主动跳到书的位置。
   if(fromLibrarySearch)return
-  // 首页直接续读、首屏打开及重复版本列表仍然定位到刚读过的书。
+  // 书架打开及重复版本列表仍然定位到刚读过的书。
   await mountBook(id)
   return revealItem(list,id,'nearest')
 }
 async function back(){
   lastOpened.value=bookId.value;bookId.value=''
+  if(openedFromRecent.value){emit('back');return}
   await load();emit('changed');await nextTick()
   if(section.value!=='shelf'){
     if(document.activeElement===document.body){
@@ -478,19 +486,21 @@ async function back(){
     networkOrigin=undefined
     return
   }
+  if(detail.value)return
   if(physical.value){chooseBook(lastOpened.value);void roomPane.value?.focusBook();fromLibrarySearch=false;return}
   const list=listArea(),side=sideArea()
   if(side)side.scrollTop=previousSide
   const row=list&&await restoreShelf(list,lastOpened.value)
+  const fallback=locateTrigger.value||studyBar.value?.moreTrigger||searchInput.value
   if(shelf.value==='duplicates'&&document.activeElement===document.body)row?.querySelector<HTMLButtonElement>('.version-open')?.focus({preventScroll:true})
-  else restoreFocus(row,locateTrigger.value||searchInput.value)
+  else restoreFocus(row,fallback)
   if(fromLibrarySearch&&document.activeElement===document.body)
-    (locateTrigger.value||searchInput.value)?.focus({preventScroll:true})
+    fallback?.focus({preventScroll:true})
   fromLibrarySearch=false
   if(row)void highlightBook(lastOpened.value,false)
 }
 async function openSearchResult(id:string,target?:import('../book_types').ReadingTarget){
-  await open(id,target?.page,target?.offset,target?.mark,target?.chapterId)
+  await open(id,target?.page,target?.offset,target?.mark,target?.chapterId,undefined,target?.mode)
   fromLibrarySearch=bookId.value===id
 }
 function manageFlag(book:Book,key:'pin'|'favorite'|'later'|'paused'){
@@ -498,7 +508,7 @@ function manageFlag(book:Book,key:'pin'|'favorite'|'later'|'paused'){
   context.value=null
 }
 async function flush(){if(importer.value?.working)throw new Error('请先结束文件选择、扫描或导入。');if(locked.value||metadataDialog.value?.saving)throw new Error('正在导入或保存书籍，请稍候。');await reader.value?.flush()}
-async function open(id:string,page?:number,offset?:number,mark?:BookAnnotation|BookMark,chapterId?:string,fragment?:string,mode?:'review'|'reread'){
+async function open(id:string,page?:number,offset?:number,mark?:BookAnnotation|BookMark,chapterId?:string,fragment?:string,mode?:'review'|'reread',fromRecent=false){
   if(busy.value||coverBusy.value||groupBusy.value||trashBusy.value)return
   const revision=++openRevision
   error.value=''
@@ -513,12 +523,15 @@ async function open(id:string,page?:number,offset?:number,mark?:BookAnnotation|B
       return
     }
     if(!bookId.value){rememberShelf(id);chooseBook(id)}
+    openedFromRecent.value=fromRecent
     readingMode.value=mode
     sourceChapter.value=chapterId
     sourceFragment.value=fragment
     sourceAnnotation.value=mark&&'body' in mark?mark:undefined
     sourceImage.value=mark&&'image_anchor' in mark?mark.image_anchor:undefined
-    detail.value=null;context.value=null;sourcePage.value=page;sourceOffset.value=offset
+    if(mode==='review'&&detail.value?.id===id)detailPlace.value=detailPane.value?.place()
+    else detail.value=null
+    context.value=null;sourcePage.value=page;sourceOffset.value=offset
     if(book.removed){section.value='shelf';switchShelf('trash');notice.value='这本书已在回收站，请先恢复后再阅读。';return}
     if(!organizing.value&&selectedBooks.value.length===1&&selectedBooks.value[0]===id)clearSelection()
     bookId.value=id
@@ -531,19 +544,41 @@ const busy=ref(false),error=ref(''),notice=ref(''),menu=ref(false),editGroups=re
 const {sourceNames,editions,sortKey,marked,toggleFlag,shelf,showTrash,imported,selectedCategory,selectedGroup,direct,search,filters,sort,direction,ancestors,categoryName,categoryOptions,groupNames,categoryCounts,fields,chips,recent,added,duplicates,activeGroup,visible:baseVisible,setSort,resetFilters}=useShelf(onShelf,inTrash,categories,groups)
 const pickedList=computed(()=>activeList('novel'))
 const visible=computed(()=>arranged(baseVisible.value,'novel',inPrivate.value||showTrash.value||shelf.value==='duplicates'))
-function applyList(id:string){
+const canArrange=computed(()=>!inPrivate.value&&!showTrash.value&&shelf.value!=='duplicates')
+const listOrder=computed(()=>canArrange.value&&!!pickedList.value&&!pickedList.value.rules.length)
+const manualOrder=computed(()=>canArrange.value&&!listOrder.value&&catalogue.value.novel.manual)
+function selectSort(key:string){
+  if(listOrder.value)return
+  if(!canArrange.value||automaticSort('novel'))setSort(key)
+}
+const catalogueOrder=()=>!pickedList.value&&shelf.value==='all'&&!chips.value.length&&!search.value&&!inFolder.value?baseVisible.value.map(w=>w.id):undefined
+function openCatalogue(page:import('../catalogue').PageName){
+  const items=visible.value
+  const current=items.some(w=>w.id===roomChoice.value)?roomChoice.value:items[0]?.id
+  showStudio('novel',current,page,catalogueOrder())
+}
+async function applyList(id:string,target?:string){
+  walk.value=undefined
+  studyImmersive.value=false
   switchShelf('all')
   currentList.novel=id
+  if(!target)return
+  updateStudy('novel',{physical:true,poses:true})
+  await nextTick()
+  chooseBook(target)
+  await nextTick()
+  roomPane.value?.focusBook()
 }
 const folders=ref<InstanceType<typeof BookShelfFolders>>(),importer=ref<InstanceType<typeof BookShelfImport>>()
 type DetailTab='info'|'toc'|'sessions'|'bookmarks'|'notes'
 const detail=ref<Book|null>(null),detailTab=ref<DetailTab>('info'),metadata=ref<Book[]>([])
 const sourceFragment=ref<string>()
-const foldersPinned=ref(false),organizingFolders=ref(false),dragFolders=ref(false)
-const foldersVisible=computed(()=>foldersPinned.value||organizingFolders.value||dragFolders.value)
+const foldersPinned=ref(false),dragFolders=ref(false)
+const foldersVisible=computed(()=>foldersPinned.value||dragFolders.value)
 function toggleFolders(){
-  foldersPinned.value=!foldersVisible.value
-  organizingFolders.value=false
+  const closing=foldersVisible.value
+  foldersPinned.value=!closing
+  if(closing)void nextTick(()=>studyBar.value?.folderButton?.focus({preventScroll:true}))
 }
 const sourceChapter=ref<string>(),sourcePage=ref<number>(),sourceOffset=ref<number>(),searchInput=ref<HTMLInputElement>(),panel=ref(false),depth=ref(1)
 const {view,density,gallery,columns:coverColumns,gridStyle,moveByKey,rememberFocus,restoreFocus,drawn,windowStyle,syncScroll,mountBook}=useBookShelfWindow(visible)
@@ -566,7 +601,7 @@ const shelfSources=computed(()=>{
 })
 function pickSource(value:string){
   const selected=sourceFilter.value===value
-  if(shelf.value!=='all'||inFolder.value)switchShelf('all')
+  if(shelf.value!=='all'||inFolder.value)browseShelf('all')
   sourceFilter.value=selected?'':value
 }
 const tabs=computed(()=>[
@@ -581,7 +616,7 @@ const tabs=computed(()=>[
 ] as const)
 const importTrigger=ref<HTMLButtonElement>()
 watch(()=>importer.value?.dialog,(open,previous)=>{
-  if(previous&&!open)void nextTick(()=>importTrigger.value?.focus({preventScroll:true}))
+  if(previous&&!open)void nextTick(()=>(importTrigger.value||studyBar.value?.importButton)?.focus({preventScroll:true}))
 })
 const locked=computed(()=>busy.value||trashBusy.value||coverBusy.value||groupBusy.value||!!importer.value?.working||!!folders.value?.busy)
 const compare=ref(false),dual=ref<InstanceType<typeof DualDesk>>()
@@ -677,14 +712,13 @@ const heading=computed(()=>{
   if(selectedCategory.value!=='all')return categories.value.find(c=>c.id===selectedCategory.value)?.name||'未分类'
   return title.value
 })
-// 表格单击只选中一行，保留当前工具栏高度，避免双击时第二次落到其他书上。
-const unified=computed(()=>section.value==='shelf'&&!inPrivate.value&&!showTrash.value&&shelf.value!=='duplicates'&&
-  (!selecting.value||view.value==='table'&&!organizing.value))
+// 勾选、连选和显式整理都不重挂顶栏或展开侧栏，避免下一次点击落在另一册。
+const unified=computed(()=>section.value==='shelf'&&!inPrivate.value&&!showTrash.value&&shelf.value!=='duplicates')
 const walk=ref<Trail>()
 const walkPane=ref<{keys:(e:KeyboardEvent)=>void}>()
-const {physical,selected:roomChoice,choose:chooseBook,roomPane,studyBar,reveal:revealBook}=useRoomWorkspace('novel',unified,
+const {physical,selected:roomChoice,choose:chooseBook,roomPane,studyBar,organizeButton,batchTab,reveal:revealBook}=useRoomWorkspace('novel',unified,selecting,
   computed(()=>!!(pickedList.value||search.value||chips.value.length||scoped.value||shelf.value!=='all')),visible,gallery,mountBook,walk)
-watch(physical,enabled=>{if(enabled&&selecting.value)clearSelection()})
+watch(physical,enabled=>{if(enabled&&selectedBooks.value.length)organizing.value=true})
 const hasChildren=computed(()=>selectedCategory.value!=='all'&&categories.value.some(c=>c.parent_id===selectedCategory.value))
 // 仅推荐当前书架有藏书的顶级分类。换分类时保留读过的状态、排序和搜索词。
 const quickCategories=computed(()=>!primaryShelf.value||!localReady.value?[]:categories.value
@@ -703,13 +737,17 @@ const hasConstraints=computed(()=>!!search.value.trim()||chips.value.length>0||d
 function clearFilters(){filters.value={};direct.value=false}
 function clearSearch(){
   search.value=''
-  searchInput.value?.focus()
+  if(studyBar.value)studyBar.value.focus()
+  else searchInput.value?.focus()
 }
 function searchEverywhere(){
   const term=search.value
-  switchShelf('all')
+  browseShelf('all')
   search.value=term
 }
+const undoDetail=ref(''),undoPrivate=ref(false)
+const canUndo=computed(()=>!!undoToken.value&&undoPrivate.value===inPrivate.value&&!showTrash.value)
+watch(inPrivate,()=>{notice.value='';error.value=''})
 const last=ref(''),undoToken=ref(''),undoRange=ref(''),metadataDialog=ref<InstanceType<typeof BookMetadata>>()
 function leave(event:DragEvent){
   if(event.relatedTarget instanceof Node&&(event.currentTarget as HTMLElement).contains(event.relatedTarget))return
@@ -717,23 +755,32 @@ function leave(event:DragEvent){
 }
 let undoTimer=0,noticeTimer=0
 watch(notice,value=>{clearTimeout(noticeTimer);if(value)noticeTimer=window.setTimeout(()=>notice.value='',10000)})
-function switchShelf(id:Shelf,category='all',group='all'){
+function browseShelf(id:Shelf,category='all',group='all'){
+  if(!locked.value&&!dragFolders.value)studyBar.value?.finishBrowse()
+  switchShelf(id,category,group,organizing.value&&!showTrash.value&&id!=='trash'&&id!=='duplicates')
+}
+function switchShelf(id:Shelf,category='all',group='all',keepOrganizing=false){
   if(locked.value)return
   currentList.novel=''
   openRevision++;bookId.value='';context.value=null;menu.value=false;panel.value=false
-  clearSelection()
+  // 整理时浏览分组仍是勾选操作，visible 的监听只保留新范围内的书。
+  if(!keepOrganizing)clearSelection()
   selectedCategory.value=category;selectedGroup.value=group;shelf.value=id
   resetFilters();error.value='';notice.value=''
   listArea()?.scrollTo(0,0);syncScroll()
 }
 function clearSelection(){
-  selectedBooks.value=[];last.value='';organizing.value=false;organizingFolders.value=false;located.value=''
+  selectedBooks.value=[];last.value='';organizing.value=false;located.value=''
 }
+const selectFromSpace=useShelfSelection(()=>selectable.value,()=>selectedBooks.value,()=>locked.value||!!modal.value,ids=>{
+  selectedBooks.value=ids
+  last.value=ids.at(-1)||''
+  located.value=''
+})
 function toggleOrganizing(){
   if(organizing.value){clearSelection();return}
   located.value=''
   organizing.value=true
-  organizingFolders.value=!foldersPinned.value&&!showTrash.value
 }
 function selectAll(toggle=false){
   last.value='';located.value=''
@@ -872,9 +919,15 @@ function more(event:MouseEvent|KeyboardEvent,book:Book){
   })
 }
 // 首页预览只追踪最初打开的详情。阅读、编辑、换源后继续走各自原来的返回路径。
+const detailPane=ref<InstanceType<typeof BookDetails>>()
+const detailPlace=ref<ReturnType<InstanceType<typeof BookDetails>['place']>>()
+function openFromDetail(id:string,page?:number,offset?:number,mark?:BookAnnotation|BookMark){
+  return open(id,page,offset,mark,mark&&'chapter_id' in mark?mark.chapter_id:undefined,undefined,mark?'review':undefined)
+}
 let previewFromHome=false
 watch([detail,onlineTarget],([book,online])=>{
   if(!online)onlineVariants.value=[]
+  if(!book)detailPlace.value=undefined
   if(!book&&!online)previewFromHome=false
 },{flush:'sync'})
 function closeDetail(){
@@ -1029,9 +1082,17 @@ async function verifyBatch(step:Batch,items:Book[]){
     throw Error('书架、分类或分组已变化，请关闭窗口并重新核对剩余书籍。')
   }
 }
+function resultAction(data:Change,status?:string){
+  if(status)return '设为「'+status+'」'
+  if(data.action==='category')return '移至分类「'+categoryName(data.category_id||null)+'」'
+  const names=(data.group_ids||[]).map(id=>groups.value.find(g=>g.id===id)?.name).filter(Boolean)
+  if(!names.length)return labels[data.action]
+  const where=names.length===1?'「'+names[0]+'」':'「'+names[0]+'」等 '+names.length+' 个分组'
+  return (data.action==='add'?'加入':data.action==='remove'?'移出':'移至')+where
+}
 async function organize(items:Book[],data?:Change){
-  if(!localReady.value||locked.value||showTrash.value||(!data&&!undoToken.value))return
-  const step=batch.value
+  if(!localReady.value||locked.value||showTrash.value||(!data&&!canUndo.value))return
+  const scope=inPrivate.value,step=batch.value
   if(data){
     if(items.length>batchSize&&!assignment.value){assign(data.action,items,data);return}
     items=items.filter(b=>!b.source_id&&!b.removed&&changesBook(b,data))
@@ -1045,18 +1106,22 @@ async function organize(items:Book[],data?:Change){
       {generation:step?.generation||props.generation,...(data?{book_ids:items.map(b=>b.id),...data}:{token:undoToken.value})})
     const updated=new Map(result.items.map(b=>[b.id,b]))
     books.value=books.value.map(b=>updated.get(b.id)||b);groups.value=result.groups
+    const status=data?.action==='status'?statusOptions.find(item=>item.value===data.status)?.label:undefined
     if(step&&data){
       step.done+=items.length
       step.results.push({count:items.length,changed:result.changed,token:result.undo_token||''})
-      notice.value='已分 '+step.results.length+' 批处理 '+step.done+' 本，共更改 '+step.results.reduce((sum,r)=>sum+r.changed,0)+' 本。'
+      notice.value='已分 '+step.results.length+' 批处理 '+step.done+' 本，共更改 '+step.results.reduce((sum,r)=>sum+r.changed,0)+' 本'+(status?'，已设为「'+status+'」。':'。')
     }else{
       if(step&&undoBatch.value)step.done-=step.results.pop()!.count
-      notice.value=data?result.changed+' 本书已'+labels[data.action]+(data.action==='remove'&&result.items.some(b=>b.group_ids.length)?'，其他分组仍保留。':'。')
+      notice.value=data?result.changed+' 本书已'+resultAction(data,status)+(data.action==='remove'&&result.items.some(b=>b.group_ids.length)?'，其他分组仍保留。':'。')
         :undoRange.value?'已撤销'+undoRange.value+'。':'已撤销上次整理。'
     }
     clearTimeout(undoTimer);undoToken.value=result.undo_token||''
     undoRange.value=step&&data?'第 '+step.results.length+' 批 '+result.changed+' 本':''
-    if(undoToken.value)undoTimer=window.setTimeout(()=>undoToken.value='',10000)
+    undoPrivate.value=scope
+    undoDetail.value=undoToken.value?notice.value:''
+    if(scope!==inPrivate.value)notice.value=''
+    if(undoToken.value)undoTimer=window.setTimeout(()=>{undoToken.value='';undoDetail.value=''},10000)
     emit('changed')
     return true
   }catch(e){
@@ -1075,7 +1140,7 @@ function startImport(kind:'file'|'folder'|DragEvent,drop=''){
   const cat=type==='cat'?id:type==='group'?'':selectedCategory.value
   const group=type==='group'?id:type==='cat'?'':selectedGroup.value
   void importer.value?.start(kind,['all','unclassified'].includes(cat)?'':cat,['all','ungrouped'].includes(group)?'':group,typeof kind==='string'?depth.value:1).then(()=>{
-    if(typeof kind==='string'&&!importer.value?.dialog)void nextTick(()=>importTrigger.value?.focus({preventScroll:true}))
+    if(typeof kind==='string'&&!importer.value?.dialog)void nextTick(()=>(importTrigger.value||studyBar.value?.importButton)?.focus({preventScroll:true}))
   })
 }
 let suppress=0,expandTimer=0,origin:{x:number;y:number}|null=null
@@ -1175,9 +1240,10 @@ function keypress(e:KeyboardEvent){
   const el=e.target as HTMLElement
   // 勾选项被移除、按钮变为禁用时，焦点可能暂时回到 body。交给最上层原生窗口处理 Esc。
   if(document.querySelector('dialog[open]')||el.closest('.filter-sheet'))return
-  if(e.key==='Escape'&&document.querySelector(':popover-open'))return
+  if(document.querySelector(':popover-open'))return
+  if(organizing.value&&batchTab(e))return
   if(walkPane.value&&!modal.value&&!context.value){walkPane.value.keys(e);return}
-  if(studyBar.value&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){
+  if(!modal.value&&!context.value&&studyBar.value&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){
     e.preventDefault();studyImmersive.value=false;void nextTick(()=>studyBar.value?.focus());return
   }
   if(el===searchInput.value){
@@ -1194,6 +1260,7 @@ function keypress(e:KeyboardEvent){
         if(menu.value)importTrigger.value?.focus()
         panel.value=false;menu.value=false
       }
+      else if(physical.value&&foldersVisible.value)toggleFolders()
       else if(selecting.value)clearSelection()
       else if(foldersVisible.value)toggleFolders()
     }
@@ -1202,8 +1269,12 @@ function keypress(e:KeyboardEvent){
   if(context.value||modal.value||el.closest('input:not([type=checkbox]),textarea,select,[contenteditable=true],[role=dialog],.app-select,.filter-sheet')||document.querySelector('[aria-modal=true]'))return
   if(e.ctrlKey||e.metaKey){
     if(e.key.toLowerCase()==='f'){e.preventDefault();searchInput.value?.focus();searchInput.value?.select()}
-    if(e.key.toLowerCase()==='a'&&shelf.value!=='duplicates'){e.preventDefault();selectAll()}
-    if(e.key.toLowerCase()==='z'&&localReady.value&&undoToken.value&&!showTrash.value){e.preventDefault();void organize([])}
+    if(e.key.toLowerCase()==='a'&&shelf.value!=='duplicates'&&localReady.value&&selectable.value.length){
+      e.preventDefault()
+      if(physical.value&&!organizing.value)toggleOrganizing()
+      selectAll()
+    }
+    if(e.key.toLowerCase()==='z'&&localReady.value&&canUndo.value){e.preventDefault();void organize([])}
   }
   if(selection.value.length===1&&!showTrash.value){
     if(e.key==='F2'){e.preventDefault();edit(selection.value[0])}
@@ -1215,9 +1286,45 @@ function outside(event:MouseEvent){
   if(!target.closest('.books-import-wrap,.app-select-menu'))menu.value=false
   if(!target.closest('.shelf-context,[data-book] button[aria-expanded=true]'))context.value=null
 }
+function shelfState(){
+  if(section.value!=='shelf'||bookId.value||inPrivate.value||shield.value||quietReading.value)return
+  return {
+    family:'novel' as const,generation:props.generation,privacy:privacyVersion.value,
+    scope:shelf.value,category:selectedCategory.value,group:selectedGroup.value,direct:direct.value,
+    list:currentList.novel,query:search.value,filters:JSON.parse(JSON.stringify(filters.value)) as Record<string,string[]>,
+    imported:shelf.value==='imported'?[...imported.value]:[],folders:foldersPinned.value,
+    top:listArea()?.scrollTop??0,side:sideArea()?.scrollTop??0,selected:roomChoice.value,last:lastOpened.value
+  }
+}
+async function resumeShelf(state:NonNullable<ReturnType<typeof shelfState>>){
+  imported.value=state.imported
+  shelf.value=state.scope
+  selectedCategory.value=state.category
+  selectedGroup.value=state.group
+  direct.value=state.direct
+  currentList.novel=catalogue.value.lists.some(c=>c.id===state.list)?state.list:''
+  search.value=state.query
+  filters.value=state.filters
+  foldersPinned.value=state.folders
+  const revision=openRevision
+  await load()
+  await nextTick()
+  if(unmounted||openRevision!==revision||props.initialShelfState!==state||privacyVersion.value!==state.privacy||inPrivate.value||shield.value||quietReading.value)return
+  if(visible.value.some(w=>w.id===state.selected))roomChoice.value=state.selected
+  if(onShelf.value.some(w=>w.id===state.last))lastOpened.value=state.last
+  const list=listArea(),side=sideArea()
+  if(list&&!physical.value){list.scrollTop=state.top;syncScroll()}
+  if(side)side.scrollTop=state.side
+}
 onMounted(()=>{
   window.addEventListener('resize',closeMenu);window.addEventListener('blur',closeMenu)
   window.addEventListener('keydown',keypress);window.addEventListener('pointerdown',outside);window.addEventListener('blur',resetDrag);window.addEventListener('dragend',resetDrag)
+  const resume=props.initialShelfState as ReturnType<typeof shelfState>
+  if(resume?.family==='novel'&&resume.generation===props.generation&&resume.privacy===privacyVersion.value&&section.value==='shelf'&&
+    !props.initialBookId&&!props.initialDetailId&&!props.initialLocateId&&!props.initialTrash&&!props.initialImportedIds?.length&&!inPrivate.value&&!shield.value&&!quietReading.value){
+    void resumeShelf(resume)
+    return
+  }
   if(props.initialTrash)switchShelf('trash')
   else if(props.initialImportedIds?.length)showImported(props.initialImportedIds)
   if(props.initialBookId)void load(props.initialBookId)
@@ -1232,7 +1339,7 @@ onUnmounted(()=>{
   clearTimeout(lastFlash);clearTimeout(noticeTimer);clearTimeout(undoTimer);clearTimeout(expandTimer);emit('view-change',false)
 })
 const acceptFiles=computed(()=>localReady.value&&!locked.value&&!showTrash.value&&!modal.value&&!bookId.value&&!loading.value&&!inPrivate.value)
-defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(b=>'book-'+b.id),acceptFiles,startImport,open:openSearchResult,refresh:load,flush,requestExit,requestSourceLeave})
+defineExpose({shelfState,applyList,importFromShelf:()=>startImport('file'),searchRange:()=>visible.value.filter(b=>!b.removed).map(b=>'book-'+b.id),acceptFiles,startImport,open:openSearchResult,refresh:load,flush,requestExit,requestSourceLeave})
 </script>
 
 <template>
@@ -1259,7 +1366,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
   <section v-else-if="!bookId" ref="shelfArea" class="books-space shelf-space" :class="{'study-browser':unified,'room-browser':physical,'immersion':studyImmersive}" @mousedown.capture="rememberOrigin" @dragover="over" @drop="drop" @dragleave="leave">
     <header v-if="!unified" class="books-heading">
       <div class="shelf-heading-main" :class="{'has-location':scoped||inPrivate}">
-        <button v-if="scoped&&!showTrash" class="shelf-back" aria-label="返回全部书籍" title="返回全部书籍" @click="switchShelf('all')"><ArrowLeft/></button>
+        <button v-if="scoped&&!showTrash" class="shelf-back" aria-label="返回全部书籍" title="返回全部书籍" @click="browseShelf('all')"><ArrowLeft/></button>
         <h1 :title="scoped?title:undefined">{{inPrivate&&!scoped?'私密书架':heading}}</h1>
         <small v-if="shelf==='added'" class="shelf-period">近 7 天</small>
         <div v-if="quickScopes.length&&!showTrash" class="shelf-scopes" role="group" aria-label="书架筛选">
@@ -1272,7 +1379,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
         <button class="books-action private-toggle" :disabled="locked||shield" :aria-pressed="inPrivate"
           :title="inPrivate?'返回普通书架':'私密书架'" :aria-label="inPrivate?'返回普通书架':'私密书架'" @click="togglePrivate"><Shield/></button>
         <button v-if="lastOpened&&shelf!=='duplicates'&&visible.some(b=>b.id===lastOpened)" ref="locateTrigger" class="shelf-locate" @click="highlightBook(lastOpened)" title="定位上本书" aria-label="定位上本书"><LocateFixed/></button>
-        <button v-if="shelf!=='duplicates'" class="books-action" :class="{'is-organizing':organizing}" :aria-pressed="organizing"
+        <button ref="organizeButton" v-if="shelf!=='duplicates'" class="books-action" :class="{'is-organizing':organizing}" :aria-pressed="organizing"
           :disabled="locked||!localReady||(!organizing&&!selectable.length)"
           :aria-label="showTrash?(organizing?'完成选择':'批量选择'):(organizing?'完成整理':'整理书架')"
           :title="!organizing&&!selectable.length?'当前没有可批量整理的本地图书':undefined" @click="toggleOrganizing">
@@ -1281,7 +1388,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
       </div>
       <div v-if="!showTrash" class="books-import-wrap">
         <button v-if="!inPrivate" class="books-action shelf-phone" aria-label="手机传书" title="手机传书" :disabled="locked||!localReady" @click="menu=false;emit('phone')"><Smartphone/><span>手机传书</span></button>
-        <button ref="importTrigger" class="primary books-action" :aria-expanded="menu" :disabled="locked||!localReady" @click="menu=!menu"><Plus/>导入书籍</button>
+        <button ref="importTrigger" class="primary books-action" :aria-expanded="menu" :aria-busy="locked" :title="!localReady?'本地图书尚未载入':locked?'正在处理书架操作':undefined" :disabled="locked||!localReady" @click="menu=!menu"><Plus/>导入书籍</button>
         <div v-if="menu" class="books-menu">
           <button @click="startImport('file')"><FilePlus/>选择文件</button>
           <label class="books-scan-scope">文件夹扫描范围<AppSelect v-model="depth" label="文件夹扫描范围" :options="importer?.depths||[]"/></label>
@@ -1296,32 +1403,55 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
     <div class="books-content shelf-browser">
       <ShelfWalk v-if="walk&&unified" v-model="walk" ref="walkPane" family="novel" :items="visible" :busy="locked" :describe="roomInfo"
         :paused="modal||!!onlineTarget||!!notePreview||!!context" @close="walk=undefined"
-        @jump="(item,t)=>open(item.id,t.page,t.offset,t.mark,t.chapterId)" @detail="details($event)" @read="open($event.id)"/>
-      <StudyBar v-else-if="unified" ref="studyBar" :heading="pickedList?.name||(scoped||shelf!=='all'?title:'全部藏书')||'全部藏书'" :columns="coverColumns"
+        @jump="(item,t)=>open(item.id,t.page,t.offset,t.mark,t.chapterId,undefined,t.mode)" @detail="details($event)" @read="open($event.id)"/>
+      <StudyBar @settings="emit('study-settings','novel')" v-else-if="unified" ref="studyBar" :heading="pickedList?.name||(scoped||shelf!=='all'?title:'全部藏书')||'全部藏书'" :columns="coverColumns"
+        :organizing="organizing" :selection="organizing?selection.slice(0,3).map(b=>b.title).join('、')+(selection.length>3?' 等'+selection.length+'本':''):undefined"
         :busy="locked" :can-import="localReady" :can-organize="localReady&&!!selectable.length" :folders="foldersVisible" :count="visible.length"
         v-model:query="search" v-model:view="view" v-model:density="density" @import="startImport('file')" @organize="toggleOrganizing"
         @folders="toggleFolders" @preview="physical?roomPane?.preview():visible[0]&&details(visible[0])">
+        <template #back v-if="organizing&&scoped&&!physical">
+          <button class="study-tool" aria-label="返回全部书籍" title="返回全部书籍" :disabled="locked" @click="browseShelf('all')"><ArrowLeft/></button>
+        </template>
+        <template #imports>
+          <button @click="startImport('file')"><FilePlus/>选择文件</button>
+          <label>扫描层数<AppSelect v-model="depth" label="文件夹扫描范围" :options="importer?.depths||[]"/></label>
+          <button @click="startImport('folder')"><Folder/>选择文件夹</button>
+          <button @click="emit('phone')"><Smartphone/>手机传书</button>
+        </template>
+        <template #quick>
+          <small>书架筛选</small>
+          <button v-for="item in quickScopes" :key="item.id" :disabled="locked" :aria-pressed="activeScope===item.id"
+            @click="chooseScope(item.id)">{{item.label}}<Check v-if="activeScope===item.id"/></button>
+          <hr v-if="quickScopes.length">
+          <button v-if="lastOpened&&visible.some(b=>b.id===lastOpened)" @click="highlightBook(lastOpened)"><LocateFixed/>定位上本书</button>
+          <button :disabled="locked||shield" @click="togglePrivate"><Shield/>私密书架</button>
+        </template>
         <template #filter><ShelfFilter v-model="filters" v-model:open="panel" :fields="filterFields" :results="visible.length" :direct="direct" @clear="clearFilters"/></template>
         <template #sort>
-          <button @click="showStudio('novel',roomChoice||visible[0]?.id,'手动摆放')" :aria-pressed="catalogue.novel.manual">手动摆放<Check v-if="catalogue.novel.manual"/></button>
-          <button v-if="pickedList" @click="switchShelf('all')">返回全部书架</button>
-          <button v-for="list in catalogue.lists" :key="list.id" :aria-pressed="list.id===pickedList?.id" @click="applyList(list.id)">{{list.name}}</button>
-          <hr>
-          <button v-for="o in sortOptions" :key="o.value" :aria-pressed="!catalogue.novel.manual&&sortKey===o.value" @click="automaticSort('novel')&&setSort(o.value)">{{o.label}}<Check v-if="sortKey===o.value"/></button>
-          <hr><button @click="automaticSort('novel')&&(direction=direction==='asc'?'desc':'asc')">切换为{{direction==='asc'?'降序':'升序'}}<ArrowDown v-if="direction==='asc'"/><ArrowUp v-else/></button>
+          <small>{{listOrder?'按清单顺序展示，返回全部后可排序':'排列方式'}}</small>
+          <button @click="openCatalogue('手动摆放')" :aria-pressed="manualOrder">手动摆放<Check v-if="manualOrder"/></button>
+          <button v-for="o in sortOptions" :key="o.value" :disabled="listOrder" :aria-pressed="!listOrder&&!manualOrder&&sortKey===o.value"
+            @click="automaticSort('novel')&&setSort(o.value)">{{o.label}}<Check v-if="!listOrder&&!manualOrder&&sortKey===o.value"/></button>
+          <button v-if="!listOrder&&!manualOrder" @click="direction=direction==='asc'?'desc':'asc'">切换为{{direction==='asc'?'降序':'升序'}}<ArrowDown v-if="direction==='asc'"/><ArrowUp v-else/></button>
+          <template v-if="catalogue.lists.length">
+           <hr><small>清单与智能书架</small>
+           <button v-if="pickedList" @click="switchShelf('all')">返回全部藏书</button>
+           <button v-for="list in catalogue.lists" :key="list.id" :aria-pressed="list.id===pickedList?.id" :title="list.name" @click="applyList(list.id)"><span>{{list.name}}</span><Check v-if="list.id===pickedList?.id"/></button>
+          </template>
         </template>
         <template #more>
           <button :disabled="!visible.length" @click="walk=startTrail('随机漫游',gallery?.scrollTop)">逛逛我的书架</button>
           <button :disabled="!visible.length" @click="walk=startTrail('套书陈列',gallery?.scrollTop)">套书陈列</button>
           <button @click="compare=true" :disabled="!localReady">双书对照</button>
-          <button @click="showStudio('novel',roomChoice||visible[0]?.id,'藏书卡')">藏书卡与套书</button>
-          <button @click="showStudio('novel',roomChoice||visible[0]?.id,'收藏与清单')">收藏与智能书架</button>
-          <button @click="showStudio('novel',roomChoice||visible[0]?.id,'手动摆放')">手动摆放</button>
-          <button @click="showStudio('novel',roomChoice||visible[0]?.id,'藏书检查')">藏书检查</button>
+          <hr><small>私人藏书 · 管理可见作品</small>
+          <button @click="openCatalogue('藏书卡')">藏书卡与套书</button>
+          <button @click="openCatalogue('收藏与清单')">收藏与智能书架</button>
+          <button @click="openCatalogue('手动摆放')">手动摆放</button>
+          <button @click="openCatalogue('藏书检查')">藏书检查</button>
           <button v-if="pickedList" @click="switchShelf('all')">返回全部书架</button>
           <hr>
           <button @click="startImport('folder')" :disabled="!localReady"><Folder/>导入文件夹</button>
-          <label>扫描层数<select v-model="depth" aria-label="文件夹扫描范围"><option v-for="item in importer?.depths||[]" :value="item.value" :key="item.value">{{item.label}}</option></select></label>
+          <label>扫描层数<AppSelect v-model="depth" label="文件夹扫描范围" :options="importer?.depths||[]"/></label>
           <button :disabled="!localReady" @click="emit('phone')"><Smartphone/>手机传书</button>
           <button v-if="lastOpened&&visible.some(b=>b.id===lastOpened)" @click="highlightBook(lastOpened)"><LocateFixed/>定位上本书</button>
           <hr><button :disabled="locked||shield" @click="togglePrivate"><Shield/>私密书架</button>
@@ -1341,7 +1471,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
         </div>
         <div class="books-filters">
           <label class="books-search shelf-quick-search">
-            <Search/><input ref="searchInput" v-model="search" placeholder="书名、作者或来源" title="可搜索书名、作者、来源、版本、格式、分类或分组" aria-label="搜索书架" aria-keyshortcuts="Control+f">
+            <Search/><input ref="searchInput" v-model="search" placeholder="书名 作者 来源" title="可搜索书名、作者、来源、版本、格式、分类或分组" aria-label="搜索书架" aria-keyshortcuts="Control+f">
             <button v-if="search" aria-label="清空搜索" @click="clearSearch"><X/></button>
             <kbd v-else aria-hidden="true">Ctrl F</kbd>
           </label>
@@ -1352,8 +1482,8 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
           <ShelfFilter v-model="filters" v-model:open="panel" :fields="filterFields" :results="visible.length" :direct="direct" @clear="clearFilters"/>
           <template v-if="shelf!=='duplicates'">
             <div class="shelf-sort">
-              <AppSelect :model-value="sortKey" label="书籍排序" :options="sortOptions" @update:model-value="setSort"/>
-              <button class="shelf-icon" :title="direction==='asc'?'当前升序，切换为降序':'当前降序，切换为升序'" aria-label="反转排序" @click="direction=direction==='asc'?'desc':'asc'"><ArrowUp v-if="direction==='asc'"/><ArrowDown v-else/></button>
+              <AppSelect :model-value="sortKey" label="书籍排序" :options="sortOptions" :disabled="listOrder" :trigger-label="listOrder?'清单顺序':manualOrder?'手动摆放':undefined" @update:model-value="selectSort"/>
+              <button class="shelf-icon" :title="direction==='asc'?'当前升序，切换为降序':'当前降序，切换为升序'" aria-label="反转排序" :disabled="listOrder||manualOrder" @click="direction=direction==='asc'?'desc':'asc'"><ArrowUp v-if="direction==='asc'"/><ArrowDown v-else/></button>
             </div>
             <ShelfViewPicker ordinary v-model:view="view" v-model:density="density" :columns="coverColumns"/>
           </template>
@@ -1368,9 +1498,9 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
         <aside v-show="foldersVisible&&!studyImmersive" id="book-folders" class="books-categories library-nav" :class="{'drag-folders':dragFolders}"
           aria-label="分类与分组">
           <ShelfShortcuts :items="tabs" :current="selectedCategory==='all'&&selectedGroup==='all'&&!filters.source?.length?shelf:''"
-            :disabled="locked" :hide-counts="loading||incomplete" book-drop @select="switchShelf">
+            :disabled="locked" :hide-counts="loading||incomplete" book-drop @select="browseShelf" @close="toggleFolders">
             <BookShelfFolders v-if="!showTrash&&localReady" ref="folders" :generation="generation" :groups="groups" :categories="categories" :selected-category="selectedCategory" :selected-group="selectedGroup" :counts="categoryCounts" :ungrouped="ungroupedCount" :ancestors="ancestors" :path="categoryName" :disabled="locked"
-              @category="id=>switchShelf('all',id)" @group="id=>switchShelf('all','all',id)" @manage="startGroup" @changed="refresh" @error="msg=>error=msg"/>
+              @category="id=>browseShelf('all',id)" @group="id=>browseShelf('all','all',id)" @manage="startGroup" @changed="refresh" @error="msg=>error=msg"/>
             <section v-if="!showTrash&&network.some(b=>!b.removed)" class="folder-section shelf-sources">
               <div class="folder-heading">
                 <button class="folder-toggle" :aria-expanded="sourceExpanded" @click="sourceExpanded=!sourceExpanded"><ChevronDown/>来源</button>
@@ -1389,9 +1519,10 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
         <div v-if="loading&&!onShelf.length&&!inTrash.length" class="books-empty">正在读取书籍…</div>
         <div v-else-if="incomplete&&(!visible.length||shelf==='duplicates'&&localList.state.value==='failed')" class="books-empty">部分列表未能读取，请重试后核对书籍。</div>
         <BookVersions ref="versions" v-else-if="shelf==='duplicates'" :books="duplicates" :visible-ids="visible.map(b=>b.id)" :categories="categories" :generation="generation" :groups="groups" :located="located" @clear="resetFilters" @open="open" @locate="locate" @edit="edit" @remove="requestRemove"/>
-        <ShelfRoom v-else-if="physical" ref="roomPane" family="novel" :items="visible" :initial="roomChoice" :describe="roomInfo"
+        <ShelfRoom v-else-if="physical" ref="roomPane" :catalogue-order="catalogueOrder" family="novel" :items="visible" :initial="roomChoice" :describe="roomInfo"
+          :picked="organizing?selectedSet:undefined" :unavailable="item=>!!item.source_id" @check="(event,item)=>{if(!organizing)toggleOrganizing();clickBook(event,item,true)}"
           :busy="locked" :paused="modal||!!onlineTarget||!!notePreview||!!context" :filtered="!noLibrary"
-          :cover="item=>item" @jump="(item,t)=>open(item.id,t.page,t.offset,t.mark,t.chapterId)" @choose="chooseBook" @detail="details($event)" @read="open($event.id)" @more="more"
+          :cover="item=>item" @jump="(item,t)=>open(item.id,t.page,t.offset,t.mark,t.chapterId,undefined,t.mode)" @choose="chooseBook" @detail="details($event)" @read="open($event.id)" @more="more"
           @clear="switchShelf('all')" @import="startImport('file')" @workshop="coverTargets=[$event]"/>
         <div v-else-if="!visible.length" class="books-empty shelf-no-results" role="status">
           <template v-if="noLibrary">
@@ -1424,11 +1555,11 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
             <span v-else-if="shelf==='added'">近 7 天导入的书籍会显示在这里。</span>
             <div class="books-empty-actions">
               <button v-if="inFolder&&selectedCategory!=='unclassified'&&selectedGroup!=='ungrouped'&&onShelf.some(b=>!b.source_id)" class="primary" :disabled="locked" @click="switchShelf('all');toggleOrganizing()">从书架选书</button>
-              <button @click="switchShelf('all')">查看全部书籍</button>
+              <button @click="browseShelf('all')">查看全部书籍</button>
             </div>
           </template>
         </div>
-        <div v-else-if="view!=='table'" ref="gallery" class="books-grid" @keydown="moveByKey" :data-view="view" :data-density="density" :style="[gridStyle,windowStyle]" @scroll="onShelfScroll">
+        <div v-else-if="view!=='table'" ref="gallery" class="books-grid" @pointerdown="selectFromSpace" @keydown="moveByKey" :data-view="view" :data-density="density" :style="[gridStyle,windowStyle]" @scroll="onShelfScroll">
           <article v-for="book in drawn" :key="book.id" :data-book="book.id" :data-study-focus="roomChoice===book.id?'':undefined" @focusin="chooseBook(book.id)" class="books-item" @click="clickRow($event,book)"
             :class="{'is-selected':selectedSet.has(book.id),'shelf-just-read':!selecting&&located===book.id,'books-trash-card':showTrash}"
             :draggable="!showTrash&&!book.source_id" @dragstart="dragStart($event,book)" @contextmenu.prevent="more($event,book)" @keydown.shift.f10.stop.prevent="more($event,book)">
@@ -1472,7 +1603,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
             </div>
             <div v-if="view!=='cover'" class="books-item-meta">
               <span :title="showTrash?removedTime(book):bookInfo(book)+' · '+positionLabel(book)">{{subtitle(book)}}</span>
-              <progress v-if="view==='grid'&&!showTrash" class="shelf-grid-progress" max="100" :value="book.progress" aria-hidden="true"/>
+              <progress v-if="view==='grid'&&!showTrash&&book.status!=='read'" class="shelf-grid-progress" max="100" :value="book.progress" aria-hidden="true"/>
               <span :title="positionLabel(book)+' · 阅读进度 '+bookProgressText(book,true)">{{readLabel(book)}}</span>
             </div>
             <div v-if="view==='rows'&&!showTrash" class="shelf-row-position">
@@ -1491,12 +1622,12 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
               </div>
             </template>
             <template v-if="showTrash"><small class="shelf-origin">{{categoryName(book.category_id)}} · {{groupNames(book)}}</small><button class="books-action books-restore" :disabled="locked" :aria-label="'恢复书籍：'+book.title" @click="restoreBooks([book.id])"><RotateCcw/>恢复</button></template>
-            <div v-else-if="view==='rows'" class="books-progress" aria-hidden="true"><span :style="{width:Math.max(0,Math.min(100,book.progress))+'%'}"></span></div>
+            <div v-else-if="view==='rows'&&book.status!=='read'" class="books-progress" aria-hidden="true"><span :style="{width:Math.max(0,Math.min(100,book.progress))+'%'}"></span></div>
           </article>
         </div>
-        <div v-else ref="gallery" class="shelf-list" :style="windowStyle" @keydown="moveByKey" @scroll="onShelfScroll">
+        <div v-else ref="gallery" class="shelf-list" @pointerdown="selectFromSpace" :style="windowStyle" @keydown="moveByKey" @scroll="onShelfScroll">
           <table><thead><tr><th><input type="checkbox" :aria-label="allLabel" :title="onlineCount?allLabel+'，网络书籍单独管理':'批量整理本地图书'" :disabled="locked||!selectable.length" :checked="!!selectable.length&&selection.length===selectable.length" :indeterminate="selection.length>0&&selection.length<selectable.length" @click="selectAll(true)"></th>
-            <th v-for="key in columns" :key="key" :aria-sort="sortKey!==key?'none':direction==='asc'?'ascending':'descending'"><button @click="setSort(key)">{{key==='recent'&&showTrash?'移入时间':sorts.find(o=>o.value===key)?.label}}{{sortKey===key?(direction==='asc'?' ↑':' ↓'):''}}</button></th><th>操作</th>
+            <th v-for="key in columns" :key="key" :aria-sort="listOrder||manualOrder||sortKey!==key?'none':direction==='asc'?'ascending':'descending'"><button @click="selectSort(key)" :disabled="listOrder">{{key==='recent'&&showTrash?'移入时间':sorts.find(o=>o.value===key)?.label}}{{!listOrder&&!manualOrder&&sortKey===key?(direction==='asc'?' ↑':' ↓'):''}}</button></th><th>操作</th>
           </tr></thead>
           <tbody><tr v-for="b in drawn" :key="b.id" :data-book="b.id" :data-study-focus="roomChoice===b.id?'':undefined" @focusin="chooseBook(b.id)" :draggable="!showTrash&&!b.source_id" :class="{'is-selected':selectedSet.has(b.id),'is-online':!!b.source_id,'shelf-just-read':!selecting&&located===b.id}" tabindex="0" @dragstart="dragStart($event,b)" @click="clickBook($event,b)" @dblclick="!modal&&!showTrash&&!organizing&&open(b.id)" @contextmenu.prevent="more($event,b)" @keydown.shift.f10.stop.prevent="more($event,b)" @keydown.enter.self.stop.prevent="!modal&&(organizing||showTrash?clickBook($event,b,true):open(b.id))" @keydown.space.self.stop.prevent="!modal&&clickBook($event,b,true)">
             <td @dblclick.stop><input v-if="!b.source_id" type="checkbox" :disabled="locked" :aria-label="'选择书籍：'+b.title" :checked="selectedSet.has(b.id)" @click.stop="clickBook($event,b,true)"></td>
@@ -1522,7 +1653,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
             <td>{{b.source_id?'网络':b.format.toUpperCase()}}</td>
             <td>
               <span class="shelf-table-progress" :title="'阅读进度 '+bookProgressText(b,true)">
-                {{readLabel(b)}}<progress :value="b.progress" max="100" aria-label="阅读进度" :aria-valuetext="bookProgressText(b,true)"/>
+                {{readLabel(b)}}<progress v-if="b.status!=='read'" :value="b.progress" max="100" aria-label="阅读进度" :aria-valuetext="bookProgressText(b,true)"/>
               </span>
             </td>
             <td :title="duration(b.duration_seconds)" :class="{'books-muted':!b.duration_seconds}">{{duration(b.duration_seconds)}}</td>
@@ -1535,30 +1666,35 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
         </div>
       </div>
     </div>
-    <div v-if="selecting" class="books-batch-toolbar" role="group" aria-label="批量整理书籍">
-      <strong>已选 {{selectedBooks.length}} 本</strong>
-      <button :disabled="locked||!selectable.length" @click="selectAll(true)">{{selectable.length&&selection.length===selectable.length?'取消全选':allLabel}}</button>
-      <span v-if="onlineCount" class="shelf-mixed-hint">网络 {{onlineCount}} 本单独管理</span>
-      <button v-if="showTrash" class="primary books-action" :disabled="locked||!selection.length" @click="restoreBooks([...selectedBooks])"><RotateCcw/>恢复所选</button>
-      <template v-else>
-        <button :disabled="locked||!selection.length" @click="assign('category',selection)">移动到分类</button>
-        <button :disabled="locked||!selection.length" @click="assign('add',selection)">加入分组</button>
-        <button v-if="activeGroup" :disabled="locked||!selection.length" @click="assign('move',selection)">移动分组</button>
-        <button v-if="activeGroup" :disabled="locked||!selection.length" @click="organize(selection,{action:'remove',group_ids:[activeGroup.id]})">移出当前分组</button>
-        <button :disabled="locked||!selection.length" @click="assign('status',selection)">阅读状态</button>
-        <button :disabled="locked||!selection.length" @click="metadata=selection">整理书名</button>
-        <button :disabled="locked||!selection.length" @click="coverTargets=selection">封面工坊</button>
-        <button class="books-action" :disabled="locked||!selection.length" @click="requestRemove(selection)"><Trash2/>移入回收站</button>
+    <Teleport v-if="selecting" :disabled="!physical||!roomPane?.batchBar" :to="roomPane?.batchBar||'body'">
+    <ShelfBatchBar :count="selection.length" :total="selectable.length" :online="onlineCount"
+      :busy="locked" :trash="showTrash" :in-group="!!activeGroup" :organizing="organizing"
+      @all="selectAll(true)" @restore="restoreBooks([...selectedBooks])" @category="assign('category',selection)"
+      @group="assign('add',selection)" @status="assign('status',selection)" @cover="coverTargets=selection"
+      @remove="requestRemove(selection)" @close="clearSelection">
+      <template #group v-if="activeGroup">
+        <button :disabled="locked||!selection.length" @click="assign('move',selection)">移动分组</button>
+        <button :disabled="locked||!selection.length" @click="organize(selection,{action:'remove',group_ids:[activeGroup.id]})">移出当前分组</button>
       </template>
-      <button aria-label="取消选择" @click="clearSelection"><X/></button>
-    </div>
-    <footer v-else-if="visible.length&&(shelf==='duplicates'||showTrash||view==='table')" class="books-footer">
+      <template #title><button :disabled="locked||!selection.length" @click="metadata=selection">整理书名</button></template>
+    </ShelfBatchBar>
+    </Teleport>
+    <footer v-else-if="visible.length&&!physical&&(shelf==='duplicates'||showTrash||view==='table')" class="books-footer">
       <span v-if="shelf==='duplicates'">各版本的进度和笔记分别保留，不会自动合并或移除。</span>
       <span v-else-if="showTrash">{{selectable.length?'恢复后保留分类、分组和阅读记录':'恢复到书架后可继续阅读'}}</span>
       <span v-else>单击选中，双击或按 Enter 阅读。点击封面查看详情。</span>
     </footer>
     <div ref="ghost" class="shelf-ghost"><BookOpen/><span></span></div>
-    <div v-if="!modal&&(hint||notice||undoToken)" class="shelf-notice" :class="{'is-dragging':hint}" role="status">{{hint||notice||'已整理书籍'}}<button v-if="undoToken&&!hint&&!showTrash" :disabled="locked" @click="organize([])">撤销{{undoRange}}</button></div>
+    <div v-if="!modal&&(hint||notice||canUndo)" class="shelf-notice" :class="{'is-dragging':hint}" role="status">
+      <span v-if="hint">{{hint}}</span>
+      <template v-else>
+        <span v-if="notice&&(!canUndo||notice!==undoDetail)">{{notice}}</span>
+        <div v-if="canUndo" class="shelf-receipt">
+          <span :title="undoDetail">{{undoDetail}}</span>
+          <button :disabled="locked" :title="'撤销 · '+undoDetail" @click="organize([])">撤销{{undoRange}}</button>
+        </div>
+      </template>
+    </div>
     <div v-if="context" ref="contextMenu" class="shelf-context" role="group"
       :aria-label="batchMenu?'整理已选书籍':'书籍操作'" :style="{left:context.x+'px',top:context.y+'px'}"
       @click.capture="beforeMenuAction" @click="($event.target as Element).closest('button')&&closeMenu()" @keydown="moveInMenu">
@@ -1601,10 +1737,10 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
       </template>
     </div>
     <BookShelfImport ref="importer" @comics="emit('comics',$event)" :generation="generation" :categories="categoryOptions" :groups="groups" @changed="refresh" @locate="locate" @read="open" @error="msg=>error=msg" @imported="showImported"/>
-    <CoverWorkshop v-if="coverTargets.length" :books="coverTargets" :neighbours="visible" :generation="generation"
+    <CoverWorkshop ref="coverWorkshop" v-if="coverTargets.length" :books="coverTargets" :neighbours="visible" :generation="generation"
       :draft="editing?{title:editTitle.trim()||editing.title,author:editAuthor.trim()}:undefined"
       @close="coverTargets=[]" @busy="coverBusy=$event" @saved="coverApplied"/>
-    <BookDetails v-if="detail" :book="detail" :initial-tab="detailTab" :groups="groups" :categories="categories" :generation="generation" @close="closeDetail" @cover="book=>coverTargets=[book]" @edit="b=>{detail=null;edit(b)}" @open="open" @chapter="openChapter" @open-material="previewNote"/>
+    <BookDetails v-if="detail" ref="detailPane" :restore="detailPlace" :book="detail" :initial-tab="detailTab" :groups="groups" :categories="categories" :generation="generation" @close="closeDetail" @cover="book=>coverTargets=[book]" @edit="b=>{detail=null;edit(b)}" @open="openFromDetail" @chapter="openChapter" @open-material="previewNote"/>
     <BookMetadata ref="metadataDialog" v-if="metadata.length" :books="metadata" :groups="groups" :categories="categories" :generation="generation" @close="metadata=[]" @changed="message=>{notice=message;refresh()}"/>
     <dialog v-if="assignment" ref="assignDialog" v-shelf-modal class="folder-editor shelf-assign"
       :aria-label="labels[assignment.action]" aria-modal="true" @cancel.prevent="closeAssignment" @keydown.tab="cycleDialogFocus">
@@ -1671,8 +1807,9 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
             <template v-if="assignment.action==='add'&&groups.length>6"> 已选 {{picked.length}} 组</template>
           </small>
           <button type="button" :disabled="locked" @click="closeAssignment">{{batch?'停止整理':'取消'}}</button>
-          <button class="primary" type="button" :disabled="locked||!changeCount" @click="submitAssignment">{{
-            batchCount>1?(assignment.error?'重新核对并重试本批':'确认第 '+((batch?.results.length||0)+1)+' 批'):assignment.action==='add'?'确认加入':'确认'
+          <button class="primary" type="button" :disabled="locked||!changeCount" :aria-busy="groupBusy && !groupDialog"
+            aria-live="polite" @click="submitAssignment">{{
+            groupBusy && !groupDialog?'处理中…':batchCount>1?(assignment.error?'重新核对并重试本批':'确认第 '+((batch?.results.length||0)+1)+' 批'):assignment.action==='add'?'确认加入':'确认'
           }}</button>
         </footer>
       </div>
@@ -1703,11 +1840,11 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(b=>!b.removed).map(
         <div class="books-edit-fields">
           <label>
             <span>书名<small :class="{'field-error':titleProblem}" aria-live="polite">{{titleProblem||(titleLength>=160?titleLength+' / 200':'')}}</small></span>
-            <input ref="editTitleInput" v-model="editTitle" aria-label="书名" :aria-invalid="!!titleProblem" :disabled="busy||coverBusy" @keydown.enter="!$event.isComposing&&saveBook()">
+            <input ref="editTitleInput" v-model="editTitle" aria-label="书名" :aria-invalid="!!titleProblem" :disabled="busy||coverBusy" @keydown.enter="!$event.isComposing&&$event.keyCode!==229&&saveBook()">
           </label>
           <label>
             <span>作者<small :class="{'field-error':authorProblem}" aria-live="polite">{{authorProblem||(authorLength>=160?authorLength+' / 200':'')}}</small></span>
-            <input v-model="editAuthor" aria-label="作者" :aria-invalid="!!authorProblem" :disabled="busy||coverBusy" placeholder="选填" @keydown.enter="!$event.isComposing&&saveBook()">
+            <input v-model="editAuthor" aria-label="作者" :aria-invalid="!!authorProblem" :disabled="busy||coverBusy" placeholder="选填" @keydown.enter="!$event.isComposing&&$event.keyCode!==229&&saveBook()">
           </label>
           <div class="book-edit-pair">
             <div>分类

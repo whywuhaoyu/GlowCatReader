@@ -9,33 +9,36 @@
 :root{color-scheme:light dark;--bg:#faf9f5;--ink:#222d29;--muted:#53615c;--green:#205949;--line:#d8ded9;--on:#fff;--error:#9f3829}
 @media(prefers-color-scheme:dark){:root{--bg:#191e1c;--ink:#e8ede8;--muted:#a3b6ae;--green:#9ad5bb;--on:#10271f;--line:#37423c;--error:#ffb3a6}}
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;margin:auto;max-width:510px;padding:max(22px,env(safe-area-inset-top)) 24px max(20px,env(safe-area-inset-bottom));min-height:100vh;min-height:100svh;display:flex;flex-direction:column}
+body{background:var(--bg);color:var(--ink);font:.9375rem/1.55 system-ui,"Microsoft YaHei",sans-serif;margin:auto;max-width:510px;padding:max(22px,env(safe-area-inset-top)) 24px max(20px,env(safe-area-inset-bottom));min-height:100vh;min-height:100svh;display:flex;flex-direction:column}
 header,label,.row,.meta{display:flex;align-items:center;justify-content:space-between;gap:12px}
 strong,h1{font-family:"Songti SC",STSong,SimSun,serif}
-strong{display:flex;align-items:center;gap:8px;font-size:18px}
+strong{display:flex;align-items:center;gap:8px;font-size:1.125rem}
 svg,#status,.state{color:var(--green)}
-#status{font-size:14px}
+#status{font-size:.875rem;white-space:nowrap}
 #status::before{content:"";display:inline-block;width:8px;height:8px;background:currentColor;border-radius:100%;margin-right:7px}
+header{flex-wrap:wrap}
 main{margin:auto 0;padding:clamp(32px,8.5vh,82px) 0}
-h1{font-size:29px;font-weight:600;margin:0}
+h1{font-size:1.8125rem;font-weight:600;margin:0}
 p{margin:6px 0 28px;color:var(--muted)}
+p,small,#message{text-wrap:balance}
 button,input{font:inherit;color:inherit;touch-action:manipulation}
 button{cursor:pointer;border:none;background:none;min-height:44px;color:var(--green)}
-.primary{width:100%;background:var(--green);color:var(--on);font-size:16px;font-weight:600;border-radius:5px;min-height:50px}
+.primary{width:100%;background:var(--green);color:var(--on);font-size:1rem;font-weight:600;border-radius:5px;min-height:50px}
 button:active{opacity:.8}
 button:disabled{opacity:.48;cursor:default}
-#code{display:block;border:1px solid var(--line);background:transparent;border-radius:5px;font-size:22px;letter-spacing:.22em;text-align:center;width:100%;padding:12px 0;margin-bottom:16px}
-small,label,footer,.meta{color:var(--muted);font-size:14px}
+#code{display:block;border:1px solid var(--line);background:transparent;border-radius:5px;font-size:min(1.375rem,12vw);letter-spacing:.16em;font-variant-numeric:tabular-nums;text-align:center;width:100%;padding:12px 0;margin-bottom:16px}
+small,label,footer,.meta{color:var(--muted);font-size:.875rem}
 small{display:block;margin-top:14px}
 label{min-height:46px}
-input[type=checkbox]{width:37px;height:22px;appearance:none;border-radius:22px;border:1px solid var(--line);background:transparent;padding:2px;margin:0}
+input[type=checkbox]{flex:none;width:37px;height:22px;appearance:none;border-radius:22px;border:1px solid var(--line);background:transparent;padding:2px;margin:0}
 input[type=checkbox]::before{content:"";display:block;width:16px;height:16px;border-radius:100%;background:var(--muted)}
 input:checked{background-color:var(--green)}
 input:checked::before{translate:15px;background:var(--on)}
 #queue:not(:empty){margin-top:20px;border-top:1px solid var(--line)}
 article{padding:14px 0;border-bottom:1px solid var(--line)}
-.row>span:first-child{overflow-wrap:anywhere}
-.state{flex-shrink:0;font-size:14px}
+.row{align-items:baseline;flex-wrap:wrap;gap:4px 12px}
+.row>span:first-child{flex:1 1 7em;overflow-wrap:anywhere}
+.state{font-size:.875rem}
 .meta{margin-top:4px;min-height:21px;gap:6px;flex-wrap:wrap}
 .meta>button{margin:-8px 0;padding:0 4px}
 progress{display:block;margin-top:8px;width:100%;height:5px;border:0;border-radius:4px;background:var(--line);accent-color:var(--green)}
@@ -43,9 +46,33 @@ progress::-webkit-progress-bar{background:var(--line);border-radius:4px}
 progress::-webkit-progress-value{background:var(--green);border-radius:4px}
 #message,.bad{color:var(--error)}
 #message:not(:empty){margin-top:14px}
-footer{text-align:center;font-size:13px}
+footer{text-align:center;font-size:.8125rem}
 [hidden]{display:none!important}
 @media(max-height:610px){main{padding:18px 0}p{margin-bottom:16px}}
+@media(max-height:420px){
+  body{padding-block:10px}
+  main{padding:8px 0}
+  main:has(#pair:not([hidden])) :is(h1,p){display:none}
+  #code{margin-bottom:8px;padding:6px 0}
+}
+@media(min-width:600px) and (max-height:420px){
+  body{max-width:720px}
+  #pair{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
+  #pair :is(label,small){grid-column:1/-1;min-height:0;margin:0}
+  #pair button{padding-inline:16px}
+  #code{margin:0}
+}
+button:focus-visible,input:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.meta span{overflow-wrap:anywhere;min-width:0;flex:1 1 12em}
+.meta button{min-width:48px;white-space:nowrap}
+@media(max-width:360px){body{padding-inline:16px}h1{font-size:1.5625rem}header{gap:4px 12px}}
+@media(max-height:250px){
+  body{padding-block:4px}
+  main{padding:2px 0}
+  #pair label{min-height:0}
+  #code{padding-block:3px}
+}
+@media(forced-colors:active){input[type=checkbox]{appearance:auto}input[type=checkbox]::before{content:none}}
 </style>
 <script src="/sender.js" defer></script>
 </head>
@@ -56,9 +83,9 @@ footer{text-align:center;font-size:13px}
 </header>
 <main>
   <h1>从手机传书</h1>
-  <p>传完自动入架，漫画单独归类。</p>
+  <p>显示「已入架」后，即可阅读。</p>
   <form id="pair" hidden>
-    <label for="code">输入电脑上的 8 位配对码</label>
+    <label for="code">电脑配对码（8 位）</label>
     <input id="code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required>
     <button class="primary">连接电脑</button>
     <small>若电脑已显示「已连接」，请在电脑上停止接收，再重新开启并扫码。</small>
@@ -66,12 +93,12 @@ footer{text-align:center;font-size:13px}
   <section id="picker" hidden>
     <input id="files" type="file" hidden multiple>
     <button id="choose" class="primary" type="button">＋ 选择文件</button>
-    <small>TXT、EPUB、PDF 每份限 120 MB<br>漫画 CBZ、ZIP、PDF 每份限 512 MB<br>每次接收最多 100 份，共 2 GB</small>
+    <small>TXT、EPUB、PDF 每份限 120&nbsp;MB<br>漫画 CBZ、ZIP、PDF 每份限 512&nbsp;MB<br>每次接收最多 100&nbsp;份，共 2&nbsp;GB</small>
     <label>PDF 当漫画读（选文件前开启）<input type="checkbox" id="comic" role="switch"></label>
   </section>
   <div id="message" role="alert"></div>
   <section id="queue" aria-label="发送记录"></section>
 </main>
-<footer>传输期间请保持页面打开</footer>
+<footer id="tip">传输期间请保持页面打开</footer>
 </body>
 </html>

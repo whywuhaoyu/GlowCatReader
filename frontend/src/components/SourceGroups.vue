@@ -2,15 +2,17 @@
 import {computed,nextTick,ref,watch} from 'vue'
 import {iconMap} from '../group_icons'
 import {ArrowDownToLine,ArrowUpFromLine,BookOpen,Compass,Copy,Ellipsis,Power,Heart,LibraryBig,PenLine,Pin,Plus,Stethoscope,Trash2} from 'lucide-vue-next'
-import {groups,center,health,entryMap,newGroup,putGroup,deleteGroup,readGroup,setDefault,shareGroup,resolveScope,downloadJSON,type Entry,type Group,type DiscoverEntry} from '../source_center'
+import {groups,center,health,entryMap,newGroup,putGroup,deleteGroup,readGroup,setDefault,shareGroup,resolveScope,downloadJSON,type CenterPlace,type Entry,type Group,type DiscoverEntry} from '../source_center'
 import {privacy,showRestricted,type Family} from '../privacy'
 import {friendlyError} from '../online'
 import ResultPager from './ResultPager.vue'
 
-const props=defineProps<{query:string;busy:boolean}>()
+const props=defineProps<{query:string;busy:boolean;initial?:CenterPlace['groups']}>()
 const emit=defineEmits<{top:[];pick:[];edit:[group:Group];test:[items:Entry[]];disable:[items:Entry[]];discover:[where:DiscoverEntry];show:[group:Group];message:[text:string]}>()
 const discard=ref<HTMLDialogElement>(),sharing=ref<HTMLDialogElement>(),target=ref<Group>(),file=ref<HTMLInputElement>()
-const page=ref(1),size=ref(12),kind=ref('all'),order=ref('priority')
+const page=ref(props.initial?.page??1),size=ref(props.initial?.size??12)
+const kind=ref(props.initial?.kind??'all'),order=ref(props.initial?.order??'priority')
+defineExpose({place:()=>({page:page.value,size:size.value,kind:kind.value,order:order.value})})
 const panel=ref<HTMLDivElement>(),menuType=ref<'open'|'more'>('open'),active=ref('')
 const listed=(g:Group)=>g.members.map(key=>entryMap.value.get(key)).filter((s):s is Entry=>!!s&&(s.rating!=='adult'||showRestricted.value&&privacy.value.allowGroups))
 const matches=computed(()=>{
@@ -45,7 +47,7 @@ function toPage(n:number){
   emit('top')
 }
 watch([kind,order,()=>props.query,size],()=>toPage(1))
-watch(()=>matches.value.length,n=>{page.value=Math.min(page.value,Math.max(1,Math.ceil(n/size.value)))})
+watch(()=>matches.value.length,n=>{page.value=Math.min(page.value,Math.max(1,Math.ceil(n/size.value)))},{immediate:true})
 watch(chosen,row=>{if(!row)panel.value?.hidePopover()})
 async function popup(event:MouseEvent,g:Group,type:'open'|'more'){
   const button=event.currentTarget as HTMLElement

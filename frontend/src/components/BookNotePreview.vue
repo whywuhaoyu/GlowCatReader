@@ -72,7 +72,7 @@ watch([()=>props.id,retry],async ([id],_,cleanup)=>{
             <small v-if="source.reason">{{source.reason}}</small>
           </div>
           <button v-if="!source.reason" :aria-label="source.action+' '+source.title"
-            @click="emit('open',source.page,source.offset,source.mark)">{{source.action}}<ArrowUpRight aria-hidden="true"/></button>
+            title="回到原文，不改进度" @click="emit('open',source.page,source.offset,source.mark)">{{source.action}}<ArrowUpRight aria-hidden="true"/></button>
         </div>
       </footer>
     </div>

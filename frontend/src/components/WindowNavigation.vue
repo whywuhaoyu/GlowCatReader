@@ -20,13 +20,13 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[]}>()
 </script>
 
 <template>
-  <nav class="folio-masthead" aria-label="导航">
+  <nav class="folio-masthead" aria-label="导航" aria-keyshortcuts="F6 Shift+F6">
     <div class="desk-rail">
       <div class="folio-nameplate"><img :src="logo" alt=""><b>光猫阅读</b></div>
       <div class="main-links">
         <button v-for="(item,i) in windowTabs" :key="item.id" class="nav-link"
           :aria-label="item.name" :aria-current="item.id===active?'page':undefined" :aria-keyshortcuts="'Control+'+(i+1)"
-          :title="item.name+'　Ctrl + '+(i+1)" :disabled="disabled" @click="emit('navigate',item.id)">
+          :title="item.name+'　Ctrl + '+(i+1)+(item.id===active?'　切换焦点 F6':'')" :disabled="disabled" @click="emit('navigate',item.id)">
           <component :is="item.icon"/><span>{{item.name}}</span>
         </button>
       </div>
@@ -74,7 +74,7 @@ const emit=defineEmits<{navigate:[page:WindowTab];search:[]}>()
   transition:color var(--folio-tap),background-color var(--folio-tap);
 }
 .folio-masthead svg{width:19px;height:19px;flex:none;stroke-width:1.75}
-.folio-masthead button:disabled{opacity:.55;cursor:default}
+.folio-masthead button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .folio-masthead button:focus-visible{outline:2px solid var(--ui-focus);outline-offset:-2px}
 .folio-masthead button:enabled:hover{color:var(--ui-accent);background:var(--ui-hover)}
 .folio-masthead [aria-current],.folio-masthead button:enabled:active{

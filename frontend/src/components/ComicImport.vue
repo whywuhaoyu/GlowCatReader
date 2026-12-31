@@ -24,6 +24,8 @@ const trashed=computed(()=>new Map(rows.value.flatMap(row=>row.chapters.filter(c
 const targets=computed(()=>[{value:'',label:'新建作品'},...props.items.filter(i=>!i.trashed&&i.source!=='network').map(i=>({value:i.id,label:'补充到《'+i.title+'》'}))])
 const directory=ref(''),remember=ref(false),saved=ref<string[]>([])
 const sheet=ref<HTMLDialogElement>(),progress=ref<HTMLElement>(),pick=ref<HTMLButtonElement>()
+const folderPick=ref<HTMLButtonElement>()
+let pickedFolder=false
 onMounted(async()=>{
   sheet.value?.showModal()
   try{saved.value=await api('/comics/import/directories')}catch(e:any){error.value=e.message}
@@ -32,7 +34,7 @@ onBeforeUnmount(()=>sheet.value?.close())
 watch(busy,async value=>{
   await nextTick()
   if(value)progress.value?.focus()
-  else (pick.value||sheet.value?.querySelector<HTMLElement>('.cm-preview input:enabled'))?.focus()
+  else ((pickedFolder?folderPick:pick).value||sheet.value?.querySelector<HTMLElement>('.cm-preview input:enabled'))?.focus()
 })
 async function forget(path:string){
   try{await api('/comics/import/forget',{path});saved.value=saved.value.filter(p=>p!==path)}
@@ -41,6 +43,7 @@ async function forget(path:string){
 const category=ref(''),group=ref(''),manual=ref('')
 async function scan(paths?:string[],folder=false,cat='',grp='',rescan=''){
   if(busy.value)return
+  pickedFolder=folder&&!paths&&!rescan
   error.value='';category.value=cat;group.value=grp
   try{
     if(!paths&&!rescan){
@@ -100,7 +103,7 @@ defineExpose({scan,busy,preset:(cat:string,grp:string)=>{category.value=cat;grou
         <button ref="pick" autofocus aria-label="选择文件" aria-describedby="cm-file-hint" @click="scan(undefined,false,category,group)">
           <FileArchive/><strong>选择文件</strong><small id="cm-file-hint">ZIP / CBZ、RAR / CBR、7Z / CB7 或 PDF</small>
         </button>
-        <button aria-label="选择文件夹" aria-describedby="cm-folder-hint" @click="scan(undefined,true,category,group)">
+        <button ref="folderPick" aria-label="选择文件夹" aria-describedby="cm-folder-hint" @click="scan(undefined,true,category,group)">
           <FolderOpen/><strong>选择文件夹</strong><small id="cm-folder-hint">选择图片目录，或包含多话的漫画文件夹</small>
         </button>
       </div>

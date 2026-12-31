@@ -17,7 +17,7 @@ from . import comic_net_sources as net
 from .books_models import Write
 from .comic_local import scan_download, read_local, _pdf_file, _pdf_volume
 from .comic_network import archive_store, failure, matching_volume, safe_path, single, without_tokens
-from .store import dumps,now,uid
+from .store import dumps, now, uid, download_storage_error
 
 
 class VolumeItem(BaseModel):
@@ -141,6 +141,7 @@ class Volumes:
         return dict(task=ident,added=0)
 
     def list(self):
+        self.store.check_download_writes('volumes')
         if self.queue_error:
             raise ValueError(self.queue_error)
         with self.store.read() as db:
@@ -273,9 +274,13 @@ class Volumes:
                         root.mkdir()
                         path.rename(root/path.name)
         except Exception as e:
-            with self.store.transaction(gen) as db:
+            message = download_storage_error(e) or failure(e)
+
+            def mark_failed(db):
                 db.execute("""UPDATE comic_volumes SET status='failed',error=?,updated=?
-                    WHERE id=? AND folder=? AND status='running'""",(failure(e),now(),ident,folder))
+                    WHERE id=? AND folder=? AND status='running'""", (message, now(), ident, folder))
+
+            self.store.record_download_error('volumes', gen, self.net.stop, mark_failed)
 
     def preview(self, ident, chapter, page):
         with self.guard:

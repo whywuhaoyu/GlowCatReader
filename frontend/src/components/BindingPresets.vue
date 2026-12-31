@@ -2,21 +2,19 @@
 import {computed,ref} from 'vue'
 import {Bookmark,Copy,Download,FileInput} from 'lucide-vue-next'
 import {commitCovers,coverDesign,styleOnly,validChoice,type CoverChoice,type CoverTemplate} from '../cover_design'
-import {editionNames,editionPrints} from '../edition_art'
+import {bindingLabel} from '../edition_art'
+import AppSelect from './AppSelect.vue'
 const props=defineProps<{choice:CoverChoice;busy:boolean}>()
 const emit=defineEmits<{use:[choice:CoverChoice];busy:[value:boolean]}>()
 const templates=computed(()=>coverDesign.value.templates||[])
-const recent=computed(()=>coverDesign.value.recent||[])
+const recent=computed(()=>(coverDesign.value.recent||[]).map(styleOnly))
 const name=ref(''),selected=ref(''),hint=ref(''),input=ref<HTMLInputElement>()
 const current=computed(()=>templates.value.find(v=>v.name===selected.value))
 function pick(row?:CoverTemplate){
   if(!row)return
-  emit('use',{...row.choice})
+  emit('use',styleOnly(row.choice))
   name.value=selected.value=row.name
   hint.value=''
-}
-function description(c:CoverChoice){
-  return [editionNames[c.edition||1],c.edition&&c.edition!==1?editionPrints[c.edition][c.print||0]:''].filter(Boolean).join(' · ')
 }
 async function write(rows:CoverTemplate[],target:string){
   if(props.busy)return
@@ -40,7 +38,7 @@ function save(replace:boolean){
 }
 function duplicate(){
   if(!current.value)return
-  const row={name:current.value.name.slice(0,31)+' 副本',choice:{...current.value.choice}}
+  const row={name:current.value.name.slice(0,31)+' 副本',choice:styleOnly(current.value.choice)}
   void write([...templates.value,row],row.name)
 }
 function exportOne(){
@@ -68,13 +66,11 @@ async function readFile(){
   <details class="press-presets">
     <summary>我的装帧方案</summary>
     <div v-if="recent.length" class="press-row">
-      <span>最近使用</span><button v-for="(c,i) in recent" :key="i" @click="emit('use',c)">{{description(c)}}</button>
+      <span>最近使用</span><button v-for="(c,i) in recent" :key="i" @click="emit('use',c)">{{bindingLabel(c)}}</button>
     </div>
-    <label v-if="templates.length">个人模板
-      <select v-model="selected" @change="pick(current)">
-        <option value="">新建模板</option><option v-for="t in templates" :key="t.name" :value="t.name">{{t.name}}</option>
-      </select>
-    </label>
+    <div v-if="templates.length" class="press-option">个人模板
+      <AppSelect v-model="selected" label="个人模板" :options="[{value:'',label:'新建模板'},...templates.map(t=>({value:t.name,label:t.name}))]" @change="pick(current)"/>
+    </div>
     <input v-model="name" maxlength="36" aria-label="模板名称" placeholder="模板名称">
     <div class="press-row">
       <button :disabled="busy" @click="save(false)"><Bookmark/>{{current?'另存':'收藏当前样式'}}</button>

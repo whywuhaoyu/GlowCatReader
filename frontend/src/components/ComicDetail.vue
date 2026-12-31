@@ -11,7 +11,7 @@ import ComicNetwork from './ComicNetwork.vue'
 
 type Chapter=ReaderChapter&{position:number;is_new:boolean;source:string}
 const props=defineProps<{comic:any;generation:string;compareFrom?:Comic;fromHome?:boolean;canRemove?:boolean}>()
-const emit=defineEmits<{workshop:[];back:[];original:[id:string];downloads:[];switchSource:[];privacy:[];read:[chapter?:string,page?:number,offset?:number,half?:'left'|'right'];edit:[];remove:[];rescan:[];relink:[];refresh:[];notice:[text:string]}>()
+const emit=defineEmits<{workshop:[];back:[];original:[id:string];downloads:[];switchSource:[];privacy:[];read:[chapter?:string,page?:number,offset?:number,half?:'left'|'right',review?:boolean];edit:[];remove:[];rescan:[];relink:[];refresh:[];notice:[text:string]}>()
 const tabs=['章节目录','书签','阅读记录','文件信息']
 const chapterList=computed<Chapter[]>(()=>props.comic.chapters||[])
 // 来源保留的历史条目仍可查阅书签，但不计入现行目录、更新和完成进度。
@@ -466,7 +466,7 @@ onMounted(()=>{
     <div v-else-if="active==='书签'||active==='阅读记录'" class="cd-body">
       <div v-if="!(active==='书签'?comic.bookmarks:comic.history)?.length" class="cd-empty">还没有{{active}}</div>
       <button v-for="item in (active==='书签'?comic.bookmarks:comic.history)" :key="item.id||item.chapter_id" class="cd-record"
-        :disabled="!canReadPage(chapterIndex.get(item.chapter_id)?.chapter,item.page)" @click="emit('read',item.chapter_id,item.page,item.offset||0,item.half)">
+        :disabled="!canReadPage(chapterIndex.get(item.chapter_id)?.chapter,item.page)" title="回看此页，不改进度" @click="emit('read',item.chapter_id,item.page,item.offset||0,item.half,true)">
         <span>{{chapterIndex.get(item.chapter_id)?.chapter.title}} · 第 {{item.page+1}} 页
           <small v-if="chapterNotice(chapterIndex.get(item.chapter_id)?.chapter)" class="cd-archived">{{chapterNotice(chapterIndex.get(item.chapter_id)?.chapter)}}</small>
           <small v-if="item.note">{{item.note}}</small></span>
@@ -518,7 +518,7 @@ onMounted(()=>{
 .comic-detail button[aria-pressed=true]{background:var(--tint);color:var(--ui-accent)}
 .comic-detail button.primary,.comic-detail button.primary:hover:not(:disabled){color:var(--ui-on-accent);background:var(--ui-accent);padding-inline:16px;font-weight:600}
 .comic-detail button.primary:hover:not(:disabled){filter:brightness(1.14)}
-.comic-detail button:disabled{opacity:.5;cursor:default}
+.comic-detail button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .comic-detail svg{width:16px;height:16px;flex:none}
 .cd-heading>button{margin-left:-10px;font-weight:500;color:var(--ui-muted)}
 .cd-heading .cd-tools{margin-right:-10px}

@@ -114,6 +114,7 @@ defineExpose({unsaved,busy,requestLeave})
 <template>
   <section class="assistant-settings" aria-label="阅读助手模型">
     <template v-if="saved">
+      <div class="purpose-intro">
       <div class="purpose-choice" role="group" aria-label="查看助手的发送范围">
         <button :aria-pressed="purpose==='reading'" @click="purpose='reading'">阅读助手</button>
         <button :aria-pressed="purpose==='writing'" @click="purpose='writing'">写作助手</button>
@@ -123,6 +124,7 @@ defineExpose({unsaved,busy,requestLeave})
         <p v-if="purpose==='reading'">使用在线模型时，会发送指定范围内的书籍片段、问题和必要对话。</p>
         <p v-else>使用在线模型时，会发送作品设定、相关人物、必要前情和本章正文。</p>
       </div>
+      </div>
       <header class="current-service">
         <div role="status">
           <strong>已保存 · {{saved.provider==='external'?'在线模型':'本机模型'}}</strong>
@@ -131,8 +133,8 @@ defineExpose({unsaved,busy,requestLeave})
         </div>
         <div class="row">
           <button class="compact" aria-label="刷新状态" title="刷新状态" :disabled="busy" @click="readStatus"><RefreshCw/></button>
-          <button v-if="status?.phase!=='ready'" :disabled="busy||unsaved||transitioning" @click="perform(async()=>{await workbenchApi('/assistant/connect',{generation})})">{{transitioning?phaseLabel+'…':'启用已保存配置'}}</button>
-          <button v-else :disabled="busy" @click="perform(async()=>{await workbenchApi('/assistant/disconnect',{generation})})">断开助手</button>
+          <button v-if="status?.phase!=='ready'" :disabled="busy||unsaved||transitioning" data-pref="connection" @click="perform(async()=>{await workbenchApi('/assistant/connect',{generation})})">{{transitioning?phaseLabel+'…':'启用已保存配置'}}</button>
+          <button v-else :disabled="busy" data-pref="connection" @click="perform(async()=>{await workbenchApi('/assistant/disconnect',{generation})})">断开助手</button>
         </div>
       </header>
       <p v-if="statusError" class="save-error" role="alert">{{statusError}}</p>
@@ -140,15 +142,15 @@ defineExpose({unsaved,busy,requestLeave})
       <div class="provider-choice">
         <strong>模型来源</strong>
         <div class="switcher" role="group" aria-label="模型来源">
-          <button :class="{active:config.provider==='local'}" :aria-pressed="config.provider==='local'" :disabled="busy" @click="config.provider='local'">本机模型</button>
-          <button :class="{active:config.provider==='external'}" :aria-pressed="config.provider==='external'" :disabled="busy" @click="config.provider='external'">在线模型</button>
+          <button data-pref="local-model" :class="{active:config.provider==='local'}" :aria-pressed="config.provider==='local'" :disabled="busy" @click="config.provider='local'">本机模型</button>
+          <button data-pref="external-model" :class="{active:config.provider==='external'}" :aria-pressed="config.provider==='external'" :disabled="busy" @click="config.provider='external'">在线模型</button>
         </div>
       </div>
       <p v-if="config.provider==='local'" class="explanation local-info">使用本机已配置的 Ollama 模型，无需填写在线接口。</p>
       <div v-else class="fields">
-        <label><span>接口地址</span><input v-model.trim="config.base_url" :disabled="busy" type="url" maxlength="2048" placeholder="填写兼容聊天补全协议的接口地址" autocomplete="off" spellcheck="false"></label>
-        <label><span>模型名称</span><input v-model.trim="config.model" :disabled="busy" type="text" maxlength="200" placeholder="填写服务支持的模型名称" autocomplete="off" spellcheck="false"></label>
-        <label><span>访问密钥</span><input v-model="secret" :disabled="busy" type="password" autocomplete="new-password" aria-describedby="assistant-key-info"></label>
+        <label><span>接口地址</span><input data-pref="endpoint" v-model.trim="config.base_url" :disabled="busy" type="url" maxlength="2048" placeholder="填写兼容聊天补全协议的接口地址" autocomplete="off" spellcheck="false"></label>
+        <label><span>模型名称</span><input data-pref="model" v-model.trim="config.model" :disabled="busy" type="text" maxlength="200" placeholder="填写服务支持的模型名称" autocomplete="off" spellcheck="false"></label>
+        <label><span>访问密钥</span><input data-pref="credential" v-model="secret" :disabled="busy" type="password" autocomplete="new-password" aria-describedby="assistant-key-info"></label>
         <div id="assistant-key-info" class="field-tip">
           <small v-if="changedAddress&&!secret" class="key-warning" role="status">接口地址已更改。留空会沿用现有密钥，请先核实新地址。</small>
           <small v-else-if="config.has_key">已保存密钥，留空即可保留。输入新密钥后保存会替换旧密钥。</small>
@@ -157,7 +159,7 @@ defineExpose({unsaved,busy,requestLeave})
         </div>
       </div>
       <details class="advanced-models">
-        <summary>高级设置</summary>
+        <summary data-pref="model-consent">高级设置</summary>
         <div class="advanced-body">
           <strong>在线发送与授权</strong>
           <p>首次发送、配置变更或恢复书库后，需要重新确认发送范围。较长内容可能分段发送，产生多次调用和费用。</p>
@@ -200,12 +202,12 @@ defineExpose({unsaved,busy,requestLeave})
 </template>
 
 <style scoped>
-.assistant-settings{min-width:0;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.assistant-settings{min-width:0;font-size:var(--desk-size);line-height:1.6;overflow-wrap:anywhere}
 .assistant-settings strong{font-weight:600}
 .purpose-choice{display:flex;gap:26px;border-bottom:1px solid var(--ui-line)}
 .purpose-choice button{
   border:0;border-bottom:2px solid transparent;border-radius:0;background:none;
-  padding:4px 1px 10px;margin-bottom:-1px;font-size:15px;color:var(--ui-muted)
+  padding:4px 1px 10px;margin-bottom:-1px;font-size:var(--desk-size);color:var(--ui-muted)
 }
 .purpose-choice button[aria-pressed=true]{color:var(--ui-accent);border-bottom-color:currentColor;font-weight:600}
 .privacy{margin:17px 0;padding:12px 16px;background:var(--folio-paper);border-left:2px solid var(--ui-accent)}
@@ -217,7 +219,7 @@ defineExpose({unsaved,busy,requestLeave})
 .current-service{padding-block:1px 5px}
 .current-service>[role=status]{display:flex;gap:3px 14px;align-items:baseline;flex:1;min-width:160px;flex-wrap:wrap}
 .current-service .model-name{flex-basis:100%}
-.current-service span,.assistant-settings .explanation,.privacy p,.advanced-body,.model-actions p{font-size:13px;color:var(--ui-muted)}
+.current-service span,.assistant-settings .explanation,.privacy p,.advanced-body,.model-actions p{font-size:var(--desk-small);color:var(--ui-muted)}
 .phase::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;vertical-align:2px;margin-right:5px}
 .current-service .phase.ready{color:var(--ui-accent)}
 .provider-choice{justify-content:flex-start;margin:16px 0 12px;padding-top:16px;border-top:1px solid var(--ui-line)}
@@ -240,7 +242,27 @@ defineExpose({unsaved,busy,requestLeave})
 .advanced-body .link{color:var(--danger);scroll-margin-bottom:78px}
 .model-actions{position:sticky;bottom:0;background:var(--ui-page);border-top:1px solid var(--ui-line);padding:13px 0;justify-content:flex-end}
 .model-window .model-actions{background:var(--ui-control)}
-.model-window .purpose-choice{padding-top:13px}
+.model-window .purpose-intro{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:14px 0}
+.model-window .purpose-choice{display:flex;gap:0;border:1px solid var(--ui-line);border-radius:4px}
+.model-window .purpose-choice button{padding:6px 10px;border:0;margin:0;border-radius:3px;font-size:var(--desk-small)}
+.model-window .purpose-choice [aria-pressed=true]{color:var(--ui-control);background:var(--ui-accent)}
+.model-window .privacy{margin:0;padding:0;background:none;border:0;flex:1 1 290px}
+.model-window .privacy strong,.model-window .privacy p{font-size:var(--desk-small);margin:0}
+.model-window .current-service{padding:8px 12px;background:var(--folio-paper);border:1px solid var(--ui-line);border-radius:4px}
+.model-window .provider-choice{margin:12px 0;padding:0;border:0}
+.model-window .fields{gap:9px}
+.model-window .advanced-models{margin-top:12px}
+.model-window .advanced-models summary{width:100%;padding:9px 0}
+.model-window .model-actions{padding:10px 0}
+.model-window .assistant-settings :is(input,button,summary){scroll-margin-block:8px 88px}
+@media(max-height:640px){
+  .model-window .purpose-intro{padding:9px 0}
+  .model-window .current-service{padding:5px 10px}
+  .model-window .provider-choice{margin:8px 0}
+  .model-window .advanced-models{margin-top:8px}
+  .model-window .fields{gap:6px}
+  .model-window .model-actions{padding:7px 0}
+}
 .model-actions p{margin-right:auto;flex:1;min-width:140px;max-height:16vh;overflow:auto}
 .model-actions p.save-error,.save-error{color:var(--danger)}
 .load-failure,.loading{padding:26px 0}

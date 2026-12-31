@@ -14,7 +14,8 @@ import {canReadPage,comicSource,comicCompletion,pageLabel,type Chapter,type Comi
 import type {ProjectSummary} from '../writing'
 import RecentCover from './RecentCover.vue'
 import ReadingAlmanac from './ReadingAlmanac.vue'
-const showHistory=ref(false)
+const review=defineModel<import('../notebook').ReviewPlace>('review')
+const showHistory=ref(!!review.value)
 const room=computed(()=>study.value.extend?studyFor(study.value.last).room:undefined)
 const engraved=computed(()=>room.value===undefined||[0,1,4,6].includes(room.value))
 import emptyPrint from '../harbor-cat.svg?inline'
@@ -27,6 +28,7 @@ const emit=defineEmits<{
   create:[]
   blind:[]
   notebook:[]
+  excerptReady:[]
   phone:[]
   jump:[id:string,target:ReadingTarget]
   frame:[id:string,target:import('../notebook').Frame]
@@ -47,7 +49,7 @@ function drop(event:DragEvent){
   if(props.canImport)emit('import',event)
 }
 function progress(b:Book){
-  if(b.status==='read')return '已读完'
+  if(b.status==='read')return '已读'
   if(b.progress<=0)return recentTime(b)?'已开始':'未读'
   const value=bookProgressText(b)
   return value==='末页'?'读到末页':value
@@ -88,7 +90,7 @@ const comics=computed(()=>candidates(props.comics).map(c=>({
   place:c.current_title||'共 '+c.count+' 话',progress:pageLabel(c)||(c.last_read?'已看 '+c.read_count+' 话':'未读')
 })))
 type Entry=typeof books.value[number]|typeof comics.value[number]
-// 小说沿用书架进度，漫画只表示已看完的话数，不用当前页号估算全书百分比。
+// 已读是手动状态，收起进度线即可，保留书里的续读位置。漫画只按已看完的话数计算。
 function meter(entry:Entry){
   const value=entry.kind==='shelf'?entry.item.progress:
     entry.item.count?entry.item.read_count/entry.item.count*100:0
@@ -99,7 +101,7 @@ const recent=computed(()=>[...books.value,...comics.value].sort((a,b)=>
   b.stamp.localeCompare(a.stamp)||Number(b.started)-Number(a.started)||b.item.created_at.localeCompare(a.item.created_at)))
 const actionButton=ref<HTMLButtonElement>(),spread=ref<HTMLElement>()
 const focusSet=computed(()=>{
-  const all=recent.value
+  const all=recent.value.filter(e=>!skipped.value.includes(e.key))
   const fixed=desk.value.fixed.flatMap(key=>all.find(b=>b.key===key)??[])
   const list=[...new Set([all[0],...fixed,...all].filter(Boolean))].slice(0,7)
   const preview=all.find(e=>e.key===selected.value)
@@ -147,10 +149,10 @@ const stalePins=computed(()=>!props.incomplete&&desk.value.fixed.filter(id=>!rec
 const fixed=computed(()=>lead.value&&desk.value.fixed.includes(lead.value.key))
 const highlight=ref<BookNote>()
 const highlightBook=computed(()=>props.books.find(b=>b.id===highlight.value?.book_id&&mayExcerpt(b)))
-const noteBooks=computed(()=>desk.value.quote?props.books.filter(b=>b.note_count&&mayExcerpt(b)).slice(0,5000):[])
+const noteBooks=computed(()=>desk.value.quote?props.books.filter(b=>b.note_count&&mayExcerpt(b)&&!skipped.value.includes(deskKey(b))).slice(0,5000):[])
 watch(noteBooks,async(list,_,cleanup)=>{
   highlight.value=undefined
-  if(!list.length)return
+  if(!list.length){emit('excerptReady');return}
   const controller=new AbortController()
   cleanup(()=>controller.abort())
   const result=await api<{items:BookNote[]}>('/books/notes',{generation:props.generation,book_ids:list.map(b=>b.id),size:12},controller.signal).catch(()=>null)
@@ -158,10 +160,11 @@ watch(noteBooks,async(list,_,cleanup)=>{
     const i=Math.floor(Date.now()/86400000)%result.items.length
     highlight.value=result.items[i]
   }
+  if(!controller.signal.aborted)emit('excerptReady')
 },{immediate:true})
 function revisit(){
   const note=highlight.value
-  if(note&&highlightBook.value)emit('jump',note.book_id,{page:note.chapter+1,offset:note.offset,mark:note})
+  if(note&&highlightBook.value)emit('jump',note.book_id,{page:note.chapter+1,offset:note.offset,chapterId:note.chapter_id,mark:note,mode:'review'})
 }
 const art=ref<HTMLElement>(),height=ref(262)
 let measure:ResizeObserver|undefined
@@ -287,8 +290,44 @@ watch(book,async(b,_,onCleanup)=>{
       <button class="link first-create" @click="emit('create')"><PenLine/>新建作品</button>
     </div>
   </div>
+  <section v-else-if="!lead" class="manuscript-home" aria-label="最近的手稿" :class="{dragged}"
+    @dragenter.prevent="drag" @dragover.prevent="drag" @dragleave="leave" @drop.prevent="drop"
+    @pointermove="dragged=false" @focusin="dragged=false">
+    <div class="manuscript-stage">
+      <div class="manuscript-art" aria-hidden="true">
+        <div class="desk-art"><DeskPrint/></div>
+        <div class="manuscript-page">
+          <span>手稿</span>
+          <b dir="auto">{{projects[0].title}}</b>
+          <small>光猫阅读</small>
+        </div>
+      </div>
+      <div class="manuscript-copy">
+        <span>最近修改</span>
+        <h1 dir="auto" :title="projects[0].title">{{projects[0].title}}</h1>
+        <p>{{projects[0].chapter_count}} 章　<time :datetime="projects[0].updated_at">{{shortDate(projects[0].updated_at)}}</time></p>
+        <button class="primary" @click="emit('open','writing',projects[0].id)"><PenLine/>继续写作</button>
+      </div>
+    </div>
+    <div class="manuscript-foot">
+      <div class="manuscript-links">
+        <h2>其他手稿</h2>
+        <button v-for="project in projects.slice(1,3)" :key="project.id" class="plain" @click="emit('open','writing',project.id)">
+          <span class="clip" dir="auto" :title="project.title">{{project.title}}</span><ChevronRight/>
+        </button>
+        <button class="plain" @click="emit('create')"><Plus/>新建作品</button>
+        <button class="plain" @click="emit('open','writing')">全部作品<ArrowRight/></button>
+      </div>
+      <div class="manuscript-links">
+        <h2>{{dragged?'松开以导入':'开始阅读'}}</h2>
+        <button class="plain" :disabled="!canImport" @click="emit('import','file')"><BookOpen/>导入本地书籍</button>
+        <button class="plain" @click="emit('importComic')"><PanelsTopLeft/>导入漫画</button>
+        <button class="plain" :disabled="!canImport" @click="emit('phone')"><Smartphone/>手机传书</button>
+      </div>
+    </div>
+  </section>
   <div v-else class="ink-home-body">
-    <article v-if="lead" ref="spread" class="ink-lead" aria-label="最近的书" @keydown="leadKey"
+    <article ref="spread" class="ink-lead" aria-label="最近的书" @keydown="leadKey"
       :class="{'one-book':!strips.length&&!projects.length}">
       <div class="lead-binding" ref="art">
         <div class="desk-art" aria-hidden="true"><DeskPrint v-if="engraved"/></div>
@@ -297,15 +336,16 @@ watch(book,async(b,_,onCleanup)=>{
         </button>
         <div v-if="focusSet.length>1" class="lead-turns">
           <button class="plain" aria-label="预览上一本" title="上一本　←" @click="turnLead(-1)"><ChevronLeft/></button>
-          <button class="plain" aria-label="回到最近一本" title="回到最近一本　Home" @click="selected=''">
-            {{String(leadIndex+1).padStart(2,'0')}} <span>/</span> {{String(focusSet.length).padStart(2,'0')}}
+          <button class="plain lead-reset" :class="{preview:leadIndex>0}" aria-label="回到最近一本" aria-keyshortcuts="Home" title="回到最近一本　Home" @click="selected=''">
+            <template v-if="leadIndex>0">回到最近</template>
+            <template v-else>01 <span>/</span> {{String(focusSet.length).padStart(2,'0')}}</template>
           </button>
           <button class="plain" aria-label="预览下一本" title="下一本　→" @click="turnLead(1)"><ChevronRight/></button>
         </div>
       </div>
       <div class="lead-copy">
         <header class="resume-line">
-          <h2>今天的书桌</h2>
+          <h2>{{leadIndex>0?'书桌预览 '+(leadIndex+1)+' / '+focusSet.length:'今天的书桌'}}</h2>
           <button v-if="stalePins.length&&desk.fixed.length>=4" class="plain" title="仅取消当前书桌无法显示的固定项"
             @click="saveDesk({fixed:desk.fixed.filter(id=>!stalePins.includes(id))})">清理空位</button>
           <button class="plain" :aria-label="fixed?'取消固定':'固定在书桌'" :aria-pressed="fixed"
@@ -323,7 +363,7 @@ watch(book,async(b,_,onCleanup)=>{
         <small v-if="leadNote" class="lead-note">{{leadNote}}</small>
         <small v-else-if="failed" role="status">本章暂时无法预览</small>
         <footer>
-          <button ref="actionButton" class="primary" @click="open(lead)">{{action}}</button>
+          <button ref="actionButton" class="primary" :data-resume="lead.key" @click="open(lead)">{{action}}</button>
           <template v-if="away">
             <button v-if="!book||(book.format==='pdf'?book.state.page>1:book.state.chapter>0)" class="plain" :disabled="starting" title="本次回顾不改变阅读进度" @click="returnToBook(true)">回顾上{{book?(book.format==='pdf'?'一页':'一章'):'一话'}}</button>
             <button class="plain" :disabled="starting" title="从开篇开始，后续进度从这里接着记录" @click="returnToBook(false)">从头重读</button>
@@ -335,9 +375,9 @@ watch(book,async(b,_,onCleanup)=>{
       <aside class="desk-letter">
         <div class="window-print" aria-hidden="true"><DeskPrint scroll/></div>
         <div v-if="highlight&&highlightBook" class="saved-line">
-          <button class="plain note-link" :title="'《'+highlightBook.title+'》 · 回到原文'" @click="revisit">
+          <button class="plain note-link" :data-excerpt="highlight.id" :title="'《'+highlightBook.title+'》 · 回到原文，不改进度'" @click="revisit">
             <span>{{highlight.quote}}</span>
-            <small class="clip">《{{highlightBook.title}}》</small>
+            <small class="clip">回到原文 · 《{{highlightBook.title}}》</small>
           </button>
           <button class="plain little-x" aria-label="关闭书桌摘录" @click="saveDesk({quote:false})"><X/></button>
         </div>
@@ -352,6 +392,7 @@ watch(book,async(b,_,onCleanup)=>{
       <button class="plain desk-phone" :disabled="!canImport" title="手机传书" @click="emit('phone')"><Smartphone/><span>手机传书</span></button>
       <button class="plain desk-import" :disabled="!canImport" title="导入书籍" @click="emit('import','file')"><Plus/>导入</button>
     </div>
+    <p v-if="skipped.length" role="status" class="desk-snooze">本次浏览已收起 {{skipped.length}} 本，离开最近页后恢复。<button class="plain" @click="skipped.pop()">撤销上一次</button></p>
     <section v-for="row in strips"  :key="row.key" class="home-shelf" :class="{'reading-queue':row.key==='recent'}">
       <header>
         <h2>{{row.title}}</h2>
@@ -363,18 +404,18 @@ watch(book,async(b,_,onCleanup)=>{
       </header>
       <div class="ink-row-books">
         <div v-for="entry in row.list" :key="entry.key" class="home-book" :class="{'recent-line':row.key==='recent'}">
-          <button class="ink-return" :title="[entry.item.title,entry.credit,entry.place].join(' · ')" @click="open(entry)">
+          <button class="ink-return" :data-resume="entry.key" :title="[entry.item.title,entry.credit,entry.place].join(' · ')" @click="open(entry)">
             <RecentCover :item="entry.item" local-only/>
             <strong class="clip">{{entry.item.title}}</strong>
             <span class="reading-label">
               <span class="clip">{{row.key==='reunion'?shortDate(entry.stamp)+' 读过':entry.kind==='comics'&&entry.started?entry.place:entry.credit}}</span>
               <span>{{entry.progress}}</span>
             </span>
-            <span v-if="entry.started" class="ink-meter" aria-hidden="true"><i :style="{width:meter(entry)}"></i></span>
+            <span v-if="entry.started&&(entry.kind==='comics'||entry.item.status!=='read')" class="ink-meter" aria-hidden="true"><i :style="{width:meter(entry)}"></i></span>
           </button>
           <div class="home-actions">
             <button class="preview" :aria-label="'预览 '+entry.item.title" title="在上方预览" @click="preview(entry)"><Eye/>预览</button>
-            <button v-if="row.key==='reunion'" class="peek" :aria-label="'这次跳过 '+entry.item.title" @click="skipped.push(entry.key)">稍后</button>
+            <button v-if="row.key==='reunion'" class="peek" title="本次浏览暂时收起，离开最近页后恢复" :aria-label="'这次跳过 '+entry.item.title" @click="skipped.push(entry.key)">稍后</button>
             <button v-else class="peek" :aria-label="'查看详情 '+entry.item.title" :data-inspect="entry.key" title="查看详情" @click="emit('inspect',entry.kind,entry.item.id)"><Info/>详情</button>
           </div>
         </div>
@@ -389,8 +430,8 @@ watch(book,async(b,_,onCleanup)=>{
       </div>
     </section>
   </div>
-  <ReadingAlmanac v-if="showHistory" :books="props.books" :comics="props.comics" :generation="generation"
-    @open="(tab,id)=>{showHistory=false;emit('open',tab,id)}" @close="showHistory=false"/>
+  <ReadingAlmanac v-if="showHistory" :initial="review" :books="props.books" :comics="props.comics" :generation="generation"
+    @open="(tab,id,place)=>{review=quietReading?undefined:place;showHistory=false;emit('open',tab,id)}" @close="review=undefined;showHistory=false"/>
 </template>
 
 <style src="../recent.css"></style>

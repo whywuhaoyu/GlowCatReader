@@ -23,7 +23,14 @@ export type Scope={mode:'default'|'groups'|'picked'|'all';keys:string[]}
 export const defaultScope=():Scope=>({mode:'default',keys:[]})
 export type CenterSection='browse'|'enabled'|'groups'|'feeds'|'health'|'custom'
 export type CenterFilter=Family|'all'|'official'|'open'|'server'
-export type CenterEntry={section?:CenterSection;filter?:CenterFilter;id?:string;group?:string}
+// 只随当前窗口的返回栈传递，不写入偏好，不携带规则、地址、诊断正文或编辑草稿。
+export type CenterPlace={
+  query:string;page:number;top:number;ordering:string;reversed:boolean;filters:boolean;conditions:Record<string,string>
+  phase:'all'|'running'|'pending'|'ready'|'failed';checked:string[];anchor:string;expanded:string;fromSettings:boolean
+  groups?:{page:number;size:number;kind:string;order:string}
+  feed?:{id:string;revision:string;filter:string;chosen:string[];page:number;size:number;top:number}
+}
+export type CenterEntry={section?:CenterSection;filter?:CenterFilter;id?:string;group?:string;place?:CenterPlace}
 export type DiscoverEntry={family:Family;scope?:Scope;query?:string;submit?:boolean;purpose?:Purpose}
 type Preferences={
   groups:Group[];priority:string[];favorites:string[];pins:string[];used:Record<string,string>
@@ -240,6 +247,15 @@ export async function changeSources(generation:string,items:Entry[],action:{enab
     throw Error((saved.length?'已更改 '+saved.length+' 项，其余请核对。':'')+friendlyError(e))
   }
   centerVersion.value++
+}
+export function diagnosticAction(item:Entry,issue?:string){
+  const error=issue||item.test?.error||''
+  if(/登录|账号|验证|付费|访问受限/.test(error))return '核对访问条件'
+  if(/超时|连接|网络|证书|域名/.test(error))return '检查连接'
+  if(issue)return '重试检测'
+  if(item.platform)return '核对官网入口'
+  if(item.access==='server')return '检查书库设置'
+  return item.builtin?'更换检测关键词':'核对来源规则'
 }
 export function health(item:Entry){
   if(item.platform)return item.test?.state?siteStates[item.test.state]:'仅限官网'

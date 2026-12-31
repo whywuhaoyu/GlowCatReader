@@ -197,11 +197,19 @@ async function schedule(){
   await refresh()
 }
 async function action(book_id:string,action:string,chapter_id=''){
+  if(pollError.value||!polled.value||action!=='pause'&&privacy.value.localOnly)return
   const token=serial
-  const result=await post('downloads/action',{book_id,action,chapter_id})
-  if(token!==serial)return
-  if(!result.changed)message.value='当前没有可操作的章节，请检查书源授权和原站目录。'
-  await poll()
+  try{
+    const result=await post('downloads/action',{book_id,action,chapter_id})
+    if(token===serial&&!result.changed)message.value='当前没有可操作的章节，请检查书源授权和原站目录。'
+  }finally{
+    if(token===serial){
+      // 旧轮询可能早于本次操作。等操作后的新快照返回，再重新开放行内和批量按钮。
+      pausePoll()
+      if(hidden())pollError.value='任务状态已变化，返回后将重新读取。'
+      await poll()
+    }
+  }
 }
 function count(list:NovelTask[],status:string){return list.filter(t=>t.status===status).length}
 function pausePoll(){
@@ -252,7 +260,7 @@ defineExpose({refresh,sourceNames})
         <div class="online-filter" role="group" aria-label="筛选下载任务">
           <button v-for="(label,k) in taskFilters" :key="k" :aria-pressed="taskFilter===k" @click="taskFilter=k">{{label}}</button>
         </div>
-        <small v-if="polled">{{queues.length}} 本 · 已下载 {{count(tasks,'done')}} 章</small>
+        <small v-if="polled">共 {{queues.length}} 本 {{tasks.length}} 章 · 已下载 {{count(tasks,'done')}} 章<template v-if="taskFilter!=='all'"> · 当前 {{visibleQueues.length}} 本 {{tasks.filter(matchesTask).length}} 章</template></small>
         <button :disabled="running||polling" @click="run(poll)"><RefreshCw/>刷新</button>
       </header>
       <p class="online-message" v-if="message" role="status">{{message}}</p>

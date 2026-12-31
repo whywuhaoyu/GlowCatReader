@@ -2,7 +2,5 @@
 
 /* 小窗口保留完整的书架操作，给书名和阅读进度留出空间。 */
 @media(max-height:680px),(max-width:1020px){
-  .ink-window .books-space :is(.books-footer,.books-batch-toolbar){min-height:40px}
-  .ink-window .books-space .books-batch-toolbar{font-size:12px;gap:4px;padding:5px 6px}
-  .ink-window .books-space .books-batch-toolbar button{min-height:30px;min-width:30px;padding:3px 5px;font-size:12px;gap:4px}
+  .ink-window .books-space .books-footer{min-height:40px}
 }

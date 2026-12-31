@@ -6,7 +6,7 @@ import type {Book,BookGroup} from './book_types'
 import {searchText} from './search_text'
 import {duplicateSets} from './book_extras'
 import {seriesFor} from './catalogue'
-import {savedChoice,usePicture} from './cover_design'
+import {hasDesign,savedChoice,usePicture} from './cover_design'
 
 // 按书源 ID 去重，同名副本保留可区分的短标识，搜索、筛选和换源共用同一规则。
 export function sourceLabels(books:Pick<Book,'source_id'|'source_name'>[],sources:{id:string;name:string}[]=[]){
@@ -53,9 +53,8 @@ export function localEditionLabels(books:readonly Book[]):Map<string,string>{
 }
 export const recentTime=(b:Book)=>b.last_opened_at>b.state.updated_at?b.last_opened_at:b.state.updated_at||b.last_opened_at||''
 export function progressText(value:number){
-  if(value>0&&value<1)return '<1%'
-  if(value>99&&value<100)return '>99%'
-  return Math.round(value)+'%'
+  // 书卡与正文共用精度，整百分数只省略末尾的 .0，不把 87.5% 写成 88%。
+  return preciseProgress(value).replace(/\.0%$/, '%')
 }
 // PDF 进度记录的是当前页号，打开末页不等于读者已确认读完。
 function pendingPdfEnd(book:Book){
@@ -96,7 +95,7 @@ function readingBands(book:Book){
 function coverKind(book:Book){
   const choice=savedChoice(book)
   if(usePicture(book,choice))return 'picture'
-  return choice.series||choice.tone||choice.variant||choice.insteadOf?'personal':'default'
+  return hasDesign(book)?'personal':'default'
 }
 type Flag='pin'|'favorite'|'later'|'paused'
 export function readShelfFlags():Record<string,Flag[]>{

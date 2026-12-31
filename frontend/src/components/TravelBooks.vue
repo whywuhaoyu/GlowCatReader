@@ -47,7 +47,7 @@ async function inspect(){
   results.value=found
   const ok=[...found.values()].filter(err=>!err.length).length
   message.value=ok+' / '+total+' 部已核对，可离线阅读'+(ok===total?'。':'，其余请查看下方说明。')
- }finally{busy.value=false}
+ }catch{message.value=signal.aborted?'检查已取消。':'检查未完成，请核对文件后重试。'}finally{busy.value=false}
 }
 function save(){
  const name=title.value.trim()

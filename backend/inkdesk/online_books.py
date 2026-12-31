@@ -10,7 +10,7 @@ import time
 from . import novel_gutenberg, novel_sources, source_rules, source_policy as policy
 from .books import text_markup
 from .comic_net_sources import digest, request as fetch, verify_image
-from .store import dumps, now, uid
+from .store import dumps, now, uid, download_storage_error
 
 
 def one(db, sql, args):
@@ -519,6 +519,7 @@ class OnlineBooks:
             return dict(changed=db.execute(query,args).rowcount)
 
     def tasks(self):
+        self.store.check_download_writes('novels')
         if self.queue_error:
             raise ValueError(self.queue_error)
         with self.store.read() as db:
@@ -576,9 +577,13 @@ class OnlineBooks:
                     db.execute('UPDATE online_chapters SET content=?,checksum=? WHERE book_id=? AND id=?',
                                (text,digest(text),key,cid))
         except Exception as e:
-            with self.store.transaction(gen) as db:
+            message = download_storage_error(e) or error_message(e)
+
+            def mark_failed(db):
                 db.execute("""UPDATE online_downloads SET status='failed',error=?,ticket='',updated=?
-                    WHERE ticket=? AND status='running'""",(error_message(e),now(),ticket))
+                    WHERE ticket=? AND status='running'""", (message, now(), ticket))
+
+            self.store.record_download_error('novels', gen, self.stop, mark_failed)
         return True
 
     def start(self):

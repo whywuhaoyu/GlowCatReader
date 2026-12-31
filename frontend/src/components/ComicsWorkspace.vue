@@ -14,16 +14,17 @@ import ShelfRoom from './ShelfRoom.vue'
 import ShelfWalk from './ShelfWalk.vue'
 import {activeList,currentList,showStudio,arranged,catalogue,automaticSort} from '../catalogue'
 import StudyBar from './StudyBar.vue'
+import ShelfBatchBar from './ShelfBatchBar.vue'
 import {study,updateStudy,startTrail,type Trail,useRoomWorkspace,studyImmersive} from '../study'
 import ShelfFilter from './ShelfFilter.vue'
 import ShelfFolders from './ShelfFolders.vue'
 import FolderEditor from './FolderEditor.vue'
-import {cycleDialogFocus,leadingItem,revealItem,useShelfLayout} from '../shelf_layout'
+import {cycleDialogFocus,leadingItem,revealItem,useShelfLayout,useShelfSelection} from '../shelf_layout'
 import ComicReader from './ComicReader.vue'
 import Cover from './Cover.vue'
 import CoverWorkshop from './CoverWorkshop.vue'
 import {adoptPicture,asComicCover,savedChoice,usePicture,type WorkshopBook} from '../cover_design'
-import {coverMode,canShow,inPrivate,shield} from '../privacy'
+import {coverMode,canShow,inPrivate,shield,privacyVersion,quietReading} from '../privacy'
 import {Shield} from 'lucide-vue-next'
 import type {CenterEntry,DiscoverEntry} from '../source_center'
 import DiscoveryPage from './DiscoveryPage.vue'
@@ -39,9 +40,9 @@ import ComicBatchDialog from './ComicBatchDialog.vue'
 import '../books.css'
 import '../comics.css'
 
-const props=defineProps<{generation:string;initialImportedIds?:string[];initialComicId?:string;initialFrame?:import('../notebook').Frame;initialDetailId?:string;fromCatalogue?:boolean;initialUpdates?:boolean;initialSources?:boolean;initialImport?:boolean;initialTrash?:boolean;initialSection?:keyof typeof tabs|'platforms';initialDiscovery?:DiscoverEntry}>()
+const props=defineProps<{generation:string;initialShelfState?:unknown;initialImportedIds?:string[];initialComicId?:string;recentReturn?:string;resultsReturn?:string;initialFrame?:import('../notebook').Frame;initialDetailId?:string;fromCatalogue?:boolean;initialUpdates?:boolean;initialSources?:boolean;initialImport?:boolean;initialTrash?:boolean;initialSection?:keyof typeof tabs|'platforms';initialDiscovery?:DiscoverEntry}>()
 const generation=props.generation
-const emit=defineEmits<{phone:[];viewChange:[value:boolean];closePreview:[];sources:[entry:CenterEntry];discover:[entry:DiscoverEntry];downloads:[comic:boolean];updates:[comic:boolean];back:[];sectionChange:[section:keyof typeof tabs]}>()
+const emit=defineEmits<{'study-settings':[family:'novel'|'comic'];phone:[];viewChange:[value:boolean];closePreview:[];sources:[entry:CenterEntry];discover:[entry:DiscoverEntry];downloads:[comic:boolean];updates:[comic:boolean];back:[];sectionChange:[section:keyof typeof tabs]}>()
 const tabs={shelf:'我的漫画',discover:'发现漫画',updates:'我的追更',downloads:'下载管理',sources:'来源中心'}
 const statusLabels={all:'全部',want:'想看',reading:'在看',done:'已看完'}
 const sorts=[{value:'last_read',label:'最近阅读'},{value:'updated_at',label:'最近更新'},{value:'created_at',label:'导入时间'},{value:'title',label:'漫画名称'},{value:'progress',label:'阅读进度'}]
@@ -52,7 +53,18 @@ const findInput=ref<HTMLInputElement>(),filtersOpen=ref(false)
 const filters=ref<Record<string,string[]>>({})
 type RemovedFolder={name:string;position:number}
 const lastMove=ref<{field:FolderType;target:string;previous:Record<string,string>;removed?:RemovedFolder|null}>()
+const movePrivate=ref(false)
+const moveDetail=computed(()=>{
+  const move=lastMove.value
+  if(!move||movePrivate.value!==inPrivate.value||tab.value!=='shelf'||detail.value)return ''
+  const label=move.field==='category'?'分类':'分组'
+  const count=Object.keys(move.previous).length
+  if(move.removed)return '已删除'+label+'「'+move.removed.name+'」'+(count?'，'+count+' 部漫画已移入未'+label:'')
+  return count+' 部漫画已移至「'+(move.target||'未'+label)+'」'
+})
+watch(inPrivate,()=>{message.value='';error.value=''})
 function rememberMove(move:NonNullable<typeof lastMove.value>){
+  movePrivate.value=inPrivate.value
   clearTimeout(undoTimer)
   lastMove.value=move
   undoTimer=window.setTimeout(()=>{lastMove.value=undefined},10000)
@@ -64,6 +76,8 @@ const compactQuery=window.matchMedia('(max-width:1000px)')
 const foldersOpen=ref(false),folderToggle=ref<HTMLButtonElement>()
 let wideFoldersOpen=false
 function resizeLibrary(){
+  // 实体视图用浮层，不挤占书架列宽。跨过平面视图的断点时保留正在操作的分组。
+  if(physical.value)return
   if(compactQuery.matches){
     wideFoldersOpen=foldersOpen.value
     foldersOpen.value=false
@@ -170,7 +184,7 @@ const currentShelf=computed(()=>shelf.value==='received'?'本次导入':shelves.
   shelf.value.slice(shelf.value.indexOf(':')+1)||(shelf.value.startsWith('category:')?'未分类':'未分组'))
 function searchAll(){
   const term=q.value
-  selectShelf('all')
+  browseShelf('all')
   q.value=term
 }
 const baseVisible=computed(()=>{
@@ -190,30 +204,47 @@ const baseVisible=computed(()=>{
 })
 const pickedList=computed(()=>activeList('comic'))
 const visible=computed(()=>arranged(baseVisible.value,'comic',inPrivate.value||shelf.value==='trash'))
-function applyList(id:string){
+const canArrange=computed(()=>!inPrivate.value&&shelf.value!=='trash')
+const listOrder=computed(()=>canArrange.value&&!!pickedList.value&&!pickedList.value.rules.length)
+const manualOrder=computed(()=>canArrange.value&&!listOrder.value&&catalogue.value.comic.manual)
+const catalogueOrder=()=>!pickedList.value&&shelf.value==='all'&&!chips.value.length&&!q.value?baseVisible.value.map(w=>w.id):undefined
+function openCatalogue(page:import('../catalogue').PageName){
+  const items=visible.value
+  const current=items.some(w=>w.id===roomChoice.value)?roomChoice.value:items[0]?.id
+  showStudio('comic',current,page,catalogueOrder())
+}
+async function applyList(id:string,target?:string){
+  walk.value=undefined
+  studyImmersive.value=false
   selectShelf('all')
   currentList.comic=id
+  if(!target)return
+  updateStudy('comic',{physical:true,poses:true})
+  await nextTick()
+  chooseComic(target)
+  await nextTick()
+  roomPane.value?.focusBook()
 }
 // 单部藏书保留横向续看区。多部作品统一按当前排序排成完整的行，键盘与 Shift 选择共用相同顺序。
-const feature=computed(()=>view.value==='grid'&&density.value==='standard'&&sort.value==='last_read'&&shelf.value==='all'
-  &&!q.value.trim()&&!chips.value.length&&!organizing.value?visible.value[0]:undefined)
-const solo=computed(()=>!!feature.value&&visible.value.length===1)
+const solo=computed(()=>view.value==='grid'&&density.value==='standard'&&shelf.value!=='trash'&&visible.value.length===1)
+const feature=computed(()=>solo.value||(view.value==='grid'&&density.value==='standard'&&sort.value==='last_read'&&shelf.value==='all'
+  &&!q.value.trim()&&!chips.value.length)?visible.value[0]:undefined)
 function gridProgress(c:Comic){
   if(!c.count)return allWithdrawn(c)?'章节已撤下':'暂无章节'
   const label=c.read_count?'已读 '+c.read_count+' 话':c.current_title||c.last_read?'在读':'未读'
   return label+' / 共 '+c.count+' 话'
 }
 function quickShelf(key:string){
+  if(shelf.value==='trash'||!organizing.value)reset()
   shelf.value=key
   filtersOpen.value=false
-  reset()
   main.value?.scrollTo(0,0)
 }
 const readingPlace=(c:Comic)=>[c.current_title,pageLabel(c)].filter(Boolean).join(' · ')
-const unified=computed(()=>tab.value==='shelf'&&!inPrivate.value&&shelf.value!=='trash'&&!organizing.value)
+const unified=computed(()=>tab.value==='shelf'&&!inPrivate.value&&shelf.value!=='trash')
 const walk=ref<Trail>()
 const walkPane=ref<{keys:(e:KeyboardEvent)=>void}>()
-const {physical,selected:roomChoice,choose:chooseComic,roomPane,studyBar}=useRoomWorkspace('comic',unified,
+const {physical,selected:roomChoice,choose:chooseComic,roomPane,studyBar,organizeButton,batchTab}=useRoomWorkspace('comic',unified,organizing,
   computed(()=>!!(pickedList.value||q.value||chips.value.length||shelf.value!=='all')),visible,gallery,undefined,walk)
 if(sorts.some(o=>o.value===study.value.comic.sort))sort.value=study.value.comic.sort
 watch(physical,on=>{if(!on)roomRequest?.abort()},{flush:'sync'})
@@ -230,6 +261,7 @@ function edition(c:Comic){
 const cover=(c:Comic)=>asComicCover(c).cover_url!
 const coverBook=(c:Comic)=>asComicCover(c,!failed.value.has(c.id))
 const showOriginal=(c:Comic)=>{const book=coverBook(c);return usePicture(book,savedChoice(book))}
+const coverWorkshop=ref<InstanceType<typeof CoverWorkshop>>()
 const jacketTargets=ref<WorkshopBook[]>([])
 function workshop(items:Comic[]){
   if(!busy.value&&!coverBusy.value)jacketTargets.value=items.map(coverBook)
@@ -268,7 +300,19 @@ function selectAll(){
   anchor.value=''
   selected.value=selected.value.length===visible.value.length?[]:visible.value.map(c=>c.id)
 }
-function selectShelf(key:string){currentList.comic='';shelf.value=key;resetFilters();filtersOpen.value=false;reset();main.value?.scrollTo(0,0)}
+function closeFolders(){
+  foldersOpen.value=false
+  void nextTick(()=>(studyBar.value?.folderButton||folderToggle.value)?.focus({preventScroll:true}))
+}
+function browseShelf(key:string){
+  studyBar.value?.finishBrowse()
+  selectShelf(key,organizing.value&&shelf.value!=='trash'&&key!=='trash')
+}
+function selectShelf(key:string,keepOrganizing=false){
+  currentList.comic='';shelf.value=key;resetFilters();filtersOpen.value=false
+  if(!keepOrganizing)reset()
+  main.value?.scrollTo(0,0)
+}
 const comicNetwork=ref<InstanceType<typeof ComicNetwork>>()
 function requestSourceLeave(next:()=>void){
   if(comicNetwork.value)comicNetwork.value.requestSourceLeave(next)
@@ -303,7 +347,8 @@ watch(shelfReady,ready=>{
   if(!selector||document.activeElement!==document.body)return
   const row=gallery.value?revealItem(gallery.value,id,'nearest'):undefined
   const target=row?.querySelector<HTMLButtonElement>(selector)||row?.querySelector<HTMLButtonElement>('.cm-cover')||findInput.value
-  target?.focus({preventScroll:true})
+  if(target)target.focus({preventScroll:true})
+  else studyBar.value?.focus()
 },{flush:'post'})
 async function getDetail(id:string,fromRoom=false){
   const path='/comics/detail/'+id
@@ -338,7 +383,7 @@ function back(){
   detail.value=undefined
   if(home)emit('closePreview')
 }
-function read(id:string,chapter?:string,page?:number,offset?:number,fromRoom=false,half?:'left'|'right',review=false){
+function read(id:string,chapter?:string,page?:number,offset?:number,fromRoom=false,half?:'left'|'right',review=false,fromRecent=false){
   return run(async()=>{
     const comic=await getDetail(id,fromRoom)
     if(!comic)return
@@ -353,30 +398,49 @@ function read(id:string,chapter?:string,page?:number,offset?:number,fromRoom=fal
         target?.revised?'来源已改版，请先核对下载内容。原进度已保留。':'当前章节不可用，请从目录选择可阅读的章节。')
       return
     }
-    message.value='';reading.value={comic,chapter,page,offset,half,review};emit('viewChange',true)
+    message.value='';reading.value={comic,chapter,page,offset,half,review,fromRecent,
+      trigger:review&&detail.value&&document.activeElement instanceof HTMLButtonElement?document.activeElement:undefined};emit('viewChange',true)
   })
 }
 async function closeReader(){
+  const {fromRecent,trigger}=reading.value||{}
   reading.value=undefined
   emit('viewChange',false)
+  if(fromRecent){emit('back');return}
   await refresh()
+  await nextTick()
+  if(trigger?.isConnected&&!trigger.disabled&&document.activeElement===document.body)trigger.focus({preventScroll:true})
 }
+const selectFromSpace=useShelfSelection(()=>visible.value,()=>selected.value,()=>busy.value||!libraryReady.value||!!modal.value,ids=>{
+  selected.value=ids
+  anchor.value=ids.at(-1)||''
+  if(ids.length)organizing.value=true
+})
 function clickRow(c:Comic,e:MouseEvent){
   if(view.value==='rows'&&!(e.target as Element).closest('button,input,label'))toggle(c,e)
 }
 function toggle(c:Comic,e:MouseEvent,info=false){
-  if(!c.trashed&&!organizing.value&&!e.ctrlKey&&!e.shiftKey){openFromShelf(c,e,info);return}
+  if(!c.trashed&&!organizing.value&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){openFromShelf(c,e,info);return}
   organizing.value=true
   const choice=new Set(selected.value),ids=visible.value.map(i=>i.id)
   const a=ids.indexOf(anchor.value),b=ids.indexOf(c.id)
-  if(e.shiftKey&&a!==-1)ids.slice(Math.min(a,b),Math.max(a,b)+1).forEach(id=>choice.add(id))
+  if(e.shiftKey&&a!==-1&&b!==-1){
+    if(!e.ctrlKey&&!e.metaKey)choice.clear()
+    ids.slice(Math.min(a,b),Math.max(a,b)+1).forEach(id=>choice.add(id))
+    selected.value=[...choice]
+    return
+  }
   else if(choice.has(c.id))choice.delete(c.id)
   else choice.add(c.id)
-  selected.value=[...choice];anchor.value=c.id
+  selected.value=[...choice];anchor.value=choice.size?c.id:''
 }
-const picked=computed(()=>{
-  const ids=new Set(selected.value)
-  return visible.value.filter(c=>ids.has(c.id))
+const selectedIds=computed(()=>new Set(selected.value))
+const picked=computed(()=>visible.value.filter(c=>selectedIds.value.has(c.id)))
+watch(visible,items=>{
+  if(!selected.value.length)return
+  const allowed=new Set(items.map(c=>c.id))
+  selected.value=selected.value.filter(id=>allowed.has(id))
+  if(!allowed.has(anchor.value))anchor.value=''
 })
 type BatchField=FolderType|'status'|'trashed'
 const batch=ref<{field:BatchField;items:Comic[]}>()
@@ -403,11 +467,11 @@ function closeBatch(){
 }
 function undoOrganization(){
   const move=lastMove.value
-  if(!move)return
+  if(!move||!moveDetail.value)return
   return run(async()=>{
     await api('/comics/undo-organization',move)
     lastMove.value=undefined;clearTimeout(undoTimer)
-    await reload();notify('已撤销上一次整理')
+    await reload();notify('已撤销上次整理。')
   })
 }
 function change(ids:string[],props:Record<string,unknown>){
@@ -422,12 +486,16 @@ function change(ids:string[],props:Record<string,unknown>){
     if(props.trashed)detail.value=undefined
     if(modal.value)modal.value=''
     batch.value=undefined
-    ids.forEach(id=>failed.value.delete(id));reset();await reload()
+    // 连续整理时不主动退出。重载后由 visible 排除已移出当前分组或已回收的作品。
+    ids.forEach(id=>failed.value.delete(id))
+    await reload()
     if(field){
       if(foldersOpen.value&&!folderQuery.value)folderBrowser.value?.reveal(field==='category'?'categories':'groups')
-      notify(ids.length+' 部漫画已移至「'+(target||(field==='category'?'未分类':'未分组'))+'」')
+      const changed=Object.keys(previous).length
+      notify(changed?changed+' 部漫画已移至「'+(target||(field==='category'?'未分类':'未分组'))+'」':'所选漫画已在目标位置，无需更改。')
     }
     else if('trashed' in props)notify(ids.length+(props.trashed?' 部漫画已移入回收站':' 部漫画已恢复'))
+    else if(props.status==='want'||props.status==='reading'||props.status==='done')notify(ids.length+' 部漫画已设为「'+statusLabels[props.status]+'」')
     else notify(warning||'已更新 '+ids.length+' 部漫画')
   })
 }
@@ -549,7 +617,11 @@ function relink(id=''){
 }
 function dismiss(exit?:()=>void){
   if(busy.value||coverBusy.value||importer.value?.busy||discardDialog.value?.open)return
-  if(jacketTargets.value.length){jacketTargets.value=[];return}
+  if(jacketTargets.value.length){
+    if(exit)coverWorkshop.value?.requestExit(()=>dismiss(exit))
+    else coverWorkshop.value?.leave()
+    return
+  }
   if(modal.value==='edit'&&(form.value.custom_cover||editSnapshot()!==editBaseline)){
     exitAfterDiscard=exit
     discardDialog.value?.showModal()
@@ -582,21 +654,22 @@ function consumeBack(){
 }
 function shortcuts(e:KeyboardEvent){
   if(activePlatform.value||e.defaultPrevented||e.isComposing||reading.value||modal.value||batch.value||document.querySelector('.settings-open,[aria-modal="true"],dialog[open]'))return
-  if(e.key==='Escape'&&document.querySelector(':popover-open'))return
+  if(document.querySelector(':popover-open'))return
   detailPane.value?.shortcuts(e)
   if(e.defaultPrevented)return
+  if(!detail.value&&organizing.value&&batchTab(e))return
   if(!detail.value&&walkPane.value){walkPane.value.keys(e);return}
   if(e.target===findInput.value&&e.key==='Escape'&&q.value){e.preventDefault();q.value='';return}
   if(tab.value==='shelf'&&!detail.value&&!busy.value&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&
     !(e.target as Element)?.closest('input,textarea,select,[contenteditable],.app-select,.app-select-menu')){
-    if(e.key.toLowerCase()==='a'&&visible.value.length){
+    if(e.key.toLowerCase()==='a'&&visible.value.length&&libraryReady.value){
       e.preventDefault()
       organizing.value=true
       anchor.value=''
       selected.value=visible.value.map(c=>c.id)
       return
     }
-    if(e.key.toLowerCase()==='z'&&lastMove.value){
+    if(e.key.toLowerCase()==='z'&&moveDetail.value){
       e.preventDefault()
       void undoOrganization()
       return
@@ -609,30 +682,57 @@ function shortcuts(e:KeyboardEvent){
   }else if(e.key==='Escape'&&!(e.target instanceof HTMLInputElement)){
     if(detail.value)void back()
     else if(filtersOpen.value)filtersOpen.value=false
+    else if(physical.value&&foldersOpen.value)closeFolders()
     else if(organizing.value)reset()
-    else if(foldersOpen.value){foldersOpen.value=false;folderToggle.value?.focus()}
+    else if(foldersOpen.value)closeFolders()
   }
+}
+function shelfState(){
+  if(tab.value!=='shelf'||reading.value||inPrivate.value||shield.value||quietReading.value)return
+  return {
+    family:'comic' as const,generation:props.generation,privacy:privacyVersion.value,
+    scope:shelf.value,list:currentList.comic,query:q.value,filters:JSON.parse(JSON.stringify(filters.value)) as Record<string,string[]>,
+    imported:shelf.value==='received'?[...received]:[],folders:foldersOpen.value,folderQuery:folderQuery.value,
+    top:main.value?.scrollTop??0,selected:roomChoice.value
+  }
+}
+async function resumeShelf(state:NonNullable<ReturnType<typeof shelfState>>){
+  for(const id of state.imported)received.add(id)
+  shelf.value=state.scope
+  currentList.comic=catalogue.value.lists.some(c=>c.id===state.list)?state.list:''
+  q.value=state.query
+  filters.value=state.filters
+  foldersOpen.value=state.folders
+  folderQuery.value=state.folderQuery
+  await refresh()
+  await nextTick()
+  if(!main.value||!libraryReady.value||props.initialShelfState!==state||privacyVersion.value!==state.privacy||inPrivate.value||shield.value||quietReading.value)return
+  if(visible.value.some(w=>w.id===state.selected))roomChoice.value=state.selected
+  if(!physical.value)main.value.scrollTop=state.top
 }
 onMounted(()=>{
   compactQuery.addEventListener('change',resizeLibrary)
   window.addEventListener('keydown',shortcuts)
+  const resume=props.initialShelfState as ReturnType<typeof shelfState>
+  if(resume?.family==='comic'&&resume.generation===props.generation&&resume.privacy===privacyVersion.value&&tab.value==='shelf'&&
+    !props.initialComicId&&!props.initialDetailId&&!props.initialTrash&&!props.initialImport&&!props.initialUpdates&&!received.size&&!inPrivate.value&&!shield.value&&!quietReading.value){
+    void resumeShelf(resume)
+    return
+  }
   if(props.initialTrash)selectShelf('trash')
   else if(props.initialUpdates)selectShelf('new')
   else if(received.size)selectShelf('received')
   void refresh().then(()=>{
     if(props.initialImport&&tab.value==='shelf'&&libraryReady.value&&!detail.value&&!reading.value&&!modal.value&&!batch.value)return showImport()
   })
-  if(props.initialComicId)void read(props.initialComicId,props.initialFrame?.chapter,props.initialFrame?.page,props.initialFrame?.offset,false,props.initialFrame?.half,props.initialFrame?.review)
+  if(props.initialComicId)void read(props.initialComicId,props.initialFrame?.chapter,props.initialFrame?.page,props.initialFrame?.offset,false,props.initialFrame?.half,props.initialFrame?.review,!!props.recentReturn)
   else if(props.initialDetailId)void open(props.initialDetailId).then(()=>{
     previewFromHome.value=!props.fromCatalogue&&detail.value?.id===props.initialDetailId
   })
 })
 watch(sort,value=>{main.value?.scrollTo(0,0);updateStudy('comic',{sort:value})})
-watch([q,filters],()=>{
-  selected.value=[]
-  anchor.value=''
-  main.value?.scrollTo(0,0)
-}, {deep:true})
+// 选择由 visible 统一收窄。重置已经为空的筛选项不应取消仍在当前分组的勾选。
+watch([q,filters],()=>main.value?.scrollTo(0,0),{deep:true})
 onBeforeUnmount(()=>{
   roomRequest?.abort()
   compactQuery.removeEventListener('change',resizeLibrary)
@@ -645,15 +745,15 @@ async function readFromSearch(id:string){
   if(reading.value?.comic.id===id)origin={id,top}
 }
 const searchEntry=computed(()=>tab.value==='shelf'&&!detail.value?readFromSearch:undefined)
-defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(c=>'comic-'+c.id),refresh,open:searchEntry,consumeBack,requestSourceLeave,requestExit:(exit:()=>void)=>dismiss(exit),flush:async()=>{
+defineExpose({shelfState,applyList,importFromShelf:()=>showImport(),searchRange:()=>visible.value.filter(c=>!c.trashed).map(c=>'comic-'+c.id),refresh,open:searchEntry,consumeBack,requestSourceLeave,requestExit:(exit:()=>void)=>dismiss(exit),flush:async()=>{
   if(importer.value?.busy||coverBusy.value||modal.value==='edit'&&busy.value)throw Error('正在保存漫画，请稍后再离开')
   await reader.value?.flush()
 }})
 </script>
 
 <template>
-<ComicReader v-if="reading" ref="reader" :generation="generation" :comic="reading.comic" :start-chapter="reading.chapter" :start-page="reading.page" :start-offset="reading.offset" :start-half="reading.half" :review="reading.review" @close="closeReader"/>
-<CoverWorkshop v-if="jacketTargets.length" :books="jacketTargets" :neighbours="visible.map(coverBook)" :generation="generation"
+<ComicReader v-if="reading" ref="reader" :back-label="resultsReturn||(reading.fromRecent?recentReturn:reading.review&&detail?'返回漫画详情':undefined)" :generation="generation" :comic="reading.comic" :start-chapter="reading.chapter" :start-page="reading.page" :start-offset="reading.offset" :start-half="reading.half" :review="reading.review" @close="closeReader"/>
+<CoverWorkshop ref="coverWorkshop" v-if="jacketTargets.length" :books="jacketTargets" :neighbours="visible.map(coverBook)" :generation="generation"
   @busy="coverBusy=$event" @close="jacketTargets=[]" @saved="jacketApplied"/>
 <section v-show="!reading" class="books-space cm-space" :class="{'study-browser':unified&&!detail,'room-browser':physical&&!detail,'immersion':studyImmersive}" @dragover="dragOver($event)" @drop="drop($event)" @dragleave="dragLeave" @dragend="over='';dragging=[]">
   <NetworkHeader v-if="!detail&&(tab==='updates'||tab==='downloads')" :section="tab" family="comic"
@@ -670,7 +770,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
       <button :disabled="shield" class="private-toggle" :aria-pressed="inPrivate" :title="inPrivate?'返回普通漫画架':'私密漫画架'"
         :aria-label="inPrivate?'返回普通漫画架':'私密漫画架'" @click="togglePrivate"><Shield/></button>
       <button aria-label="漫画存储" title="漫画存储和完整备份" @click="modal='storage'"><HardDrive/><span>漫画存储</span></button>
-      <button :disabled="!libraryReady" :aria-pressed="organizing" :aria-label="organizing?'完成整理':'整理漫画'" :title="organizing?'完成整理':'整理漫画'" @click="organizing?reset():organizing=true"><CheckSquare/><span>{{organizing?'完成整理':'整理漫画'}}</span></button>
+      <button ref="organizeButton" class="cm-organize-toggle" :disabled="!libraryReady||busy" :aria-pressed="organizing" :aria-label="organizing?'完成整理':'整理漫画'" :title="organizing?'完成整理':'整理漫画'" @click="organizing?reset():organizing=true"><CheckSquare/><span>{{organizing?'完成整理':'整理漫画'}}</span></button>
       <div class="cm-find">
         <Search/><input ref="findInput" type="search" v-model="q" placeholder="查找漫画" title="按漫画名、作者或标签查找（Ctrl + F）" aria-label="搜索漫画" aria-keyshortcuts="Control+F">
         <button v-if="q" aria-label="清空搜索" @click="q='';findInput?.focus()"><X/></button>
@@ -681,12 +781,15 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
   </header>
   <div v-if="inPrivate&&tab==='shelf'&&!detail" class="private-shelf-note">仅在光猫阅读中隐藏，原文件未加密。<button type="button" @click="togglePrivate">退出私密漫画架</button></div>
   <div v-if="error&&!modal&&!batch" class="cm-error" role="alert">{{error}}<button class="icon" aria-label="关闭提示" @click="error=''"><X/></button></div>
-  <div v-if="(message||lastMove&&tab==='shelf'&&!detail)&&!modal&&!batch" class="cm-toast cm-actions" role="status" :title="message">
-    <span v-if="message">{{message}}</span>
-    <button v-if="lastMove&&tab==='shelf'&&!detail" :disabled="busy" @click="undoOrganization">撤销上次整理</button>
+  <div v-if="(message||moveDetail)&&!modal&&!batch" class="cm-toast cm-actions" role="status">
+    <span v-if="message&&message!==moveDetail">{{message}}</span>
+    <div v-if="moveDetail" class="shelf-receipt">
+      <span :title="moveDetail">{{moveDetail}}</span>
+      <button :disabled="busy" :title="'撤销 · '+moveDetail" @click="undoOrganization">撤销</button>
+    </div>
   </div>
   <WorkPrivacy v-if="privacyTarget" :book="privacyTarget" family="comic" @close="privacyTarget=undefined" @saved="savedPrivacy"/>
-  <ComicDetail v-if="detail" :compare-from="switchFrom" @original="open" @downloads="switchTab('downloads')" @switch-source="switchSource" @privacy="privacyTarget=detail" :from-home="previewFromHome" :can-remove="!!removable&&libraryReady" ref="detailPane" @remove="removeFromShelf" :generation="generation" :comic="detail" @back="back" @read="(ch,p,o,h)=>read(detail.id,ch,p,o,false,h)" @edit="edit" @workshop="workshop([detail])" @rescan="showImport(undefined,undefined,'',detail.id)" @relink="relink(detail.id)" @refresh="refresh" @notice="notify"/>
+  <ComicDetail v-if="detail" :compare-from="switchFrom" @original="open" @downloads="switchTab('downloads')" @switch-source="switchSource" @privacy="privacyTarget=detail" :from-home="previewFromHome" :can-remove="!!removable&&libraryReady" ref="detailPane" @remove="removeFromShelf" :generation="generation" :comic="detail" @back="back" @read="(ch,p,o,h,r)=>read(detail.id,ch,p,o,false,h,r)" @edit="edit" @workshop="workshop([detail])" @rescan="showImport(undefined,undefined,'',detail.id)" @relink="relink(detail.id)" @refresh="refresh" @notice="notify"/>
   <DiscoveryPage v-if="tab==='discover'" v-show="!detail&&!reading" family="comic" :generation="generation" :catalog="rawComics"
     :initial="initialDiscovery" :from="switchFrom" :inactive="!!detail||!!reading"
     @sources="emit('sources',$event)" @discover="emit('discover',$event)" @updates="switchTab('updates')" @downloads="switchTab('downloads')"
@@ -694,13 +797,13 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
   <ComicNetwork v-else-if="tab==='updates'||tab==='downloads'" :generation="generation" ref="comicNetwork" v-show="!detail" :inactive="!!detail" @manage="switchTab('sources')" @updates="switchTab('updates')" @downloads="switchTab('downloads')" @import="showImport()" :tab="tab" :library="rawComics" @refresh="refresh" @open="open" @read="read" @trash="locateTrash"/>
   <div v-else v-show="!detail" class="cm-layout" :class="{'cm-collapsed':!foldersOpen||!!walk}">
     <aside v-show="!walk&&foldersOpen&&!studyImmersive" id="cm-organizer" class="cm-aside library-nav" aria-label="漫画空间" @dragleave="dragLeave">
-      <ShelfShortcuts :items="links" :hide-counts="!libraryReady" :current="shelf" @select="selectShelf">
+      <ShelfShortcuts :items="links" :hide-counts="!libraryReady" :current="shelf" @select="browseShelf" @close="closeFolders">
         <ShelfFolders v-if="libraryReady" ref="folderBrowser" v-model="folderQuery" comic>
           <template #categoriesActions><button aria-label="新建漫画分类" title="新建漫画分类" @click="newFolder('category')"><Plus/></button></template>
           <template #groupsActions><button aria-label="新建漫画分组" title="新建漫画分组" @click="newFolder('group_name')"><Plus/></button></template>
           <template v-for="t in types" :key="t.key" #[t.slot]>
             <div v-for="name in matchingFolders(t)" :key="name" class="cm-node shelf-node" :class="{target:over===t.key+':'+name}" @dragleave="dragLeave" @dragover="dragOver($event,t.key+':'+name)" @drop="drop($event,t.key,name)">
-              <button class="books-category" :aria-pressed="shelf===t.key+':'+name" :title="name||'未'+t.label" @click="selectShelf(t.key+':'+name)">
+              <button class="books-category" :aria-pressed="shelf===t.key+':'+name" :title="name||'未'+t.label" @click="browseShelf(t.key+':'+name)">
                 <component :is="t.icon"/><span>{{name||'未'+t.label}}</span><small>{{live.filter(c=>c[t.key]===name).length}}</small>
               </button>
               <button v-if="name" class="books-group-edit" :aria-label="'重命名'+name"
@@ -709,32 +812,52 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
           </template>
         </ShelfFolders>
       </ShelfShortcuts>
-      <p v-if="organizing" class="cm-muted cm-drag-help">拖动封面到分类或分组<br/>按 Ctrl 或 Shift 多选</p>
+      <p v-if="organizing&&!physical" class="cm-muted cm-drag-help">拖动封面到分类或分组<br/>按 Ctrl 或 Shift 多选</p>
     </aside>
     <div class="cm-library">
     <div class="cm-main" ref="main">
       <div v-if="!unified&&!(shelf in quickShelves)" class="cm-scope">
-        <button class="shelf-back" title="返回全部漫画" aria-label="返回全部漫画" @click="selectShelf('all')"><ArrowLeft/></button>
+        <button class="shelf-back" title="返回全部漫画" aria-label="返回全部漫画" @click="browseShelf('all')"><ArrowLeft/></button>
         <h2 :title="currentShelf">{{currentShelf}}</h2>
       </div>
       <div v-if="!walk||!unified" class="cm-library-head">
-      <StudyBar v-if="unified&&!detail" ref="studyBar" comic :heading="pickedList?.name||(shelf==='all'?'全部漫画':currentShelf)" :columns="columns"
+      <StudyBar @settings="emit('study-settings','comic')" v-if="unified&&!detail" ref="studyBar" comic :heading="pickedList?.name||(shelf==='all'?'全部漫画':currentShelf)" :columns="columns"
+        :organizing="organizing" :selection="organizing?picked.slice(0,3).map(c=>c.title).join('、')+(picked.length>3?' 等'+picked.length+'部':''):undefined"
         :folders="foldersOpen" :count="visible.length" :busy="busy" :can-import="libraryReady" :can-organize="libraryReady&&!!visible.length"
-        v-model:query="q" v-model:view="view" v-model:density="density" @import="showImport()" @organize="organizing=true"
-        @folders="foldersOpen=!foldersOpen" @preview="physical?roomPane?.preview():visible[0]&&open(visible[0].id)">
+        v-model:query="q" v-model:view="view" v-model:density="density" @import="showImport()" @organize="organizing?reset():organizing=true"
+        @folders="foldersOpen?closeFolders():foldersOpen=true" @preview="physical?roomPane?.preview():visible[0]&&open(visible[0].id)">
+        <template #back v-if="organizing&&!physical&&!(shelf in quickShelves)">
+          <button class="study-tool" aria-label="返回全部漫画" title="返回全部漫画" @click="browseShelf('all')"><ArrowLeft/></button>
+        </template>
+        <template #quick>
+          <small>漫画快捷筛选</small>
+          <button v-for="(label,key) in quickShelves" :key="key" :aria-pressed="shelf===key"
+            @click="quickShelf(key)">{{label}}<Check v-if="shelf===key"/></button>
+          <hr>
+          <button :disabled="!libraryReady" @click="emit('phone')"><Smartphone/>手机传书</button>
+          <button @click="modal='storage'"><HardDrive/>漫画存储</button>
+          <button :disabled="shield" @click="togglePrivate"><Shield/>私密漫画架</button>
+        </template>
         <template #filter><ShelfFilter v-model="filters" v-model:open="filtersOpen" :fields="filterFields" :results="visible.length" comic @clear="clearFilters"/></template>
         <template #sort>
-          <button @click="showStudio('comic',roomChoice||visible[0]?.id,'手动摆放')" :aria-pressed="catalogue.comic.manual">手动摆放<Check v-if="catalogue.comic.manual"/></button>
-          <button v-if="pickedList" @click="selectShelf('all')">返回全部漫画架</button>
-          <button v-for="list in catalogue.lists" :key="list.id" :aria-pressed="list.id===pickedList?.id" @click="applyList(list.id)">{{list.name}}</button>
-          <hr><button v-for="o in sorts" :key="o.value" :aria-pressed="!catalogue.comic.manual&&sort===o.value" @click="automaticSort('comic')&&(sort=o.value)">{{o.label}}<Check v-if="sort===o.value"/></button></template>
+          <small>{{listOrder?'按清单顺序展示，返回全部后可排序':'排列方式'}}</small>
+          <button @click="openCatalogue('手动摆放')" :aria-pressed="manualOrder">手动摆放<Check v-if="manualOrder"/></button>
+          <button v-for="o in sorts" :key="o.value" :disabled="listOrder" :aria-pressed="!listOrder&&!manualOrder&&sort===o.value"
+            @click="automaticSort('comic')&&(sort=o.value)">{{o.label}}<Check v-if="!listOrder&&!manualOrder&&sort===o.value"/></button>
+          <template v-if="catalogue.lists.length">
+           <hr><small>清单与智能书架</small>
+           <button v-if="pickedList" @click="selectShelf('all')">返回全部藏书</button>
+           <button v-for="list in catalogue.lists" :key="list.id" :aria-pressed="list.id===pickedList?.id" :title="list.name" @click="applyList(list.id)"><span>{{list.name}}</span><Check v-if="list.id===pickedList?.id"/></button>
+          </template>
+        </template>
         <template #more>
-          <button :disabled="!visible.length" @click="walk=startTrail('随机漫游',gallery?.scrollTop)">逛逛我的书架</button>
-          <button :disabled="!visible.length" @click="walk=startTrail('套书陈列',gallery?.scrollTop)">套书陈列</button>
-          <button @click="showStudio('comic',roomChoice||visible[0]?.id,'藏书卡')">藏书卡与套书</button>
-          <button @click="showStudio('comic',roomChoice||visible[0]?.id,'收藏与清单')">收藏与智能书架</button>
-          <button @click="showStudio('comic',roomChoice||visible[0]?.id,'手动摆放')">手动摆放</button>
-          <button @click="showStudio('comic',roomChoice||visible[0]?.id,'藏书检查')">藏书检查</button>
+          <button :disabled="!visible.length" @click="walk=startTrail('随机漫游',main?.scrollTop)">逛逛我的书架</button>
+          <button :disabled="!visible.length" @click="walk=startTrail('套书陈列',main?.scrollTop)">套书陈列</button>
+          <hr><small>私人藏书 · 管理可见作品</small>
+          <button @click="openCatalogue('藏书卡')">藏书卡与套书</button>
+          <button @click="openCatalogue('收藏与清单')">收藏与智能书架</button>
+          <button @click="openCatalogue('手动摆放')">手动摆放</button>
+          <button @click="openCatalogue('藏书检查')">藏书检查</button>
           <button v-if="pickedList" @click="selectShelf('all')">返回全部漫画架</button>
           <hr>
           <button :disabled="!libraryReady" @click="emit('phone')"><Smartphone/>手机传书</button>
@@ -753,7 +876,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
           <component :is="foldersOpen?PanelLeftClose:PanelLeftOpen"/><span>分类</span>
         </button>
         <ShelfFilter v-model="filters" v-model:open="filtersOpen" :fields="filterFields" :results="visible.length" comic @clear="clearFilters"/>
-        <div class="shelf-sort"><AppSelect v-model="sort" :options="sorts" label="漫画排序"/></div>
+        <div class="shelf-sort"><AppSelect :model-value="sort" :options="sorts" label="漫画排序" :disabled="listOrder" :trigger-label="listOrder?'清单顺序':manualOrder?'手动摆放':undefined" @update:model-value="v=>(!canArrange||automaticSort('comic'))&&(sort=v)"/></div>
         <ShelfViewPicker ordinary v-model:view="view" v-model:density="density" :columns="columns" comic/>
       </div>
       <div v-if="chips.length&&!studyImmersive" class="library-refinements">
@@ -765,10 +888,11 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
       </div>
       <ShelfWalk v-if="walk&&unified&&!detail&&!reading" v-model="walk" ref="walkPane" family="comic" :items="visible" :busy="busy" :describe="roomInfo"
         :paused="!!modal||!!privacyTarget||!!batch||!!jacketTargets.length" @close="walk=undefined"
-        @frame="(item,ch,p,y,h)=>read(item.id,ch,p,y,true,h)" @detail="open($event.id,true)" @read="read($event.id,undefined,undefined,undefined,true)"/>
-      <ShelfRoom v-else-if="physical&&!detail&&!reading&&(libraryReady||visible.length)" ref="roomPane" family="comic" :items="visible"
+        @frame="(item,ch,p,y,h,r)=>read(item.id,ch,p,y,true,h,r)" @detail="open($event.id,true)" @read="read($event.id,undefined,undefined,undefined,true)"/>
+      <ShelfRoom v-else-if="physical&&!detail&&!reading&&(libraryReady||visible.length)" ref="roomPane" :catalogue-order="catalogueOrder" family="comic" :items="visible"
+        :picked="organizing?selectedIds:undefined" @check="(event,item)=>toggle(item,event)"
         :initial="roomChoice" :busy="busy" :paused="!!modal||!!privacyTarget||!!batch||!!jacketTargets.length" :describe="roomInfo"
-        :cover="coverBook" @frame="(item,ch,p,y,h)=>read(item.id,ch,p,y,true,h)"
+        :cover="coverBook" @frame="(item,ch,p,y,h,r)=>read(item.id,ch,p,y,true,h,r)"
         :filtered="!!pickedList||shelf!=='all'||!!q||!!chips.length" @choose="chooseComic" @detail="open($event.id,true)" @read="read($event.id,undefined,undefined,undefined,true)"
         @clear="selectShelf('all')" @import="showImport()" @more="(_,item)=>open(item.id,true)" @workshop="workshop([$event])"/>
       <div v-else-if="!visible.length" class="cm-empty cm-no-results" role="status">
@@ -795,17 +919,17 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
           <p v-if="shelf==='trash'">移入回收站的漫画可在这里恢复。</p>
           <p v-else-if="shelf.includes(':')">从全部漫画中拖动封面到左侧{{shelf.startsWith('category:')?'分类':'分组'}}，也可以批量整理。</p>
           <p v-else-if="shelf==='favorites'">点封面旁的爱心，收藏喜欢的漫画。</p>
-          <button @click="selectShelf('all')">查看全部漫画</button>
+          <button @click="browseShelf('all')">查看全部漫画</button>
         </template>
       </div>
-      <div v-else ref="gallery" class="cm-grid" @keydown="moveByKey" :class="{list:view==='rows','cm-featured':solo}" :data-view="view" :style="gridStyle">
-        <article v-for="c in visible" :key="c.id" :data-comic="c.id" :data-study-focus="roomChoice===c.id?'':undefined" @focusin="chooseComic(c.id)" :class="{selected:selected.includes(c.id),'cm-lead':feature===c}"
+      <div v-else ref="gallery" class="cm-grid" @keydown="moveByKey" @pointerdown="selectFromSpace" :class="{list:view==='rows','cm-featured':solo}" :data-view="view" :style="gridStyle">
+        <article v-for="c in visible" :key="c.id" :data-comic="c.id" :data-study-focus="roomChoice===c.id?'':undefined" @focusin="chooseComic(c.id)" :class="{selected:selectedIds.has(c.id),'cm-lead':feature===c}"
           @click="clickRow(c,$event)" :draggable="!c.trashed" @dragstart="drag($event,c)">
-          <button class="cm-cover" :aria-pressed="organizing||c.trashed?selected.includes(c.id):undefined" :title="c.title"
+          <button class="cm-cover" :aria-pressed="organizing||c.trashed?selectedIds.has(c.id):undefined" :title="c.title"
             :aria-label="(organizing||c.trashed?'选择 ':'阅读 ')+c.title" @click="toggle(c,$event)">
             <img v-if="showOriginal(c)&&coverMode(c,'comic')==='show'" :loading="feature===c?'eager':'lazy'" decoding="async" :draggable="false" :src="cover(c)" @error="failed.add(c.id)" alt=""/>
             <Cover v-else class="cm-fallback" :book="coverBook(c)"/>
-            <em v-if="organizing" class="cm-choice"><Check v-if="selected.includes(c.id)"/></em>
+            <em v-if="organizing" class="cm-choice"><Check v-if="selectedIds.has(c.id)"/></em>
             <em v-else-if="!c.trashed&&!solo&&coverLabel(c)" :class="{'cm-update':c.new_count,'cm-archived':allWithdrawn(c)}" :title="coverLabel(c)">{{coverLabel(c)}}</em>
           </button>
           <div class="cm-card-info">
@@ -834,7 +958,10 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
               </div>
               <progress v-if="!allWithdrawn(c)" :value="c.read_count" :max="Math.max(1,c.count)" :aria-label="c.title+' 的阅读进度'"/>
             </div>
-            <div v-if="feature===c" class="cm-actions cm-start">
+            <div v-if="feature===c&&solo&&organizing" class="cm-actions cm-start">
+              <button :aria-pressed="selectedIds.has(c.id)" @click="toggle(c,$event)"><CheckSquare/>{{selectedIds.has(c.id)?'取消勾选':'选择这部漫画'}}</button>
+            </div>
+            <div v-else-if="feature===c&&!organizing" class="cm-actions cm-start">
               <button v-if="!allWithdrawn(c)" class="primary cm-start-read" @click="toggle(c,$event)"><BookOpen/>{{c.last_read||c.current_title?'继续看':'开始看'}}</button>
               <button class="cm-choose" @click="toggle(c,$event,true)"><List/>选话</button>
             </div>
@@ -845,25 +972,21 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
         </article>
       </div>
     </div>
-    <div v-if="organizing" class="cm-batch cm-actions" role="group" aria-label="批量整理漫画">
-      <strong aria-live="polite">已选 {{selected.length}} 部</strong>
-      <button :disabled="!visible.length||busy" @click="selectAll">{{visible.length&&selected.length===visible.length?'取消全选':'全选'}}</button>
-      <template v-if="selected.length">
-        <button v-if="shelf==='trash'" :disabled="busy" @click="change(selected,{trashed:false})">恢复漫画</button>
-        <template v-else>
-          <button v-for="t in types" :key="t.key" :disabled="busy" @click="organize(t.key)">移至{{t.label}}</button>
-          <button :disabled="busy" @click="organize('status')">阅读状态</button>
-          <button :disabled="busy" @click="workshop(picked)">封面工坊</button>
-          <button v-if="picked.some(c=>!c.favorite)" :disabled="busy" @click="change(selected,{favorite:true})">收藏</button>
-          <button v-if="picked.some(c=>c.favorite)" :disabled="busy" @click="change(selected,{favorite:false})">取消收藏</button>
-          <button class="cm-remove" aria-label="移入回收站" title="移入回收站" :disabled="busy" @click="organize('trashed')"><Trash2/><span>移入回收站</span></button>
-        </template>
-      </template>
-      <button class="icon cm-end" aria-label="退出漫画整理" title="退出整理" :disabled="busy" @click="reset"><X/></button>
-    </div>
     </div>
     <div v-if="over==='files'" class="cm-drop">松开即可预览漫画</div>
   </div>
+  <Teleport v-if="organizing&&tab==='shelf'&&!detail" :disabled="!physical||!roomPane?.batchBar" :to="roomPane?.batchBar||'body'">
+  <ShelfBatchBar comic :count="selected.length" :total="visible.length" :busy="busy"
+    :trash="shelf==='trash'" :organizing="organizing"
+    @all="selectAll" @restore="change(selected,{trashed:false})" @category="organize('category')"
+    @group="organize('group_name')" @status="organize('status')" @cover="workshop(picked)"
+    @remove="organize('trashed')" @close="reset">
+    <template #favorite>
+      <button v-if="!picked.length||picked.some(c=>!c.favorite)" :disabled="busy||!picked.length" @click="change(selected,{favorite:true})">收藏</button>
+      <button v-if="picked.some(c=>c.favorite)" :disabled="busy" @click="change(selected,{favorite:false})">取消收藏</button>
+    </template>
+  </ShelfBatchBar>
+  </Teleport>
   <ComicBatchDialog v-if="batch" ref="batchDialog" :field="batch.field" :items="batch.items" :busy="busy"
     :folders="batchFolder?lists[batchFolder]:[]" :error="modal?'':error" @create="batchFolder&&newFolder(batchFolder)"
     @close="closeBatch" @save="submitBatch"/>
@@ -883,7 +1006,7 @@ defineExpose({applyList,searchRange:()=>visible.value.filter(c=>!c.trashed).map(
               {{fieldLength(form[key])>200?(form[key]===detail[key]?'保留原名，整理前请先缩短':'已超出上限'):''}}</small></span>
             <input v-model.trim="form[key]" :aria-label="label" :disabled="busy" :list="'cm-'+key"/></label>
           <datalist v-for="t in types" :id="'cm-'+t.key"><option v-for="n in lists[t.key]" :value="n"/></datalist>
-          <label>连载状态<select v-model="form.completed" :disabled="busy"><option :value="null">未标注</option><option :value="0">连载中</option><option :value="1">已完结</option></select></label>
+          <label>连载状态<AppSelect v-model="form.completed" label="连载状态" :disabled="busy" :options="[{value:null,label:'未标注'},{value:0,label:'连载中'},{value:1,label:'已完结'}]"/></label>
           <p v-if="detail&&savedChoice(coverBook(detail)).locked">单本装帧已锁定。需要更换图片时，请先在封面工坊解锁。</p>
           <label v-else>自定义封面<input type="file" accept="image/png,image/jpeg,image/webp" :disabled="busy||coverBusy" @change="chooseCover"/></label>
           <img v-if="form.custom_cover" class="cm-edit-jacket" :src="'data:image/jpeg;base64,'+form.custom_cover" alt="封面预览"/>

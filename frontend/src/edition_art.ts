@@ -1,5 +1,5 @@
 /** 自制出版图形。所有外部文字只经 tx 转义，SVG 颜色、坐标和图形取自本地版式。 */
-import {bindingFor,savedChoice,type CoverBook,type CoverChoice} from './cover_design'
+import {bindingFor,effectiveChoice,printedAuthor,seriesNames,tones,type CoverBook,type CoverChoice} from './cover_design'
 import {coastalPrint} from './coastal_print'
 import {seriesFor} from './catalogue'
 import seaWall from './sea-wall.jpg'
@@ -11,9 +11,19 @@ export interface Binding {
 }
 function abbreviate(value:string,limit:number){
   const glyphs=Array.from(value.trim())
-  return glyphs.length>limit?glyphs.slice(0,limit-1).join('')+'…':glyphs.join('')
+  if(glyphs.length<=limit)return glyphs.join('')
+  let end=limit-1
+  // 省略时尽量保留完整单词或驼峰段，不把右侧的半个词当成完整题名。
+  const word=/[\p{Script=Latin}\p{N}]/u
+  while(end>0&&word.test(glyphs[end-1])&&word.test(glyphs[end])){
+    if(/\p{Ll}/u.test(glyphs[end-1])&&/\p{Lu}/u.test(glyphs[end]))break
+    end--
+  }
+  const head=glyphs.slice(0,end||limit-1).join('').trimEnd()
+  const closed=head.replace(/[（《「〈【“‘(][^》〉」】）”’)]*$/u,'').replace(/[\s，。；：、,;:…]+$/u,'')
+  return (closed||head)+'…'
 }
-export function editionFor(book:CoverBook,choice:CoverChoice=savedChoice(book)):Binding{
+export function editionFor(book:CoverBook,choice:CoverChoice=effectiveChoice(book)):Binding{
   const design=bindingFor(book,choice)
   const {title,seed}=design
   const inks=design.series==='coast'?coastalPrint(book,choice,design).colors:design.palette
@@ -32,13 +42,25 @@ export function editionFor(book:CoverBook,choice:CoverChoice=savedChoice(book)):
   const depth=[0,22,13,39,28,15,35,19,32][c]
   const d=choice.thickness??(c===6?depth:Math.round(depth*(.9+seed%23/100)))
   return {c,v,bg:choice.paper||bg,ink:choice.ink||ink,vol,ratio,d,style:choice,title:abbreviate(numbered&&vol?family.name:title,20)||'未命名',
-    author:abbreviate(book.author||'',14)||'作者未详',imprint:abbreviate(choice.imprint||'',12)}
+    author:abbreviate(printedAuthor(book),14),imprint:abbreviate(choice.imprint||'',12)}
 }
 const esc = (s:unknown)=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const  num = (n:number)=>n>0?String(n).padStart(2,'0'):''
 const seq = (n:number,f:(i:number)=>string)=>Array.from({length:n},(_,i)=>f(i)).join('')
 export const editionNames = ['原装','光猫经典装帧','极简文学文库','高级精装典藏','摄影与艺术画报','东方线装与书函','连续书脊与套书','漫画单行本与连载刊','私人藏书票']
 export const editionPrints=[[],['海岸书房','潮汐套印','航海图志','港湾构成','海岸木刻','地平线'],['中轴横排','切边大字','天头竖签','下沉左题','贴脊竖排','双栏对读'],['亚麻盲压','丝绒徽章','皮革烫线','珠光浮雕','开窗护封','金边半皮'],['全幅','半幅','长条开窗','图集拼贴','留白小照','电影压字','灯塔海报'],['四眼线装','六眼线装','包角','蝴蝶装','经折装','四合函'],['海岸','山水','林带','城市','星轨','建筑'],['黑白分镜','彩色单行本','连载刊','竖卷','全景书匣','跨卷联景'],['贴票','跨脊书腰','借阅插袋','纪念压章','护角编目','手签扉页']]
+export function bindingLabel(c:CoverChoice){
+  const id=c.edition||1
+  return [editionNames[id],id===1?(c.series?seriesNames[c.series]:'自动搭配'):editionPrints[id][c.print||0],
+    id===1&&c.tone?tones[c.tone].name:Object.values(tones).find(t=>t.colors[0]===c.paper&&t.colors[1]===c.ink)?.name||
+      [c.paper,c.ink].filter(Boolean).join(' / '),
+    c.material&&({cloth:'亚麻布面',paper:'纸面',hide:'皮纹'})[c.material],c.variant?'变体 '+c.variant:'',
+    c.font&&({song:'宋体',hei:'黑体',kai:'楷体'})[c.font],c.scale&&c.scale+'%',c.tracking!==undefined?'字距 '+c.tracking:'',
+    c.frame?'内框':'',c.ribbon?'丝带':''].filter(Boolean).join(' · ')
+}
+export function representative(id:number):CoverChoice{
+  return id===1?{series:'coast'}:{edition:id,print:id===7?3:0}
+}
 const paper:Record<number,string[]> = {
  1:['#f3eddb','#1f4d47'],2:['#f8f4ed','#1a1d1e'],3:['#124644','#f2deaa'],4:['#1e2528','#ff633e'],
  5:['#243952','#f7f0d8'],6:['#eae7dc','#1b4051'],7:['#f3e4c8','#124674'],8:['#cec5ab','#393127']
@@ -49,12 +71,41 @@ const serif='Noto Serif SC,Source Han Serif SC,STSong,SimSun,serif',sans='Noto S
 const photograph=(x:number,y:number,w:number,h:number,align='xMidYMid',source=seaWall)=>
   `<image href="${source}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="${align} slice"/>`
 function typeLine(s:string,x:number,y:number,z:number,col:string,anchor='middle',f=serif,wt=560,space=0){
+ if(!s)return ''
  return `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${col}" font-family="${f}" font-size="${z}" font-weight="${wt}" letter-spacing="${space}">${esc(s)}</text>`
 }
+const latin=/\p{Script=Latin}/u
+// 先保留完整的括注和英文词，再考虑均分。找不到合适断点时才拆开较长的括注。
+function titleBreak(s:string){
+ const chars=Array.from(s),middle=Math.ceil(chars.length/2)
+ if(chars.length<4||/^\d+(?:[—–~.至-]\d+)?$/u.test(s))return s.length
+ let fallback=0
+ for(let d=0;d<=3;d++)for(const n of [middle+d,middle-d]){
+   if(n<2||n>chars.length-2||/^[\s…]$/u.test(chars[n]))continue
+   if(/[（《「〈【“‘(]/u.test(chars[n-1])||/[，。、？！：；》〉」】）”’.,!?:;)]/u.test(chars[n]))continue
+   if(/[\p{Script=Latin}\p{Nd}]/u.test(chars[n-1])&&/[\p{Script=Latin}\p{Nd}]/u.test(chars[n]))continue
+   const left=chars.slice(0,n).join('')
+   if(!/[（《「〈【“‘(][^》〉」】）”’)]*$/u.test(left))return left.length
+   fallback ||= left.length
+ }
+ return fallback||(latin.test(s)?s.length:chars.slice(0,middle).join('').length)
+}
+// 竖排书签和书脊的括号、破折号随行方向旋转，文字本身保留原字符。
+function upright(ch:string,x:number,y:number,size:number,color:string,font:string,weight:number){
+ const text=typeLine(ch,x,y,size,color,'middle',font,weight)
+ return /[《》〈〉（）【】「」“”()—–…]/u.test(ch)
+   ?'<g transform="rotate(90 '+x+' '+(y-size*.36)+')">'+text+'</g>':text
+}
 function typeColumn(s:string,x:number,y:number,z:number,col:string,max=202,gap=3,font=serif,w=600){
- if(/[a-z]/i.test(s))return `<g transform="translate(${x-5},${y}) rotate(90)">${typeLine(s,0,0,Math.min(z,max/s.length*1.6),col,'start',font,w,1)}</g>`
- let a=Array.from(s),cols=a.length>10?2:1,n=Math.ceil(a.length/cols),size=Math.min(z,(max-gap*(n-1))/n)
- return seq(a.length,i=>typeLine(a[i],x-Math.floor(i/n)*(size+6),y+(i%n)*(size+gap)+size*.88,size,col,'middle',font,w))
+ if(!s)return ''
+ if(latin.test(s)){
+   const units=Array.from(s).reduce((sum,ch)=>sum+(/[\x20-\x7e]/.test(ch)?.7:1),0)
+   const size=Math.min(z,(max-Array.from(s).length*.4)/units)
+   return `<g class="rotated-run" transform="translate(${x-size*.34},${y}) rotate(90)">${typeLine(s,0,0,size,col,'start',font,w,.4)}</g>`
+ }
+ const a=Array.from(s),n=a.length>10?Array.from(s.slice(0,titleBreak(s))).length:a.length
+ const height=Math.max(n,a.length-n),pitch=Math.min(gap,max/Math.max(1,height)*.36),size=Math.min(z,(max-pitch*(height-1))/height)
+ return seq(a.length,i=>upright(a[i],x-(i<n?0:size+6),y+(i<n?i:i-n)*(size+pitch)+size*.88,size,col,font,w))
 }
 const path=(d:string,f:string,stroke='none',w=1,extra='')=>`<path d="${d}" fill="${f}" stroke="${stroke}" stroke-width="${w}" ${extra}/>`
 const rect=(x:number,y:number,w:number,h:number,c:string,s='none',sw=1)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}" stroke="${s}" stroke-width="${sw}"/>`
@@ -171,6 +222,13 @@ export function headland(width=960,height=118){
 export function editionArt(b:Binding,face:'front'|'spine'|'back'='front',horizontal=false){
  const {c,bg,ink:k,v=0,style:p}=b,a=b.author,vol=b.vol
  const t=face==='spine'&&p.spine?abbreviate(p.spine,14):b.title
+ // 卷号占用完整的横排字宽，不能套用竖排单字的书脊横向补偿。
+ const digits=num(vol)
+ function volumeMark(x:number,y:number,size:number,width:number,color:string,weight:number,anchor='middle'){
+   if(!digits)return ''
+   const fit=Math.min(size,width/(digits.length*.69))
+   return '<g class="volume-mark">'+tx(digits,x,y-(size-fit)*.36,fit,color,anchor,sans,weight)+'</g>'
+ }
  const typeface=(s:string,f:string)=>{
    const which=s===t?p.font:s===a?p.authorFont:undefined
    return which==='hei'?sans:which==='kai'?'KaiTi,STKaiti,serif':which==='song'?serif:f
@@ -192,15 +250,19 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front',horizon
  let u=''
  const tag=`<g transform="translate(43,40)">${monogram(0,0,k,.68)}</g>`
  const base=(s:string,x=120,y=65,z=33,color=k,f=serif)=>{
-  if(s===t&&s.length>10&&!/[a-z]/i.test(s)&&z>=21){
-   const n=Math.ceil(s.length/2),sz=Math.min(19,164/n,z)
-   return tx(s.slice(0,n),x,y-sz*.79,sz,color,'middle',f,620)+tx(s.slice(n),x,y+sz*.49,sz,color,'middle',f,620)
+  if(s===t&&Array.from(s).length>10&&z>=18){
+   const n=titleBreak(s)
+   const left=s.slice(0,n).trim(),right=s.slice(n).trim()
+   if(right){
+    const sz=Math.min(19,164/Math.max(Array.from(left).length,Array.from(right).length),z)
+    return tx(left,x,y-sz*.79,sz,color,'middle',typeface(t,f),620)+tx(right,x,y+sz*.49,sz,color,'middle',typeface(t,f),620)
+   }
   }
-  return tx(s,x,y,Math.min(z,188/(s.length*(/[a-z]/i.test(s)?.69:1))),color,'middle',f,620,0)
+  return tx(s,x,y,Math.min(z,188/(s.length*(latin.test(s)?.69:1))),color,'middle',f,620,0)
  }
  const insetTitle=(x:number,y:number,z:number,color:string,h:number,w:number,font=serif,bold=610)=>{
-  if(t.length<11||/[a-z]/i.test(t))return vert(t,x,y,z,color,h,2,font,bold)
-  const n=Math.ceil(t.length/2),fs=Math.min(z,(w-5)/2,(h-2*n)/n)
+  if(t.length<11||latin.test(t))return vert(t,x,y,z,color,h,2,font,bold)
+  const n=titleBreak(t),rows=Math.max(n,t.length-n),fs=Math.min(z,(w-5)/2,(h-2*rows)/rows)
   return vert(t.slice(0,n),x+(fs+4)/2,y,fs,color,h,2,font,bold)+vert(t.slice(n),x-(fs+4)/2,y,fs,color,h,2,font,bold)
  }
  if(face==='back'){
@@ -221,7 +283,7 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front',horizon
   const cc=c===3?'#e6d5ae':c===8&&(v===4||v===1)?'#f4ead4':k
   if(![1,3,7].includes(c)&&(c!==4||v===6)){
    u+=tx(b.imprint||'光  猫  阅  读',120,47,10,cc)+base(t,120,100,18,cc)+base(a,120,129,12,cc)
-   if(c!==5)u+=monogram(119,294,cc,1.06)
+   if(c!==5&&c!==8)u+=monogram(119,294,cc,1.06)
   }
  }else if(face==='spine'){
   let s=c===3?foil:c===8&&(v===4||v===1)?'#f4ead4':k
@@ -232,30 +294,32 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front',horizon
     u+='<g transform="translate(48,0) rotate(90)">'+rect(12,6,316,36,'none',s,.65)+
       tx(title,26,24+size*.36,size,s,'start',serif,640)+tx(credit,281,29,12,s,'end')+
       rect(290,12,.8,24,s)+monogram(308,24,s,.55)+'</g>'
-  }else if(c===6)u+=`<g transform="translate(${-Math.max(0,(vol-1)%6)*48},0)">${panorama(v)}</g>`+tx(num(vol),24,28,18,k,'middle',sans,640)+vert(t,24,39,13,k,99,2)+monogram(24,310,'#f8edc8',.62)
+  }else if(c===6)u+=`<g transform="translate(${-Math.max(0,(vol-1)%6)*48},0)">${panorama(v)}</g>`+volumeMark(24,28,18,38,k,640)+vert(latin.test(t)?t:abbreviate(t,10),24,39,13,k,99,2)+monogram(24,310,'#f8edc8',.62)
   else if((c===3||c===4)&&!v){
-    const mark=p.ink||s,font=c===4?sans:serif
+    const mark=p.ink||(c===4?'#ff986f':s),font=c===4?sans:serif
     if(c===3)u+=rect(0,0,48,340,'#00171721')
-    const glyphs=Array.from(t),sz=Math.min(c===3?21:24,134/glyphs.length)
-    u+=glyphs.map((ch,i)=>tx(ch,24,(c===3?37:24)+(i+.86)*sz,sz,mark,'middle',typeface(t,font),520)).join('')
-    if(a!=='作者未详')u+=vert(a,24,c===3?176:163,11,mark,76,1,font,520)
+    const glyphs=Array.from(t),top=c===3?37:24
+    const space=Math.max(134,Math.min(a?180:248,glyphs.length*14)),sz=Math.min(c===3?21:24,space/glyphs.length)
+    if(latin.test(t))u+=vert(t,24,top,21,mark,space,1,font,520)
+    else u+=glyphs.map((ch,i)=>upright(ch,24,top+(i+.86)*sz,sz,mark,typeface(t,font),520)).join('')
+    if(a)u+=vert(abbreviate(a,9),24,top+space+5,11,mark,Math.min(82,284-top-space),1,font,520)
     u+=monogram(24,309,mark,.49)
   }else{
    if(c===3)u+=seq(2,i=>rect(0,17+i*294,48,1.3,foil)+rect(0,22+i*294,48,.65,foil))+monogram(24,284,foil,.68)
    if(c===5)u+=rect(7,14,34,206,'#eee6cf')
-   if(c===7)u+=rect(0,233,48,107,k)+tx(num(vol),24,273,31,'#f2dec4','middle',sans,810)+monogram(24,309,'#f2dec4',.82)
+   if(c===7)u+=rect(0,233,48,107,k)+volumeMark(24,273,31,39,'#f2dec4',810)+monogram(24,309,'#f2dec4',.82)
    if(c===8)u+=v===1?rect(0,208,48,79,'#963f2b')+monogram(24,249,'#fbdfaf',.81):rect(0,226,48,66,'#f7efda')+monogram(24,260,'#8f422e',.91)
    if(c===1)u+=rect(5,274,38,.75,k)+monogram(24,301,k,.69)
-   if(c===2)u+=rect(7,11,1,314,'#b53226')+tx(num(vol),25,312,13,k)
+   if(c===2)u+=rect(7,11,1,314,'#b53226')+volumeMark(26,312,13,32,k,600)
    const spineType=c===5?'#232926':s
    const letters=Array.from(t)
-   if(letters.length>10){
+   if(letters.length>10&&!latin.test(t)){
      // 为卷号、作者和书标各留一段，长题名不再侵入下方署名区。
      const top=c===3?35:21,end=c===5||c===8?207:219
      const pitch=(end-top)/letters.length
-     u+=letters.map((ch,i)=>tx(ch,24,top+(i+.83)*pitch,Math.min(13,pitch*.92),spineType,'middle',typeface(t,serif))).join('')
+     u+=letters.map((ch,i)=>upright(ch,24,top+(i+.83)*pitch,Math.min(13,pitch*.92),spineType,typeface(t,serif),560)).join('')
    }else u+=vert(t,24,c===3?43:26,c===7?24:20,spineType,c===3?163:181,3,c===7||c===4?sans:serif,c===7?800:600)
-   if(c!==5&&c!==7&&c!==8)u+=tx(Array.from(a).slice(0,4).join(''),24,245,Math.min(11,42/Math.min(4,a.length)),s)
+   if(a&&c!==5&&c!==7&&c!==8)u+=vert(abbreviate(a,latin.test(a)?8:5),24,226,12,s,42,1)
   }
  }else switch(c){
  case 1:
@@ -270,11 +334,14 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front',horizon
   u=rect(v===4?65:26,28,1,282,'#b7442d')+tx(num(vol),205,311,11,k,'end',sans,560,1)
   if(v===0)u+=base(t,124,148,35)+base(a,123,178,12)
   else if(v===1){
-   const pivot=Math.ceil(t.length/2)
-   u+=base(t.slice(0,pivot),126,139,91)+base(t.slice(pivot),126,232,83)+base(a,123,281,12)
+   const pivot=titleBreak(t)
+   u+=base(t.slice(0,pivot).trimEnd(),126,pivot===t.length?192:139,91)+base(t.slice(pivot),126,232,83)+base(a,123,281,12)
   }
   else if(v===3)u+=tx(t,42,231,Math.min(37,178/t.length),k,'start',serif,540)+tx(a,43,258,Math.min(12,172/a.length),k,'start',serif,500,.9)
-  else if(v===5)u+=vert(t.slice(0,Math.ceil(t.length/2)),181,27,28,k,159)+vert(t.slice(Math.ceil(t.length/2)),108,102,28,k,152)+base(a,126,282,12)
+  else if(v===5){
+    const pivot=titleBreak(t)
+    u+=vert(t.slice(0,pivot).trimEnd(),181,27,28,k,159)+vert(t.slice(pivot),108,102,28,k,152)+base(a,pivot===t.length?99:126,282,12)
+   }
   else if(v===4)u=rect(t.length>10?99:76,28,1,282,'#a44733')+vert(t,t.length>10?73:49,30,27,k,238)+vert(a,t.length>10?128:101,36,12,'#6d6a5d',123,1)+tx(num(vol),205,311,11,k,'end',sans,560,1)
   else u+=vert(t,175,30,28,k,238)+vert(a,93,36,12,'#6d6a5d',123,1)
   break
@@ -302,15 +369,22 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front',horizon
   }
   const stock=p.paper||'#f1f0eb',accent=p.ink||'#e94a20'
   if(v===0){
-    const letters=Array.from(t),n=Math.ceil(letters.length/2)
-    const spacing=Math.min(tracked??2,38/n)
-    const size=Math.min(105,101*scale,(216-spacing*(n-1))/n)
-    const titleBand=(line:string,y:number)=>typeLine(line,120,y,size,k,'middle',typeface(t,sans),430,spacing)
-    // 海面不压一整块硬色带。底部的渐暗只衬托题名，保持海堤和浪花细节。
-    u=photograph(0,0,504,340)+`<defs><linearGradient id="${key}t" x2="0%" y2="100%">
-      <stop stop-color="#080805" stop-opacity="0"/><stop offset="1" stop-color="#080805" stop-opacity=".26"/>
-      </linearGradient></defs>`+rect(0,177,240,163,'url(#'+key+'t)')+
-      titleBand(letters.slice(0,n).join(''),67+size*.4)+titleBand(letters.slice(n).join(''),(p.belt?213:276)+size*.4)
+    const letters=Array.from(t),n=Array.from(t.slice(0,titleBreak(t))).length,widest=Math.max(n,letters.length-n)
+    const spacing=Math.min(tracked??2,38/widest)
+    const size=Math.min(105,101*scale,(216-spacing*(widest-1))/widest)
+    // 海面和天空需要不同明度的朱墨。保留手选墨色，明暗只在有字的边缘渐变。
+    const titleBand=(line:string,y:number,ink:string)=>line?typeLine(line,120,y,size,p.ink||ink,'middle',typeface(t,sans),590,spacing):''
+    const top=letters.slice(0,n).join('').trimEnd(),bottom=letters.slice(n).join('')
+    const low=p.belt?213:276
+    u=photograph(0,0,504,340)
+    if(bottom){
+      const h=low-86
+      u+=`<defs><linearGradient id="${key}t" x2="0%" y2="100%">
+        <stop stop-color="#090807" stop-opacity="0"/><stop offset=".58" stop-color="#090807" stop-opacity=".62"/>
+        <stop offset="1" stop-color="#090807" stop-opacity=".71"/>
+        </linearGradient></defs>`+rect(0,h,240,340-h,'url(#'+key+'t)')
+    }
+    u+=titleBand(top,67+size*.4,'#a22f12')+titleBand(bottom,low+size*.4,'#ffa37b')
   }else if(v===1){
     u=rect(0,0,240,340,stock)+photograph(0,0,145,340,'xMinYMid')+
      insetTitle(196,21,26,p.ink||'#202425',227,73,sans,630)+vert(a,195,264,9,p.ink||'#202425',62,1)
@@ -335,25 +409,25 @@ export function editionArt(b:Binding,face:'front'|'spine'|'back'='front',horizon
   if(v===5)u+=rect(0,0,82,340,'#172c44')+rect(82,0,1,340,'#9aafac')+seq(2,i=>rect(73,67+193*i,18,32,'#777968')+rect(52,80+193*i,53,6,'#d2b37f'))
   break
  case 6:
-  u=`<g transform="translate(0,30) scale(.84,.92)">${panorama(v)}</g>`+base(t,120,60,29)+base(a,120,87,10)+rect(93,265,55,46,'#172c35')+tx(num(vol),121,298,27,'#f5ecce','middle',sans,570,1)
+  u=`<g transform="translate(0,30) scale(.84,.92)">${panorama(v)}</g>`+base(t,120,60,29)+base(a,120,87,10)+(vol?rect(93,265,55,46,'#172c35')+volumeMark(121,298,27,45,'#f5ecce',570):'')
   break
  case 7:{
   const blue=v===0?'#1a2023':'#144567',red=v===0?'#666964':'#cf562a'
   u=dot(83,142,67,red)+dot(83,142,65,mesh)+seq(24,i=>path(`M${7+i*9} 0L155 183`,'none',blue,.46))
   u+=path('M0 341V109Q49 62 93 133Q38 98 49 167Q62 241 146 207Q202 190 240 139V340Z',blue)+seq(18,i=>path(`M-8 ${132+i*9}C41 ${73+i*20} 66 ${310+i*7} 161 ${218+i*6}Q202 ${207+i*6} 244 ${153+i*8}`,'none','#f5eada',i%5===0?3:.99))+path('M77 183L144 178L128 191L92 193ZM112 113L111 178H77Z',blue)
   const wave=u
-  if(v===0)u=rect(0,0,240,340,'#f1ebd9')+rect(16,90,207,201,blue)+`<g transform="translate(19,93) scale(.84,.57)">${wave}</g>`+rect(156,89,4,199,'#f1ebd9')+rect(157,161,65,4,'#f1ebd9')+base(t,119,66,49,blue,sans)+tx(num(vol),219,318,26,blue,'end',sans,850)+tx(a,19,315,Math.min(12,143/a.length),blue,'start',sans,600)
-  if(v===1)u+=rect(0,0,240,70,'#f3e4c8')+base(t,120,56,45,blue,sans)+rect(0,254,240,86,blue)+tx(num(vol),215,317,vol>99?36:67,'#ffe5bd','end',sans,880,-4)+tx(a,19,312,Math.min(13,103/a.length),'#ffefd6','start',sans,650)
+  if(v===0)u=rect(0,0,240,340,'#f1ebd9')+rect(16,90,207,201,blue)+`<g transform="translate(19,93) scale(.84,.57)">${wave}</g>`+rect(156,89,4,199,'#f1ebd9')+rect(157,161,65,4,'#f1ebd9')+base(t,119,66,49,blue,sans)+volumeMark(219,318,26,50,blue,850,'end')+tx(a,19,315,Math.min(12,143/a.length),blue,'start',sans,600)
+  if(v===1)u+=rect(0,0,240,70,'#f3e4c8')+base(t,120,56,45,blue,sans)+rect(0,254,240,86,blue)+volumeMark(215,317,67,85,'#ffe5bd',880,'end')+tx(a,19,312,Math.min(13,103/a.length),'#ffefd6','start',sans,650)
   if(v===3){
    const paper=p.paper||'#f9ecd2'
    u=tidePrint()+rect(160,0,80,340,paper)+rect(165,0,1,340,'#b58651')+
     insetTitle(202,16,39,p.ink||'#123858',vol?191:232,65,sans,850)+
-    tx(num(vol),202,286,vol>99?27:53,'#c45426','middle',sans,850,-2)+
+    volumeMark(202,286,53,62,'#c45426',850)+
     tx(a,18,315,Math.min(14,119/a.length),'#faeacb','start',sans,660)+monogram(202,315,'#b14d23',.58)
   }
-  if(v===2)u=rect(0,0,240,340,'#efe4cb')+rect(0,0,240,32,'#b84823')+tx('新  潮  连  载',120,22,14,'#fff')+base(t,118,85,47,blue,sans)+`<g transform="translate(0,99) scale(1,.7)">${wave}</g>`+dot(188,146,34,'#a9321f')+tx(num(vol),189,159,39,'#f9eed5','middle',sans,850)+rect(0,300,240,40,blue)+base(a,120,326,13,'#fae6bc',sans)
-  if(v===4)u=rect(0,0,240,340,'#123952')+rect(15,13,210,312,'none','#d3a467',1)+rect(29,61,180,201,'#f3e4c8')+`<g transform="translate(29,61) scale(.75,.59)">${wave}</g>`+base(t,120,44,Math.min(24,176/t.length),'#f0e1c4',sans)+tx(num(vol),184,308,37,'#f0e1c4','end',sans,820)+tx(a,34,300,Math.min(12,92/a.length),'#f0e1c4','start',sans,550)
-  if(v===5)u=rect(0,0,240,340,'#f9e8cd')+`<g transform="translate(0,22) scale(1.1,.88)">${wave}</g>`+lighthouse(196,178,.97,blue)+rect(0,0,76,340,'#ae4225')+insetTitle(38,22,30,'#fff1d4',196,55,sans,860)+rect(0,260,240,80,blue)+tx(num(vol),74,316,50,'#f7dfb3','end',sans,860)+tx(a,218,310,Math.min(13,124/a.length),'#ffe8bf','end',sans,650)
+  if(v===2)u=rect(0,0,240,340,'#efe4cb')+rect(0,0,240,32,'#b84823')+tx('新  潮  连  载',120,22,14,'#fff')+base(t,118,85,47,blue,sans)+`<g transform="translate(0,99) scale(1,.7)">${wave}</g>`+(vol?dot(188,146,34,'#a9321f')+volumeMark(188,159,39,50,'#f9eed5',850):'')+rect(0,300,240,40,blue)+base(a,120,326,13,'#fae6bc',sans)
+  if(v===4)u=rect(0,0,240,340,'#123952')+rect(15,13,210,312,'none','#d3a467',1)+rect(29,61,180,201,'#f3e4c8')+`<g transform="translate(29,61) scale(.75,.59)">${wave}</g>`+base(t,120,44,Math.min(24,176/t.length),'#f0e1c4',sans)+volumeMark(184,308,37,50,'#f0e1c4',820,'end')+tx(a,34,300,Math.min(12,92/a.length),'#f0e1c4','start',sans,550)
+  if(v===5)u=rect(0,0,240,340,'#f9e8cd')+`<g transform="translate(0,22) scale(1.1,.88)">${wave}</g>`+lighthouse(196,178,.97,blue)+rect(0,0,76,340,'#ae4225')+insetTitle(38,22,30,'#fff1d4',196,55,sans,860)+rect(0,260,240,80,blue)+volumeMark(74,316,50,63,'#f7dfb3',860,'end')+tx(a,218,310,Math.min(13,124/a.length),'#ffe8bf','end',sans,650)
   break}
  case 8:{
   const plate=rect(46,51,149,162,'#f5edd8')+rect(52,57,137,150,'none',k,1.15)+rect(59,66,123,102,'#263332')+seq(16,i=>path(`M64 ${72+i*5}l113 ${i%3+4}`,'none','#768780',.55))+dot(120,117,39,'#edddbe')+monogram(120,114,k,2.05)+tx(b.imprint||'光  猫  藏  书',120,190,10,k)

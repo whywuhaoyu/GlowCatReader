@@ -10,7 +10,8 @@ body{color:var(--ui-ink)}
 :where(button,input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){background:var(--ui-control)}
 button:not(.review-drawer-backdrop):hover:not(:disabled){background:var(--ui-hover);border-color:var(--ui-muted)}
 input:focus,select:focus,textarea:focus{border-color:var(--ui-focus);box-shadow:0 0 0 1px var(--ui-focus)}
-button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ui-focus)!important;outline-offset:3px}
+/* 立体书的键盘焦点沿书脊标记绘制，避免与平放书成角度的矩形框。 */
+:is(button,a,[tabindex]):where(:not(.room-book[role=checkbox])):focus-visible{outline:2px solid var(--ui-focus)!important;outline-offset:3px}
 ::selection{background:color-mix(in srgb,var(--ui-accent) 24%,var(--ui-control));color:var(--ui-ink)}
 input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--ui-focus)!important}
 /* 同一圆角入口，内嵌接缝不额外圆一次。 */

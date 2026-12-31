@@ -59,26 +59,30 @@ async function run() {
     await dialog.waitFor({ state: 'hidden' })
     assert(await importer.evaluate(el => el === document.activeElement))
 
-    async function fixture(group, strip = false) {
+    async function fixture(group, strip = false, wide = false) {
       const folder = join(work, '编号画册' + group)
       fs.mkdirSync(folder)
       for (let chapter = 1; chapter <= (strip ? 1 : 3); chapter++) {
         const path = join(folder, '第' + chapter + '话')
         fs.mkdirSync(path)
-        const pages = await page.evaluate(({ group, chapter, strip }) => {
+        const pages = await page.evaluate(({ group, chapter, strip, wide }) => {
           const canvas = document.createElement('canvas')
-          canvas.width = strip ? 720 : 300
+          canvas.width = wide ? 880 : strip ? 720 : 300
           canvas.height = strip ? 5400 : 440
           const ctx = canvas.getContext('2d')
           return Array.from({ length: strip ? 4 : 7 }, (_, i) => {
             ctx.fillStyle = 'rgb(' + [group * 40, chapter * 60, (i + 1) * 30].join(',') + ')'
             ctx.fillRect(0, 0, canvas.width, canvas.height)
+            if (wide) {
+              ctx.fillStyle = '#b24328'
+              ctx.fillRect(canvas.width / 2, 0, canvas.width / 2, canvas.height)
+            }
             ctx.fillStyle = 'white'
             ctx.font = 'bold 44px sans-serif'
             ctx.fillText(chapter + ' / ' + (i + 1), 30, 100)
             return canvas.toDataURL('image/png').split(',')[1]
           })
-        }, { group, chapter, strip })
+        }, { group, chapter, strip, wide })
         pages.forEach((data, i) => fs.writeFileSync(join(path, (i + 1) + '.png'), Buffer.from(data, 'base64'), { flag: 'wx' }))
       }
       const preview = await api('/comics/import/preview', { paths: [folder] })
@@ -228,6 +232,8 @@ async function run() {
         await input.press('Enter')
         await image(1, 2, 6)
         const revisit = button('返回原处')
+        const leave = page.locator('.cr-nav button').first()
+        assert.equal((await leave.innerText()).trim(), await leave.getAttribute('aria-label'), '退出漫画与查阅返回不能都是无字箭头')
         await revisit.click()
         await image(1, 2, 4)
         assert.equal(await revisit.count(), 0, '返回点仅使用一次')
@@ -294,8 +300,11 @@ async function run() {
         await button('书签').click()
         await page.locator('.cr-mark-row button:first-child').click()
         await image(1, 2, 4)
+        assert.equal(await page.locator('.cr-top .quiet-label').innerText(), '回顾')
+        assert(await button('从此处续读').isVisible())
         await revisit.click()
         await image(1, 2, 6)
+        assert.equal(await page.locator('.cr-top .quiet-label').count(), 0, '回到查阅前的位置应恢复正常续读')
         await button('书签').click()
         await button('添加书签').click()
         const noNote = page.locator('.cr-mark-row').filter({ hasText: '第 6 页' })
@@ -718,6 +727,96 @@ async function run() {
     await page.unroute(detailUrl)
     page.off('request', recorded)
     console.log('漫画撤下话保留书签与离线副本，现行章节的完成进度、预取和改版提示通过')
+    // 第 2 话第 3 页，右半建签、左半改字。最后改成从左向右，右半必须由书签明确指定。
+    await page.setViewportSize({ width: 1280, height: 720 })
+    const wide = await fixture(0, false, true)
+    const chapter = (await wide.detail()).chapters[1]
+    const note = '雾中归船只改备注', caption = chapter.title + ' · 第 3 页 · 右半页'
+    const expectHalf = async (side, rtl) => {
+      await image(0, 2, 3)
+      // 除页码文案外，实测原图相对裁剪窗口的位置，防止标签正确而画面显示了另一半。
+      await page.waitForFunction(right => {
+        const img = document.querySelector('.cr-image[data-key="1-2"] img')
+        if (!img || img.naturalWidth !== 880) return false
+        const full = img.getBoundingClientRect(), clip = img.closest('.cr-clip').getBoundingClientRect()
+        return clip.width > 0 && Math.abs(full.width - 2 * clip.width) < 1 &&
+          Math.abs(clip.left - full.left - (right ? clip.width : 0)) < 1
+      }, side === '右')
+      assert.equal(await page.locator('.cr-pages').textContent(), '3 ' + side + ' / 7 页')
+      assert.equal(await page.locator('.cr-direction').getAttribute('aria-pressed'), String(rtl))
+      assert.equal(await page.locator('.cr-current').getAttribute('title'), chapter.title)
+    }
+    await wide.open()
+    await image(0, 1, 1)
+    await page.mouse.move(600, 5)
+    await button('阅读设置').click()
+    await button('单页').click()
+    await button('从右向左').click()
+    await page.getByRole('checkbox', { name: '按阅读方向拆分宽页' }).check()
+    await button('关闭阅读设置').click()
+    await button('下一话').click()
+    await image(0, 2, 1)
+    await selectPage(3)
+    await expectHalf('右', true)
+    const memo = page.getByLabel('书签备注', { exact: true })
+    await button('书签').click()
+    await memo.fill('雾中归船')
+    await button('添加书签').click()
+    const marker = page.locator('.cr-mark-row').filter({ hasText: caption })
+    await marker.waitFor()
+    const original = (await wide.detail()).bookmarks[0]
+    assert(original.id && original.chapter_id === chapter.id && original.page === 2 && original.half === 'right')
+    await button('关闭左侧栏').click()
+    await page.keyboard.press('ArrowLeft')
+    await expectHalf('左', true)
+    await button('书签').click()
+    assert.match(await page.locator('.cr-mark strong').innerText(), /第 3 页 · 左半页/)
+    assert.match(await page.locator('.cr-mark small').innerText(), /每页保留一个书签.*保留原位置.*右半页/)
+    assert(await button('将书签移到当前位置').isEnabled())
+    await memo.fill(note)
+    await button('更新备注').click()
+    await marker.filter({ hasText: note }).waitFor()
+    assert.deepEqual((await wide.detail()).bookmarks, [{ ...original, note }], '只改备注应保留原签、话、页、半页和偏移')
+    await button('关闭左侧栏').click()
+    await button('切换翻页方向').click()
+    await expectHalf('左', false)
+    await close()
+    const savedWide = await wide.detail()
+    assert(savedWide.settings.splitWide && savedWide.settings.rtl === false)
+    assert.equal(savedWide.progress.chapter_id, chapter.id)
+    assert.equal(savedWide.progress.page, 2)
+    assert.equal(savedWide.progress.half, 'left')
+    const visit = savedWide.history.find(row => row.chapter_id === chapter.id)
+    assert(visit && visit.page === 2 && visit.half === 'left', '阅读记录保留当前左半页，不能被右半页书签覆盖')
+    await wide.open()
+    await expectHalf('左', false)
+    await close()
+
+    await page.keyboard.press('Control+k')
+    const library = page.getByRole('dialog', { name: '搜索藏书' })
+    await library.getByRole('combobox', { name: '搜索藏书', exact: true }).fill(note)
+    await library.getByRole('option').filter({ hasText: note }).filter({ hasText: caption }).waitFor()
+    await library.getByRole('button', { name: '笔记中心', exact: true }).click()
+    const notebook = page.getByRole('dialog', { name: '笔记中心' })
+    await notebook.getByLabel('搜索笔记与书签').fill(note)
+    const entry = notebook.locator('.note-entry').filter({ hasText: note })
+    await entry.click()
+    assert((await entry.innerText()).includes(caption))
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      button('导出筛选结果为 Markdown').click()
+    ])
+    const markdown = fs.readFileSync(await download.path(), 'utf8')
+    assert(markdown.includes(note) && markdown.includes(caption), '导出应保留原话、页码与半页')
+    await button('回到原文').click()
+    await expectHalf('右', false)
+    await page.mouse.move(600, 5)
+    await button('返回笔记中心').click()
+    await entry.waitFor()
+    assert.equal(await entry.getAttribute('aria-pressed'), 'true')
+    assert.equal(await notebook.getByLabel('搜索笔记与书签').inputValue(), note)
+    await button('关闭笔记中心').click()
+    console.log('漫画拆页、左半改字保留右半书签、换向重开、检索摘要、笔记回跳与 Markdown 位置通过')
     assert.deepEqual(errors, [])
     console.log('漫画真实导入、选话、跳页、查阅返回与图内恢复、画面模式、跨话续读、故障重试、末图边界、书签移除确认、窄窗键盘与缩放通过')
   } finally {

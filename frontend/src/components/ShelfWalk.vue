@@ -15,7 +15,7 @@ import TrialLeaf from './TrialLeaf.vue'
 const props=defineProps<{items:T[];family:Family;busy:boolean;paused:boolean;
  describe:(w:T)=>{line:string;amount:string;progress:number;action:string}}>()
 const trail=defineModel<Trail>({required:true})
-const emit=defineEmits<{close:[];read:[w:T];detail:[w:T];jump:[w:T,t:ReadingTarget];frame:[w:T,ch:string,page:number,offset?:number,half?:'left'|'right']}>()
+const emit=defineEmits<{close:[];read:[w:T];detail:[w:T];jump:[w:T,t:ReadingTarget];frame:[w:T,ch:string,page:number,offset?:number,half?:'left'|'right',review?:boolean]}>()
 const room=shallowRef<{focusBook:()=>void;preview:(angle:number)=>void;stroll:()=>void}>()
 const search=ref<HTMLInputElement>(),sample=ref(false)
 const folded=computed(()=>trail.value.filter==='套书陈列')
@@ -125,7 +125,7 @@ defineExpose({focus:()=>search.value?search.value.focus():room.value?.focusBook(
  </header>
  <ShelfRoom ref="room" :family="family" :items="subset" :initial="current?.id||''" :describe="describe"
   :cover="deskCover" walking :filtered="true" :busy="busy" :paused="paused||sample" @choose="choose" @clear="emit('close')"
-  @jump="(w,t)=>emit('jump',w,t)" @frame="(w,c,p,y,h)=>emit('frame',w,c,p,y,h)" @read="emit('read',$event)"
+  @jump="(w,t)=>emit('jump',w,t)" @frame="(w,c,p,y,h,r)=>emit('frame',w,c,p,y,h,r)" @read="emit('read',$event)"
   @detail="emit('detail',$event)" @more="()=>room?.preview(149)"/>
  <TrialLeaf v-if="sample&&current" :work="current" @close="sample=false" @read="sample=false;emit('read',current)"/>
 </template>

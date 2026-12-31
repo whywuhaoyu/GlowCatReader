@@ -2,7 +2,7 @@ import {onMounted,onUnmounted,watch,type Ref} from 'vue'
 import {native} from './api'
 
 // 只观察配色所在的节点，不在每次书页滚动或封面重排时遍历文档。
-export function useWindowPalette(reading:Ref<boolean>){
+export function useWindowPalette(reading:Ref<boolean>,ready:Ref<boolean>,theme:Ref<string>){
   if(!window.__TAURI__)return
   const contrast=matchMedia('(forced-colors: active)')
   let last='',frame=0
@@ -10,14 +10,17 @@ export function useWindowPalette(reading:Ref<boolean>){
     cancelAnimationFrame(frame)
     frame=requestAnimationFrame(()=>{
       const surface=document.querySelector('.comic-reader,.book-reader')||document.querySelector('.ink-window')
-      if(!surface)return
+      if(!surface||!ready.value)return
       const color=getComputedStyle(surface).backgroundColor
       const actual=color==='rgba(0, 0, 0, 0)'?getComputedStyle(document.body).backgroundColor:color
-      if(last===actual)return
+      // 只记住软件本身的深色选择，正文纸色、临时书房与书库内容不进入启动提示。
+      const night=theme.value==='dark'
+      const key=actual+night
+      if(last===key)return
       const rgb=actual.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1).map(Number)
       if(!rgb)return
-      last=actual
-      void native('set_window_palette',{rgb}).catch(()=>{last=''})
+      last=key
+      void native('set_window_palette',{rgb,night}).catch(()=>{last=''})
     })
   }
   const root=new MutationObserver(refresh),reader=new MutationObserver(refresh),mount=new MutationObserver(bind)
@@ -42,6 +45,7 @@ export function useWindowPalette(reading:Ref<boolean>){
     contrast.addEventListener('change',force)
     bind()
   })
+  watch([ready,theme],refresh,{flush:'post'})
   watch(reading,bind,{flush:'post'})
   onUnmounted(()=>{
     contrast.removeEventListener('change',force)

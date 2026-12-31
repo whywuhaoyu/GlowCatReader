@@ -20,6 +20,7 @@
 .cm-top .cm-actions{margin-inline-start:auto;gap:4px}
 .cm-top .cm-actions>button{flex:none;background:none;min-height:34px;padding:4px 8px;border:0;color:var(--ui-muted);font-size:13px}
 .cm-top .cm-actions button:is(:enabled:hover,[aria-pressed=true]){background:var(--ui-hover);color:var(--ui-accent)}
+.cm-top .cm-actions button.cm-organize-toggle[aria-pressed=true]{background:var(--chosen);color:var(--ui-accent);box-shadow:inset 0 0 0 1px currentColor;white-space:nowrap}
 .cm-top .cm-actions button.cm-add{background:var(--ui-accent);color:var(--ui-on-accent);border-radius:4px;padding-inline:15px;font-size:14px;font-weight:600}
 .cm-top .cm-actions button.cm-add:enabled:hover{color:var(--ui-on-accent);background:color-mix(in srgb,var(--ui-accent) 88%,var(--ui-ink))}
 .cm-layout{display:flex;flex:1;min-height:0;padding-inline:var(--cm-inset) calc(var(--cm-inset) - 8px)}
@@ -34,7 +35,7 @@
 .cm-space progress{display:block;appearance:none;width:100%;height:4px;border:0}
 .cm-space progress::-webkit-progress-bar{background:var(--ui-line);border-radius:5px}
 .cm-space progress::-webkit-progress-value{background:var(--ui-accent,var(--ui-ink));border-radius:5px}
-.cm-tools,.cm-batch,.cm-dialog .cm-actions{flex-wrap:wrap}
+.cm-tools,.cm-dialog .cm-actions{flex-wrap:wrap}
 .cm-tools{margin:0 0 17px}
 .cm-space .cm-dialog-body label:has(>input[type=checkbox]){display:inline-flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer;overflow-wrap:anywhere}
 .cm-grid article:has(.cm-restore:focus){outline:2px solid var(--ui-accent);outline-offset:3px}
@@ -47,22 +48,7 @@
 .cm-top .cm-find:has(button) input{padding-right:30px}
 .cm-top .cm-find button{position:absolute;right:3px;width:25px;min-height:26px;height:26px;padding:0;border:0;background:none}
 .cm-top .cm-find button svg{width:14px;height:14px;color:var(--ui-muted)}
-.cm-batch{
-  flex:none;gap:6px;padding:6px clamp(10px,1.8vw,24px);
-  border-top:1px solid var(--ui-line);background:var(--ui-control);font-size:13px
-}
-.cm-batch strong{font-weight:600;margin-right:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.cm-space .cm-batch button{font-size:13px;min-height:32px;height:32px;padding:0 9px;gap:5px}
-.cm-space .cm-batch button.icon{width:30px;padding:0}
-.cm-space .cm-batch .cm-remove{color:var(--sd-danger-fg);border-color:transparent;background:none}
-.cm-space .cm-batch button:is(:hover,:focus-visible){background:var(--ui-hover)}
-.cm-space:has(.cm-batch) .cm-toast{bottom:66px}
-@container comic-library (max-width:720px){
-  .cm-space .cm-batch{gap:4px;padding-inline:8px}
-  .cm-space .cm-batch strong{margin-right:0}
-  .cm-space .cm-batch button{padding-inline:6px}
-  .cm-space .cm-batch .cm-remove span{display:none}
-}
+.cm-space:has(.cm-batch) .cm-toast{bottom:74px}
 .ink-window .cm-assignment .folder-fields{gap:12px;padding-block:10px 18px}
 .cm-assignment .cm-summary{font-size:14px;max-height:3em;overflow:auto;line-height:1.5}
 .cm-assignment .cm-impact{color:var(--ui-muted);font-size:13px;line-height:1.55}
@@ -152,7 +138,7 @@ dialog.cm-dialog::backdrop{background:#18150f52}
   .cm-top .cm-actions>button[aria-label="漫画存储"] span{display:none}
 }
 @media(max-width:1000px){
-  .cm-top .cm-actions>button[aria-pressed] span{display:none}
+  .cm-top .cm-actions>button[aria-pressed=false] span{display:none}
   .cm-top .cm-actions>button{padding-inline:6px}
   .cm-top .cm-find{width:clamp(126px,16vw,160px);margin-left:3px}
   .cm-top nav{margin-left:0;gap:9px}
@@ -215,11 +201,12 @@ dialog.cm-dialog::backdrop{background:#18150f52}
 .cm-grid article{width:100%;max-width:clamp(216px,32vh,320px)}
 .cm-grid:not(.list,.cm-featured) article{container:comic-thumb/inline-size}
 .cm-grid .cm-cover .cm-choice{
-  display:grid;place-items:center;padding:0;width:21px;height:21px;
-  border-radius:50%;border:1px solid #68766c90;background:#ffffffe8;color:white;z-index:1
+  left:auto;right:8px;top:8px;display:grid;place-items:center;padding:0;width:20px;height:20px;
+  border-radius:50%;border:1px solid var(--ui-muted);background:var(--ui-control);color:var(--ui-ink);z-index:1;
+  box-shadow:0 0 0 2px var(--ui-control),0 1px 4px 2px #14211930
 }
 .cm-grid .cm-cover .cm-choice svg{width:14px;height:14px;stroke-width:3}
-.cm-grid article.selected .cm-choice{border-color:var(--ui-control);background:var(--ui-accent);color:var(--ui-control)}
+.cm-grid article.selected .cm-choice{border-color:var(--ui-accent);background:var(--ui-accent);color:var(--ui-on-accent)}
 .cm-grid article.selected .cm-cover::after{
   content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
   box-shadow:inset 0 0 0 2px var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 12%,transparent)

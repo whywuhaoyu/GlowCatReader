@@ -3,14 +3,16 @@ dialog.dual-desk[open]{display:grid;grid-template-rows:clamp(44px,6vh,55px) minm
 .dual-desk>header,.pair-picker header,.pair-leaf>header,.leaf-panel>header,.pair-leaf>footer,.leaf-message{display:flex;align-items:center;gap:7px;justify-content:space-between}
 .dual-desk>header{padding:0 clamp(8px,1vw,21px);border-bottom:1px solid var(--ui-line)}
 .dual-desk>header>span{flex:1}
-.dual-desk :where(header,footer,.pair-blank,.pair-picker,.leaf-panel,blockquote,.leaf-message) button{font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:.25em;background:transparent;border:0;border-radius:4px;margin:0;padding:.25em .55em;min-height:30px;white-space:nowrap;cursor:pointer}
+.dual-desk :where(header,footer,.pair-blank,.pair-picker,.leaf-panel,blockquote,.leaf-message) button{font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:.25em;background:transparent;border:0;border-radius:4px;margin:0;padding:.25em .55em;min-height:32px;white-space:nowrap;cursor:pointer}
 .dual-desk :where(header,footer,.pair-blank,.pair-picker,.leaf-panel,blockquote,.leaf-message) button:is(:hover,[aria-pressed=true],[aria-current=true]):enabled{background:var(--ui-hover);color:var(--ui-accent)}
-.dual-desk :where(header,footer,.pair-blank,.pair-picker,.leaf-panel,blockquote,.leaf-message) button:disabled{opacity:.5;cursor:default}
+.dual-desk :where(header,footer,.pair-blank,.pair-picker,.leaf-panel,blockquote,.leaf-message) button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .dual-desk :where(header,footer,.leaf-message,.leaf-panel,.pair-picker,blockquote) svg{width:1.05em;height:1.05em;flex:none;stroke-width:1.65}
 .dual-desk>main{min-height:0;display:flex;position:relative}
 .dual-desk .paired-page{width:0;flex:1;min-width:0;min-height:0}
 .dual-desk main:not(.expanded) .paired-page.is-left{flex:0 0 var(--split)}
 .dual-desk [role=separator]{cursor:col-resize;order:1;width:13px;flex:none;position:relative;margin:0 -6.5px;background:transparent;border:0;z-index:3;touch-action:none;user-select:none}
+.dual-desk [role=separator]:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-3px;border-radius:5px}
+.dual-desk :is(.leaf-flow,.pdf-scroll):focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px}
 .dual-desk [role=separator]:after{pointer-events:none;content:'';position:absolute;inset:0 6px;background:var(--ui-line)}
 .dual-desk [role=separator]:is(:hover,:focus-visible):after{background:var(--ui-accent);box-shadow:0 0 5px var(--ui-line)}
 .pair-leaf{container-type:inline-size;position:relative;height:100%;display:flex;flex-direction:column;min-height:0}
@@ -18,10 +20,11 @@ dialog.dual-desk[open]{display:grid;grid-template-rows:clamp(44px,6vh,55px) minm
 .pair-leaf>header .leaf-name,.pair-leaf>header .leaf-heading{min-width:0;max-width:58%;padding:4px 1px;overflow:hidden}
 .pair-leaf>header .leaf-heading,.pair-leaf>header .leaf-name span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pair-leaf>header .leaf-heading{max-width:36%}
-.leaf-name svg{opacity:0}
-.leaf-tools{position:absolute;right:15px;display:flex;opacity:.32;transition:opacity .14s}
-.pair-leaf>header:is(:hover,:focus-within) :is(.leaf-tools,.leaf-name svg){opacity:1}
-.pair-leaf .leaf-tools button{min-width:26px;padding:4px;font-size:14px}
+.leaf-tools{display:flex;flex:none;color:var(--ui-ink)}
+.pair-leaf .leaf-tools button{width:32px;height:32px;padding:4px;font-size:15px}
+.pair-leaf:focus-within>header{box-shadow:inset 0 -2px var(--ui-accent)}
+.leaf-progress{min-width:4ch;text-align:center;color:var(--ui-muted)}
+.pair-leaf>blockquote small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 .78em/1.6 var(--font-ui);color:var(--ui-muted)}
 .pair-leaf .leaf-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-gutter:stable both-edges;user-select:text;touch-action:pan-y;line-break:strict;font:400 calc(clamp(17px,3.09cqw,24px) * var(--font-scale,1))/1.75 var(--ink-serif);text-align:justify;text-rendering:optimizeLegibility;overflow-wrap:anywhere;padding:2px max(18px,calc(8.4cqw - 10px)) 12px}
 .leaf-flow article{max-width:42em;margin-inline:auto;color:color-mix(in srgb,var(--ui-ink) 82%,#141413);font-weight:500}
 :root[data-study="1"] .leaf-flow article,:root[data-study="3"] .leaf-flow article{color:var(--ui-ink)}
@@ -33,8 +36,17 @@ dialog.dual-desk[open]{display:grid;grid-template-rows:clamp(44px,6vh,55px) minm
 .leaf-flow pre{white-space:pre-wrap}
 .leaf-flow ::selection,.pair-leaf blockquote span::selection{background:color-mix(in srgb,var(--ui-accent) 29%,transparent)}
 .pair-leaf>footer{min-height:clamp(42px,6vh,58px);gap:8px;justify-content:center;font-variant-numeric:tabular-nums}
-.pair-leaf>blockquote{display:flex;align-items:start;justify-content:space-between;gap:14px;border-block:1px solid var(--ui-line);margin:0;background:var(--ui-hover);color:var(--ui-ink);font:400 1.1em/1.8 var(--ink-serif);padding:14px 6%;min-height:34px;overflow-wrap:anywhere;flex:none;user-select:text}
-.pair-leaf>blockquote span{max-height:19vh;overflow:auto;scrollbar-width:thin}
+.pair-leaf>blockquote{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;border-block:1px solid var(--ui-line);margin:0;background:var(--ui-hover);color:var(--ui-ink);font:400 1.1em/1.8 var(--ink-serif);padding:10px clamp(12px,4cqw,30px);min-height:34px;overflow-wrap:anywhere;flex:none;user-select:text}
+.pair-leaf>blockquote span{grid-column:1/-1;max-height:16vh;white-space:pre-wrap;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.pair-leaf>blockquote>div{grid-column:2;grid-row:1;display:flex;align-items:center;gap:4px;font:500 .82em/1.45 var(--font-ui)}
+.pair-leaf>blockquote .save-excerpt{background:var(--ui-accent);color:var(--ui-on-accent)}
+.pair-leaf>blockquote .save-excerpt:hover:enabled{background:var(--ui-accent);color:var(--ui-on-accent);text-decoration:underline}
+.pair-leaf>blockquote .save-excerpt:disabled{background:transparent;color:var(--ui-muted)}
+@container(max-width:420px){
+ .pair-leaf>blockquote{grid-template-columns:minmax(0,1fr);padding-block:6px}
+ .pair-leaf>blockquote>div{grid-column:1;grid-row:3;justify-content:flex-end}
+ .pair-leaf>blockquote span{max-height:12vh}
+}
 .pair-pdf{position:relative;min-height:0;flex:1;overflow:hidden}
 .leaf-panel,.pair-picker>section{background:var(--ui-control,var(--ui-page));box-shadow:0 12px 46px #111c2926;border-radius:7px;border:1px solid var(--ui-line);display:flex;flex-direction:column;gap:5px;font:400 .925em/1.6 var(--font-ui)}
 .leaf-panel{position:absolute;z-index:2;right:3%;top:8%;width:min(94%,342px);padding:0 12px 12px;max-height:75%;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
@@ -42,7 +54,7 @@ dialog.dual-desk[open]{display:grid;grid-template-rows:clamp(44px,6vh,55px) minm
 .leaf-panel>button{flex:none;justify-content:start;text-align:left;white-space:normal;overflow-wrap:anywhere}
 .leaf-panel form,.pair-picker label{display:flex;align-items:center;gap:5px;border:1px solid var(--ui-line);border-radius:4px;padding:2px 8px}
 .dual-desk :is(.leaf-panel,.pair-picker) input{min-width:0;flex:1;width:0;border:0;padding:6px 4px;background:transparent;font-size:1em}
-.leaf-message{padding:6px 15px;background:var(--ui-hover);font-size:14px}
+.leaf-message{padding:6px 15px;background:var(--ui-hover);font-size:calc(14px * var(--font-scale,1));overflow-wrap:anywhere;max-height:19vh;overflow:auto;flex:none}
 .leaf-busy{position:absolute;top:5em;left:50%;transform:translateX(-50%);background:var(--ui-control);padding:4px 12px}
 .pair-blank{text-align:center;padding:18vh 20%}
 .pair-blank button{background:var(--ui-hover)}
@@ -54,16 +66,20 @@ dialog.dual-desk[open]{display:grid;grid-template-rows:clamp(44px,6vh,55px) minm
 .pair-picker .ink-book-cover{width:39px;height:55px;flex:none;border-radius:2px}
 .pair-picker small{display:block;color:var(--ui-muted);font-size:13px}
 @container(max-width:610px){
- .pair-leaf>header{justify-content:start;padding-inline:11px 90px;font-size:.95em}
+ .pair-leaf>header{justify-content:start;padding-inline:12px;font-size:.95em}
  .pair-leaf>header .leaf-heading{max-width:42%}
- .leaf-tools{right:7px;opacity:.65}
+ .leaf-tools{margin-left:auto}
  .pair-leaf>footer{font-size:.88em;gap:1px}
  .pair-leaf>footer button{padding-inline:4px}
 }
-@container(max-width:338px){
- .pair-leaf>header{padding-inline:7px 76px;flex-wrap:wrap;gap:0;justify-content:start;line-height:1.2}
- .pair-leaf>header button:is(.leaf-heading,.leaf-name){max-width:100%;min-height:20px}
- .pair-leaf .leaf-tools button{min-width:22px;padding-inline:2px}
- .pair-leaf>footer button svg{display:none}
+@container(max-width:380px){
+ .pair-leaf>header{padding-inline:8px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 4px;line-height:1.35}
+ .pair-leaf>header button:is(.leaf-heading,.leaf-name){max-width:100%;min-height:30px;justify-content:start;text-align:left}
+ .pair-leaf>header .leaf-tools{grid-column:2;grid-row:1 / span 2}
+ .pair-leaf>footer button:not([aria-label]) svg,.pair-leaf>footer button[aria-label] span{display:none}
+ .pair-leaf>footer{flex-wrap:wrap;font-size:.8em}
+ .pair-leaf>footer button[aria-label]{width:32px}
+ .pair-pdf .pdf-toolbar{max-height:42%;overflow:auto;overscroll-behavior:contain}
+ .pair-pdf .pdf-toolbar .pdf-tool-group{max-width:100%;flex-wrap:wrap}
 }
 @media(max-width:950px){.dual-desk>header{font-size:.87em;gap:2px}}

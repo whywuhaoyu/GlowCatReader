@@ -14,6 +14,11 @@ export type Privacy={
   separate:boolean;allowGroups:boolean;saveHistory:boolean
   ratings:Record<string,Rating>;works:Record<string,WorkPolicy>
 }
+export const privacyChoices=[
+  ['discovery','普通发现'],['search','普通搜索'],['random','随机发现'],
+  ['allowGroups','普通来源组合'],['home','首页推荐'],['recent','最近阅读'],
+  ['notifications','更新中显示书名'],['history','保留相关搜索记录'],['separate','单列到私密分组'],
+] as const
 const initial=():Privacy=>({
   localOnly:false,showAdult:false,search:false,discovery:false,random:false,covers:'hide',
   home:false,recent:false,history:false,notifications:false,separate:true,allowGroups:false,saveHistory:false,

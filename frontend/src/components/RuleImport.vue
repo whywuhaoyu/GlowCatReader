@@ -225,7 +225,7 @@ async function preview(files:File[]=[]){
   const batch=mode.value==='files'?files:remote?links.value.trim().split(/\r?\n/).map(s=>s.trim()).filter(Boolean):[paste.value]
   if(!batch.length||batch.length>20){message.value='单次请选择 1 至 20 份文件或链接。';return}
   if(files.reduce((n,f)=>n+f.size,0)>4*1024*1024){message.value='单批本地文件总量不能超过 4 MB。';return}
-  if(remote&&privacy.value.localOnly){message.value='仅本地模式下无法读取网址，请改用文件或粘贴 JSON。';return}
+  if(remote&&privacy.value.localOnly){message.value='仅本地阅读下无法读取网址，请改用文件或粘贴 JSON。';return}
   cancelled=false;busy.value=true;message.value='';resetFilters();tested.value.clear();touched.value=false
   controller=new AbortController()
   const seen=new Set<string>(),next:PreviewRow[]=[]
@@ -402,7 +402,7 @@ async function apply(){
           @click="preview()">{{mode==='url'?'下载并读取规则':'读取规则'}}</button>
       </div>
       <div v-if="!rows.length" class="rule-hints">
-        <p>{{mode==='url'?(privacy.localOnly?'仅本地模式下不可下载规则，可改用本地文件。':'读取时访问所填网址，请勿使用登录链接、私有订阅或含密钥的地址。'):'文件和文本仅在本机读取，选择检测后才会访问来源。'}}</p>
+        <p>{{mode==='url'?(privacy.localOnly?'仅本地阅读下不可下载规则，可改用本地文件。':'读取时访问所填网址，请勿使用登录链接、私有订阅或含密钥的地址。'):'文件和文本仅在本机读取，选择检测后才会访问来源。'}}</p>
         <p>{{comic?'可导入光猫公开配置和阅读 3 静态图片规则。':'可导入阅读 3 静态小说规则。'}}支持 CSS、XPath 和基础 JSONPath。含脚本、登录或解密的规则不执行。</p>
       </div>
     </section>
@@ -429,7 +429,7 @@ async function apply(){
         <button class="online-link" :disabled="busy||!selected.length" @click="selectOnly([])">取消选择</button>
         <div class="rule-test">
           <input class="rule-query" :disabled="busy||privacy.localOnly" v-model="query" aria-label="检测关键词" placeholder="检测关键词（选填）" maxlength="160">
-          <button :disabled="!testing&&(busy||!testable.length||privacy.localOnly)" @click="requestBatch('检测')">{{testing?'停止检测':privacy.localOnly?'仅本地模式':'检测选中项'}}</button>
+          <button :title="privacy.localOnly?'已开启仅本地阅读，无法联网检测来源':undefined" :disabled="!testing&&(busy||!testable.length||privacy.localOnly)" @click="requestBatch('检测')">{{testing?'停止检测':privacy.localOnly?'仅本地阅读':'检测选中项'}}</button>
         </div>
       </div>
       <div ref="results" class="rule-results">

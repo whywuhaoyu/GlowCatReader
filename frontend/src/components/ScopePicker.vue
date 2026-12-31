@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
-import {ArrowUpRight,Check,ChevronDown,Plus,Search,X} from 'lucide-vue-next'
+import {ArrowUpRight,Check,ChevronDown,Plus,X} from 'lucide-vue-next'
+import SourceSearch from './SourceSearch.vue'
 import {iconMap} from '../group_icons'
 import {center,changeSources,familyName,defaultScope,groups,joinGroup,mayJoinGroup,resolveScope,scopeName,visibleEntries,type CenterEntry,type Entry,type Scope} from '../source_center'
 import {permitted,privacy,type Family,type Purpose} from '../privacy'
@@ -98,7 +99,7 @@ defineExpose({open})
         </template>
         <template v-else-if="mode==='picked'">
           <div class="scope-tools">
-            <div class="field-search"><Search/><input type="search" aria-label="查找本次来源" placeholder="名称、语言或域名" v-model="query"></div>
+            <SourceSearch v-model="query" label="查找本次来源" hint="名称、语言或域名"/>
             <button class="link" @click="draft.keys=[]">清空选择</button>
           </div>
           <div class="range-row" v-for="s in candidates.slice(0,shown)" :key="s.key">
@@ -117,7 +118,7 @@ defineExpose({open})
           <p>只访问已启用且符合分级的来源。官网入口需要单独打开。更换本次范围不会更改默认组合。</p>
           <p class="range-names">{{temporary.sources.map(s=>s.name).join('、')}}</p>
         </template>
-        <p v-if="!temporary.sources.length" class="empty-scope">{{privacy.localOnly?'当前为仅本地模式。':'没有可查询的来源。请调整范围、分级或启用来源。'}}不会自动扩大范围。</p>
+        <p v-if="!temporary.sources.length" class="empty-scope">{{privacy.localOnly?'已开启仅本地阅读。':'没有可查询的来源。请调整范围、分级或启用来源。'}}不会自动扩大范围。</p>
         <p v-if="message" role="status">{{message}}</p>
       </div>
       <small v-if="creating" class="scope-count">保存本次可查询的 {{savable.length}} 个来源，不包含官网和不允许入组的来源。</small>

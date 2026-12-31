@@ -162,7 +162,7 @@
   color:var(--ui-accent);background:var(--chosen);border-color:var(--ui-accent)
 }
 .ink-window .room-entry svg{width:17px;height:17px;stroke-width:1.7}
-.ink-window button.room-entry:disabled{opacity:.55;cursor:default}
+.ink-window button.room-entry:disabled{color:var(--ui-muted);cursor:not-allowed}
 @media(min-width:1101px) and (max-width:1279px){
   .ink-window .cm-top .cm-actions>button.room-entry{padding:0 7px}
   .ink-window .cm-top .cm-actions>button.room-entry span{display:none}
@@ -327,7 +327,7 @@
 }
 .ink-window .filter-sheet footer span{margin-right:auto}
 .ink-window .filter-sheet footer button{padding:6px 12px}
-.ink-window .filter-sheet footer button:disabled{opacity:.55;cursor:default}
+.ink-window .filter-sheet footer button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .ink-window .filter-sheet footer button:last-child{padding-inline:18px;background:var(--ui-accent);color:var(--ui-on-accent)}
 .ink-window .filter-sheet footer button:last-child:hover{background:color-mix(in srgb,var(--ui-accent) 89%,black)}
 .ink-window .library-refinements{
@@ -338,3 +338,52 @@
 .ink-window .library-refinements button:last-child{background:none;color:var(--ui-accent)}
 .ink-window .library-refinements button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ink-window .library-refinements svg{flex:none;width:13px;height:13px;color:var(--ui-muted)}
+
+/* 图书和漫画的平面视图、底栏和题录侧栏共享一套批量操作。 */
+.ink-window .shelf-batch{
+  display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;
+  padding:8px 0;border-top:1px solid var(--ui-line);background:var(--ui-page);
+  font-size:var(--desk-small);font-variant-numeric:tabular-nums;line-height:1.45
+}
+.ink-window .cm-space>.shelf-batch.cm-batch{margin-inline:var(--cm-inset)}
+.ink-window .shelf-batch strong{font-weight:600;color:var(--ui-accent);white-space:nowrap;margin-inline-end:4px;font-size:var(--desk-small)}
+.ink-window .shelf-batch .shelf-mixed-hint{margin-inline:2px;color:var(--ui-muted);white-space:nowrap}
+.ink-window :is(.shelf-space,.cm-space) .shelf-batch button{
+  min-height:32px;min-width:32px;height:auto;white-space:nowrap;padding:4px 8px;gap:6px;
+  font-size:var(--desk-small);line-height:1.45;box-shadow:none;outline-offset:-2px
+}
+.ink-window .shelf-batch button svg{width:16px;height:16px;flex:none}
+.ink-window :is(.shelf-space,.cm-space) .shelf-batch .batch-end{padding-inline:0;margin-inline-start:auto}
+.ink-window :is(.shelf-space,.cm-space) .shelf-batch .batch-remove{
+  color:var(--sd-danger-fg);border-color:transparent;background:transparent
+}
+.ink-window :is(.shelf-space,.cm-space) .shelf-batch .batch-remove:enabled:hover{
+  background:var(--ui-control);border-color:currentColor
+}
+.ink-window .shelf-batch .batch-groups{
+  position:fixed;inset:auto;margin:0;padding:6px;min-width:11em;max-width:calc(100vw - 16px);
+  border:1px solid var(--ui-line);border-radius:var(--radius-control);background:var(--ui-control);
+  box-shadow:0 6px 24px #13191424;overflow:auto;overscroll-behavior:contain
+}
+.ink-window .shelf-batch .batch-groups:popover-open{display:grid;gap:2px}
+.ink-window :is(.shelf-space,.cm-space) .shelf-batch .batch-groups button{
+  justify-content:flex-start;border-color:transparent;min-height:36px;outline-offset:-3px;background:transparent
+}
+.ink-window :is(.shelf-space,.cm-space) .shelf-batch .batch-groups button:enabled:hover{
+  background:var(--ui-hover);color:var(--ui-accent)
+}
+@media(max-width:1000px){
+  .ink-window .shelf-batch{gap:4px}
+  .ink-window :is(.shelf-space,.cm-space) .shelf-batch>button{padding-inline:6px}
+  .ink-window .shelf-batch .batch-remove span{display:none}
+}
+@media(forced-colors:active){.ink-window .shelf-batch .batch-groups{border-color:CanvasText}}
+/* 撤销跟随产生它的操作。另一个提示到达时保留对应范围。 */
+.ink-window :is(.shelf-space .shelf-notice,.cm-space .cm-toast):has(.shelf-receipt){
+  display:grid;gap:6px;width:max-content;max-width:min(86%,44em);padding:8px 12px;
+  font-size:var(--desk-small);line-height:1.55;background:var(--ui-control);color:var(--ui-ink);
+  border:1px solid var(--ui-line);border-radius:var(--radius-control);box-shadow:0 4px 20px #111e181f
+}
+.shelf-receipt{display:flex;gap:12px;align-items:center;min-width:0}
+.shelf-receipt span{min-width:0;overflow-wrap:anywhere;max-height:4.65em;overflow:auto;overscroll-behavior:contain}
+.ink-window :is(.shelf-space,.cm-space) .shelf-receipt button{min-width:52px;min-height:32px;padding:4px 10px;white-space:nowrap;flex:none;font-size:inherit}

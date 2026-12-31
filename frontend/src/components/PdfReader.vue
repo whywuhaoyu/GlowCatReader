@@ -12,7 +12,7 @@ import {loadPdf,LocalPdfResources,matchQuote,pdfText,quoteLocation,quoteOffsets,
 // 横向记录视口中心在纸面上的比例，不依赖上次窗口像素宽度。
 type FitMode='width'|'page'|'custom'
 type PdfView=ReaderPosition&{fitMode?:FitMode}
-const props=withDefaults(defineProps<{url:string;title:string;viewTarget?:HTMLElement;toolTarget?:HTMLElement;initialState:ReaderPosition;initialAnnotation?:Mark&{quote:string};bookDirectoryOpen?:boolean;selected?:BookSelection|null;fullscreen?:boolean}>(),{bookDirectoryOpen:undefined})
+const props=withDefaults(defineProps<{url:string;title:string;viewTarget?:HTMLElement;toolTarget?:HTMLElement;initialState:ReaderPosition;initialAnnotation?:Mark&{quote:string};bookDirectoryOpen?:boolean;selected?:BookSelection|null;fullscreen?:boolean;comparison?:boolean}>(),{bookDirectoryOpen:undefined})
 const emit=defineEmits<{state:[value:ReaderPosition];selection:[value:ReaderSelection|null];availability:[value:boolean];readable:[value:boolean];endVisible:[value:boolean];ready:[pages:number];lookup:[origin:PdfView];anchor:[id:string,value:PdfLocation];'reveal-quote':[];'toggle-book-directory':[];'toggle-fullscreen':[event:MouseEvent]}>()
 const host=ref<HTMLElement>(),scrollArea=ref<HTMLElement>(),canvasHost=ref<HTMLElement>(),textLayer=ref<HTMLElement>(),paper=ref<HTMLElement>()
 const doc=shallowRef<PdfDocument|null>(null),page=ref(1),pageInput=ref(1),zoom=ref(1),baseWidth=ref(640),paintedWidth=ref(640),height=ref(900)
@@ -200,7 +200,7 @@ function selectionChanged(){
   if(!anchorInside)return
   const quote=selection.toString().replace(/\s+/g,' ').trim()
   if(!quote)return
-  if(quote.length>20000){hint.value='选中文字超过 20000 字，请缩小范围后重试。';emit('selection',null);return}
+  if(quote.length>20000&&Array.from(quote).length>20000){hint.value='选中文字超过 20000 字，请缩小范围后重试。';emit('selection',null);return}
   if(!positionReady||!textLayer.value||!selection.rangeCount)return
   const location=selectedLocation(textLayer.value,selection.getRangeAt(0),quote)
   if(!location){hint.value='无法核实选文位置，请在当前页重新选择。';emit('selection',null);return}
@@ -539,23 +539,29 @@ function searchFormKey(event:KeyboardEvent){
 }
 function searchKey(event:KeyboardEvent){
   if(event.defaultPrevented||event.isComposing||event.keyCode===229||host.value?.closest('[inert]')||
-    document.querySelector('dialog[open],[aria-modal="true"],:popover-open'))return
+    document.querySelector('[aria-modal="true"],:popover-open'))return
+  // 对照时由焦点所在栏分发按键；换书、引文选择和隐私遮罩仍优先。
+  const owner=props.comparison?host.value?.closest('dialog'):null
+  if(Array.from(document.querySelectorAll('dialog[open]')).some(dialog=>dialog!==owner))return
   const target=event.target instanceof HTMLElement?event.target:null
   if(target?.closest('.book-reader-sidebar,.book-reader-assistant,[role="dialog"],[role="listbox"]'))return
   const inInput=!!target?.closest('input,textarea,select,[contenteditable=true]')
   const control=event.ctrlKey||event.metaKey
   if(control&&event.key.toLowerCase()==='f'&&(!inInput||target===searchBox.value)){
     event.preventDefault();openSearch()
-  }else if(control&&event.key.toLowerCase()==='g'&&!inInput&&doc.value){
+  }else if(control&&event.key.toLowerCase()==='g'&&(!inInput||target===searchBox.value)&&doc.value){
     event.preventDefault();pageField.value?.focus();pageField.value?.select()
   }else if(control&&!inInput&&['+','=','-','0'].includes(event.key)&&doc.value){
     event.preventDefault()
     if(event.key==='0')changeZoom(1,'width')
     else changeZoom(zoom.value+(event.key==='-'?-.1:.1))
-  }else if(event.key==='F3'&&!control&&!event.altKey&&searchOpen.value&&query.value.trim()){
-    event.preventDefault();void search(event.shiftKey?-1:1)
+  }else if(event.key==='F3'&&!control&&!event.altKey&&(!inInput||target===searchBox.value)){
+    event.preventDefault()
+    if(!searchOpen.value||!query.value.trim())openSearch()
+    else if(!event.repeat)void search(event.shiftKey?-1:1)
   }else if(event.key==='Escape'&&searchOpen.value){event.preventDefault();closeSearch()}
   else if(event.key==='Escape'&&columnsOpen.value&&!inInput){event.preventDefault();closeColumns()}
+  else if(event.key==='Escape'&&directory.value){event.preventDefault();directory.value=false;returnToPage()}
   else if(event.key==='Escape'&&paper.value?.contains(window.getSelection()?.anchorNode??null)&&!window.getSelection()?.isCollapsed){
     event.preventDefault();clearSelection()
   }
@@ -637,6 +643,7 @@ async function search(direction:0|1|-1=0){
   if(!doc.value||searching.value||!query.value.trim())return
   const sequence=++searchSequence,current=doc.value,needle=pdfText(query.value,true),start=page.value
   const previous=direction&&match.value?.page===start?match.value:null,origin=positionReady?viewPosition():lastShown.value
+  let textual=false
   searching.value=true;hint.value=''
   try{
     for(let step=0;step<current.numPages+(previous?1:0);step++){
@@ -646,6 +653,7 @@ async function search(direction:0|1|-1=0){
       const content=await source.getTextContent()
       if(sequence!==searchSequence||disposed)return
       const value=pdfText(content.items.map(item=>'str' in item?item.str:'').join(''),true)
+      if(value.trim())textual=true
       const total=quoteOffsets(value,needle,true).length
       const index=previous&&!step?previous.index+direction:direction===-1?total-1:0
       if(index<0||index>=total)continue
@@ -659,16 +667,17 @@ async function search(direction:0|1|-1=0){
       }else hint.value=''
       return
     }
-    match.value=null;hint.value='全文没有找到这段文字。扫描页需要先进行文字识别。'
+    match.value=null
+    hint.value=textual?'可搜索的文字中没有找到这段内容。':'文档没有可检索的文字层，可用 Ctrl+G 按页码定位。'
   }catch(e){if(sequence===searchSequence)hint.value='查找未完成：'+errorText(e)}finally{if(sequence===searchSequence)searching.value=false}
 }
 watch(()=>props.url,()=>{void load()})
 watch(query,resetSearch)
 watch(zoom,value=>{zoomInput.value=Math.round(value*100)})
 watch([directory,showThumbnails],()=>{void nextTick(resize)})
-onMounted(()=>{window.addEventListener('keydown',searchKey);observer=new ResizeObserver(resize);if(host.value)observer.observe(host.value);if(scrollArea.value)observer.observe(scrollArea.value);document.addEventListener('selectionchange',selectionChanged);void load()})
+onMounted(()=>{if(!props.comparison)window.addEventListener('keydown',searchKey);observer=new ResizeObserver(resize);if(host.value)observer.observe(host.value);if(scrollArea.value)observer.observe(scrollArea.value);document.addEventListener('selectionchange',selectionChanged);void load()})
 onUnmounted(()=>{window.removeEventListener('keydown',searchKey);disposed=true;++documentSequence;++renderSequence;++searchSequence;observer?.disconnect();clearTimeout(resizeTimer);clearTimeout(highlightTimer);cancelAnimationFrame(scrollFrame);document.removeEventListener('selectionchange',selectionChanged);renderTask?.cancel();layer?.cancel();showSheet();void loadTask?.destroy().catch(()=>{})})
-defineExpose({goTo,outline,publishPosition,position:viewPosition})
+defineExpose({goTo,outline,publishPosition,position:viewPosition,searchKey})
 </script>
 
 <template>
@@ -720,8 +729,8 @@ defineExpose({goTo,outline,publishPosition,position:viewPosition})
             :data-tooltip="nightFilter?'恢复文档原色':'夜间反色，保留原始文件'" :disabled="!doc" @click="toggleNightFilter">
             <Sun v-if="nightFilter"/><Moon v-else/><span>{{nightFilter?'原色':'夜读'}}</span>
           </button>
-          <span class="pdf-toolbar-divider" aria-hidden="true"/>
-          <button class="pdf-fullscreen" :class="{icon:!viewInHeader}" :aria-label="fullscreen?'退出全屏':'全屏阅读'" :aria-pressed="fullscreen"
+          <span v-if="!comparison" class="pdf-toolbar-divider" aria-hidden="true"/>
+          <button v-if="!comparison" class="pdf-fullscreen" :class="{icon:!viewInHeader}" :aria-label="fullscreen?'退出全屏':'全屏阅读'" :aria-pressed="fullscreen"
             :data-tooltip="fullscreen?'退出全屏 (Esc)':'全屏阅读'" @click="emit('toggle-fullscreen',$event)">
             <Minimize v-if="fullscreen"/><Maximize v-else/><span v-if="viewInHeader">{{fullscreen?'退出全屏':'全屏'}}</span>
           </button>
@@ -810,5 +819,9 @@ defineExpose({goTo,outline,publishPosition,position:viewPosition})
 .pdf-matches span{font-size:13px;color:var(--ui-muted)}
 .pdf-matches mark{color:var(--ui-accent);background:var(--chosen);font-weight:600}
 .pdf-choices .row{justify-content:flex-end}
-.pdf-text-layer{position:absolute;inset:0;overflow:clip;line-height:1;text-align:initial;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;color-scheme:only light;--min-font-size:1;--text-scale-factor:calc(var(--total-scale-factor) * var(--min-font-size));--min-font-size-inv:calc(1 / var(--min-font-size))}.pdf-text-layer :deep(:is(span,br)){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;user-select:text}.pdf-text-layer :deep(> :not(.markedContent)),.pdf-text-layer :deep(.markedContent span:not(.markedContent)){z-index:1;--font-height:0;font-size:calc(var(--text-scale-factor) * var(--font-height));--scale-x:1;--rotate:0deg;transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))}.pdf-text-layer :deep(.markedContent){display:contents}.pdf-text-layer :deep(::selection){color:transparent;background:rgba(70,105,170,.28)}.pdf-highlights{position:absolute;inset:0;pointer-events:none}.pdf-highlights i{position:absolute;background:#e4b72f55;outline:1px solid #9d730466;border-radius:2px}
+/* 画布已含页面旋转，PDF.js 的文字层仍使用旋转前的宽高和页内坐标。 */
+.pdf-text-layer[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
+.pdf-text-layer[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
+.pdf-text-layer[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
+.pdf-text-layer{--scale-round-x:1px;--scale-round-y:1px;position:absolute;inset:0;overflow:clip;line-height:1;text-align:initial;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;color-scheme:only light;--min-font-size:1;--text-scale-factor:calc(var(--total-scale-factor) * var(--min-font-size));--min-font-size-inv:calc(1 / var(--min-font-size))}.pdf-text-layer :deep(:is(span,br)){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;user-select:text}.pdf-text-layer :deep(> :not(.markedContent)),.pdf-text-layer :deep(.markedContent span:not(.markedContent)){z-index:1;--font-height:0;font-size:calc(var(--text-scale-factor) * var(--font-height));--scale-x:1;--rotate:0deg;transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))}.pdf-text-layer :deep(.markedContent){display:contents}.pdf-text-layer :deep(::selection){color:transparent;background:rgba(70,105,170,.28)}.pdf-highlights{position:absolute;inset:0;pointer-events:none}.pdf-highlights i{position:absolute;background:#e4b72f55;outline:1px solid #9d730466;border-radius:2px}
 </style>

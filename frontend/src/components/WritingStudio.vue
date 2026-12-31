@@ -404,6 +404,8 @@ const taskLabel=(item:ReadingQuestion)=>(item.writing_operation?labels[item.writ
 const needsRestart=(item:ReadingQuestion)=>!item.sources?.length&&!item.text&&!item.stage_draft&&!item.coverage?.length&&!item.partial_summaries?.length&&!item.stage_completed&&!item.stage_total&&!item.reduced_summaries?.length&&item.stage==='preparing'
 const chapterStatus=(item:WritingChapter)=>item.confirmation?(item.confirmation.stale?'确认后有变化 · 需复查':'本章已确认'):item.review?(item.review.stale?'审阅后有变化 · 需复查':'人工审阅完成'):item.body?'正文草稿 · 待审阅':'尚未开始'
 const taskText=(item?:ReadingQuestion|null)=>item?.reviewed_text||item?.text||item?.stage_draft||''
+const candidateContent=computed(()=>taskText(selectedTask.value))
+const candidateMarkdown=computed(()=>renderMaterialMarkdown(candidateContent.value))
 const base='/writing/projects',projectPath=()=>base+'/'+encodeURIComponent(project.value!.id),chapterPath=()=>projectPath()+'/chapters/'+encodeURIComponent(chapterId.value)
 let disposed=false,statusSequence=0,hydrating=false,statusTimer:ReturnType<typeof setTimeout>|undefined,autosaveTimer:ReturnType<typeof setTimeout>|undefined,autosavePromise:Promise<void>|null=null,returnFocus:HTMLElement|null=null
 // 书库切换后，旧窗口的异步回执不能写入新代次，也不能清除新代次的待核对请求。
@@ -644,7 +646,39 @@ async function submitChapter(action:PendingWrite,copy:RecoveryDraft){
   await loadTasks()
   notice.value=chapterSavedNotice
 }
-async function saveProfile(){if(!project.value||!profileDraft.title.trim())return;await perform(async()=>{await saveRecovery();const value=await write<WritingProject>(projectPath(),{generation:props.generation,request_id:requestId(),expected_revision:project.value!.revision,...profileContent()});applyProject(value);notifySaved();await dismissRecovery('profile');await loadTasks();if(section.value==='plan')await loadContext();notice.value=profileSavedNotice})}
+async function saveProfile(){
+  if(!project.value||!profileDraft.title.trim())return
+  await perform(async()=>{
+    const current=project.value!,started=session
+    const here=()=>!disposed&&started===session&&project.value?.id===current.id
+    await saveRecovery()
+    if(!here())return
+    const content=profileContent()
+    const matches=()=>JSON.stringify(profileDraft)===JSON.stringify(content)
+    let value:WritingProject
+    try{
+      value=await write<WritingProject>(projectPath(),{generation:props.generation,request_id:requestId(),expected_revision:current.revision,...content})
+    }catch(e){
+      if(here()&&e instanceof ApiError&&e.responseComplete&&e.status===409){
+        refreshAvailable.value=true
+        if(matches()&&!dirty.value)await compareSaved(['profile'])
+      }
+      throw e
+    }
+    if(!here())return
+    if(!matches()||dirty.value){
+      refreshAvailable.value=true
+      notice.value='资料已保存。编辑器中还有改动，请对照最新版本后继续。'
+      return
+    }
+    applyProject(value)
+    notifySaved()
+    await dismissRecovery('profile')
+    await loadTasks()
+    if(section.value==='plan')await loadContext()
+    notice.value=profileSavedNotice
+  })
+}
 async function generate(kind:GenerateKind,resume?:ReadingQuestion,continuation?:ReadingQuestion){
   if(busy.value||taskRunning.value||!project.value)return
   try{ensureSaved();if(kind!=='preparation'&&!activeChapter.value)throw new Error('请先建立章节。');if(kind!=='preparation'&&kind!=='draft'&&!draft.body.trim())throw new Error('请先写好并保存本章正文。');if(status.value?.phase!=='ready')throw new Error('请先启用当前模型。')}catch(e){error.value=workbenchError(e);return}
@@ -819,18 +853,43 @@ function useHistory(){
 }
 function profileDescription(value:Partial<DraftContent>){
   const cards=value.character_cards||[]
-  const name=(id:string)=>(cards.find(c=>c.id===id)?.name||'未命名或已移除人物')+' ['+id+']'
+  // 两栏沿用同一人物顺序，重名、改名或只在一侧存在时也能核对身份。
+  const both=[...(project.value?.character_cards||[]),...(recoveryRecord.value?.content.character_cards||[])]
+  const order=[...new Set(both.map(c=>c.id))]
+  const name=(id:string)=>{
+    const card=cards.find(c=>c.id===id)
+    if(!card)return '已移除人物'
+    const label=card.name.trim()||'未命名人物'
+    const ambiguous=!card.name.trim()||both.some(c=>c.id!==id&&c.name.trim()===label)
+    return ambiguous?label+'（人物卡 '+(order.indexOf(id)+1)+'）':label
+  }
+  const chapters=project.value?.chapters||[]
+  const titles=new Map<string,number>()
+  for(const chapter of chapters)titles.set(chapter.title,(titles.get(chapter.title)||0)+1)
   const plans=(value.chapter_plans||[]).map(p=>{
     const people=p.exclude_characters?'不引用人物':p.character_ids?.length?p.character_ids.map(name).join('、'):'沿用全部人物'
-    const official=project.value?.chapters.find(ch=>ch.id===p.chapter_id)?.title||'原章节已移除'
-    return [official+' ['+p.chapter_id+']','计划标题：'+p.title,'出场人物：'+people,'事件：'+p.events,'冲突：'+p.conflict,'行动：'+p.actions,'结尾：'+p.hook].join('\n')
+    const index=chapters.findIndex(ch=>ch.id===p.chapter_id)
+    const official=chapters[index]?.title||'原章节已移除'
+    const chapterLabel=(titles.get(official)||0)>1?official+'（目录第 '+(index+1)+' 项）':official
+    return [chapterLabel,'计划标题：'+p.title,'出场人物：'+people,'事件：'+p.events,'冲突：'+p.conflict,'行动：'+p.actions,'结尾：'+p.hook].join('\n')
   })
   return ['作品：'+(value.title||''),'将旧资料用作参考：'+(value.use_legacy_reference?'开启':'关闭'),
     '逐章章纲：\n'+plans.join('\n\n'),'故事方向：\n'+(value.goal||''),'世界设定：\n'+(value.setting||''),
     '人物卡：\n'+cards.map(c=>[name(c.id),'别名：'+c.aliases,'角色：'+c.role,'目标：'+c.goal,'秘密：'+c.secret,'知情范围：'+c.knowledge].join('\n')).join('\n\n'),
     '旧人物资料：\n'+(value.characters||''),'旧章纲：\n'+(value.outline||'')].join('\n\n')
 }
-function openRecovery(id:string){recoveryTarget.value=id;dialog.value='recovery'}
+const confirmingIgnore=ref(false),ignoreButton=ref<HTMLButtonElement>()
+function openRecovery(id:string){
+  confirmingIgnore.value=false
+  recoveryTarget.value=id;dialog.value='recovery'
+}
+async function confirmIgnore(confirm:boolean){
+  if(busy.value)return
+  confirmingIgnore.value=confirm
+  await nextTick()
+  if(confirm)keepEditing.value?.focus()
+  else ignoreButton.value?.focus()
+}
 async function restoreRecovery(){
   const saved=recoveryRecord.value
   if(!saved||pendingWrite.value||refreshAvailable.value||saved.project_id!==project.value?.id)return
@@ -855,7 +914,7 @@ async function restoreRecovery(){
   })
   if(saved.object_id!=='profile'&&!dialog.value)await focusRestoredBody()
 }
-async function keepSaved(){await perform(async()=>{await dismissRecovery(recoveryTarget.value);dialog.value=null;notice.value='已保留当前编辑，恢复记录已标记为不再提示。'})}
+async function keepSaved(){await perform(async()=>{await dismissRecovery(recoveryTarget.value);dialog.value=null;notice.value='已忽略这份恢复副本，已保存的版本和编辑器内容均未改动。'})}
 async function loadExport(){if(!project.value)return;exportPreview.value=null;exportPreview.value=await workbenchApi<WritingExport>(projectPath()+'/export?format='+exportFormat.value+(exportScope.value==='chapter'?'&chapter_id='+encodeURIComponent(chapterId.value):''))}
 async function openExport(){await perform(async()=>{exportScope.value=activeChapter.value?'chapter':'book';await loadExport();dialog.value='export'})}
 async function changeExport(){await perform(loadExport)}
@@ -923,7 +982,14 @@ async function retryPending(){
   })
 }
 async function compareSaved(objects:string[]){
+  const started=session,id=project.value?.id
+  const before=JSON.stringify([profileDraft,chapterId.value,draft])
   const latest=await workbenchApi<WritingProject>(projectPath())
+  if(disposed||started!==session||project.value?.id!==id||latest.id!==id)return
+  if(before!==JSON.stringify([profileDraft,chapterId.value,draft])){
+    refreshAvailable.value=true
+    throw new Error('对照期间编辑内容发生了变化，已保留当前输入。请重新预览。')
+  }
   applyProject(latest);refreshAvailable.value=false
   for(const objectId of objects)draftSeen[objectId]=false
   if(objects.length)openRecovery(objects[0])
@@ -953,6 +1019,7 @@ function continueCandidate(){
 }
 function closeDialog(){
   if(busy.value)return
+  if(dialog.value==='recovery'&&confirmingIgnore.value){void confirmIgnore(false);return}
   if(discardCandidate.value){continueCandidate();return}
   if(!pendingPreparation.value&&(dialog.value==='preparation'||dialog.value==='candidate-edit')&&candidateValue(dialog.value)!==candidateOriginal){
     discardCandidate.value=true
@@ -1020,8 +1087,13 @@ function rememberLocation(projectId=project.value?.id,chapter=chapterId.value){
 }
 async function openLastProject(){
   const last=writingLocations(props.generation)[0]
-  const target=projects.value.find(p=>p.id===(props.initialProjectId||last?.project))||projects.value[0]
-  applyProject(await workbenchApi<WritingProject>(base+'/'+encodeURIComponent(target.id)),props.initialChapterId)
+  const selected=projects.value.find(p=>p.id===(props.initialProjectId||last?.project))
+  if(props.initialProjectId&&!selected)throw new Error('原作品不在当前书库中，请返回作品列表重新选择。')
+  const target=selected||projects.value[0]
+  const work=await workbenchApi<WritingProject>(base+'/'+encodeURIComponent(target.id))
+  if(props.initialChapterId&&!work.chapters.some(chapter=>chapter.id===props.initialChapterId))
+    throw new Error('原章节已不在目录中，请返回作品列表重新选择。')
+  applyProject(work,props.initialChapterId)
 }
 // WebView2 的原生编辑区与普通 div 对硬换行、逐段缩进的折行结果不同。
 // 只在重排和定位时临时测量同宽的 textarea，不改正文、选区和原生撤销栈。
@@ -1075,15 +1147,17 @@ watch(bodyEditor,(editor,_,cleanup)=>{
   })
 },{flush:'post'})
 async function restoreEditorPosition(){
-  const id=chapterId.value
+  const id=chapterId.value,work=project.value?.id
   await nextTick()
   const editor=bodyEditor.value
-  if(!editor||disposed||chapterId.value!==id||editor.selectionStart!==editor.selectionEnd)return
+  if(!editor||disposed||project.value?.id!==work||chapterId.value!==id||editor.selectionStart!==editor.selectionEnd)return
   const last=writingLocations(props.generation).find(p=>p.project===project.value?.id&&p.chapter===id)
   const caret=Math.max(0,Math.min(editor.value.length,last?.caret||0))
   editor.setSelectionRange(caret,caret)
   editor.scrollTop=last?.scroll||0
   if(caret)revealCaret(editor,caret)
+  // 前一个编辑区的位置已保存。新章就绪后立刻更新续写目标，避免意外重载仍指向上一章。
+  rememberLocation(work,id)
 }
 // Vue 复用同一个正文输入框。更新它之前读取原章节，更新后再还原新章节。
 watch([()=>project.value?.id,chapterId,section,loading],(_,[previousId,previousChapter,previousSection,wasLoading])=>{
@@ -1437,7 +1511,7 @@ defineExpose({flush})
               </details>
               <p v-if="selectedTask.error" class="writing-feedback is-error">{{selectedTask.error}}</p>
             <template v-if="preparationSection"><p v-if="selectedTask.preparation_candidate" class="writing-muted">方向、人物卡和章纲候选已准备。预览时可逐项编辑，采用后才进入作品资料。</p><button v-if="selectedTask.preparation_candidate" :disabled="busy||staleTask||dirty||profileDirty||!!pendingWrite" @click="openCandidate('preparation')">预览并编辑准备候选</button><details v-if="taskText(selectedTask)" class="writing-context"><summary>{{selectedTask.preparation_candidate?'查看原始输出':'查看待处理输出'}}</summary><pre>{{taskText(selectedTask)}}</pre></details></template>
-            <template v-else-if="reviewTab==='candidate'"><div class="writing-generated workbench-markdown" v-html="renderMaterialMarkdown(taskText(selectedTask))"/><p v-if="selectedTask.reviewed_revision" class="writing-muted">人工候选版本 {{selectedTask.reviewed_revision}}，原生成状态保留。</p><div v-if="!questionPending(selectedTask)&&taskText(selectedTask)" class="writing-candidate-actions"><button :disabled="busy||staleTask||dirty||profileDirty||!(selectedTask.status==='completed'||selectedTask.reviewed_revision)" @click="openCandidate('apply-draft')">对照正文并采用</button><button :disabled="busy" @click="openCandidate('candidate-edit')">{{selectedTask.status==='completed'?'编辑为新候选':'保留部分内容并编辑'}}</button><button v-if="selectedTask.reviewed_revision" :disabled="busy||taskRunning||staleTask||dirty||profileDirty" @click="generate('draft',undefined,selectedTask)">基于人工候选接写</button></div><details v-if="selectedTask.reviewed_versions?.length" class="writing-context"><summary>人工候选历史</summary><div v-for="version in selectedTask.reviewed_versions" :key="version.revision"><small>版本 {{version.revision}} · {{workbenchTime(version.saved_at)}}</small><pre>{{version.text}}</pre></div></details></template>
+            <template v-else-if="reviewTab==='candidate'"><div class="writing-generated workbench-markdown" v-html="candidateMarkdown"/><p v-if="selectedTask.reviewed_revision" class="writing-muted">人工候选版本 {{selectedTask.reviewed_revision}}，原生成状态保留。</p><div v-if="!questionPending(selectedTask)&&taskText(selectedTask)" class="writing-candidate-actions"><button :disabled="busy||staleTask||dirty||profileDirty||!(selectedTask.status==='completed'||selectedTask.reviewed_revision)" @click="openCandidate('apply-draft')">对照正文并采用</button><button :disabled="busy" @click="openCandidate('candidate-edit')">{{selectedTask.status==='completed'?'编辑为新候选':'保留部分内容并编辑'}}</button><button v-if="selectedTask.reviewed_revision" :disabled="busy||taskRunning||staleTask||dirty||profileDirty" @click="generate('draft',undefined,selectedTask)">基于人工候选接写</button></div><details v-if="selectedTask.reviewed_versions?.length" class="writing-context"><summary>人工候选历史</summary><div v-for="version in selectedTask.reviewed_versions" :key="version.revision"><small>版本 {{version.revision}} · {{workbenchTime(version.saved_at)}}</small><pre>{{version.text}}</pre></div></details></template>
             <template v-else-if="reviewTab==='review'"><article v-for="finding in selectedTask.review_findings||[]" :key="finding.id" class="writing-fact-card"><small>{{reviewLabels[finding.category]}}</small><p>{{finding.issue}}</p><blockquote>{{finding.quote}}</blockquote><p class="writing-muted">依据：{{finding.evidence}}</p><p v-if="finding.suggestion">建议：{{finding.suggestion}}</p><button @click="locateQuote(finding)">定位原文</button>
               <div v-if="quoteChoices?.finding===finding.id">
                 <button v-for="index in quoteChoices.offsets" :key="index" @click="locateQuote(finding,index)">位置 {{index+1}} · {{draft.body.slice(Math.max(0,index-12),index+finding.quote.length+12)}}</button>
@@ -1484,8 +1558,8 @@ defineExpose({flush})
     </div>
 
   </template>
-  <Teleport to="body"><div v-if="dialog" class="writing-studio writing-dialog-backdrop" @click.self="closeDialog"><section ref="dialogElement" class="writing-dialog" :class="{'is-create':dialog==='project'||dialog==='chapter','is-wide':['preparation','apply-draft','recovery'].includes(dialog)}" role="dialog" aria-modal="true" :aria-label="dialog==='leave'?'保存当前修改？':dialog==='history'?'历史正文':dialog==='undo-preparation'?'撤回上一次采用':dialog==='preparation'?'准备候选预览':dialog==='project'?'新建作品':dialog==='chapter'?'新建章节':dialog==='confirm'?'确认本章与资料变化':dialog==='recovery'?'恢复编辑预览':dialog==='manual-review'?'人工审阅确认':'写作操作预览'" tabindex="-1" @keydown="modalKeyboard">
-    <header><h2>{{dialog==='leave'?'保存当前修改？':dialog==='undo-preparation'?'撤回上一次采用':dialog==='project'?'新建作品':dialog==='chapter'?'新建章节':dialog==='apply-draft'?'对照正文与候选':dialog==='preparation'?'准备候选预览':dialog==='candidate-edit'?'编辑独立候选':dialog==='history'?'历史正文':dialog==='manual-review'?'完成人工审阅':dialog==='confirm'?'确认本章与资料变化':dialog==='recovery'?'恢复编辑预览':dialog==='export'?'导出已保存正文':dialog==='reference'?'选择阅读参考':'确认在线生成'}}</h2><button class="writing-icon" aria-label="关闭对话框" :disabled="busy" @click="closeDialog"><X/></button></header>
+  <Teleport to="body"><div v-if="dialog" class="writing-studio writing-dialog-backdrop" @click.self="closeDialog"><section ref="dialogElement" class="writing-dialog" :class="{'is-export':dialog==='export','is-create':dialog==='project'||dialog==='chapter','is-wide':['preparation','apply-draft','recovery'].includes(dialog)}" role="dialog" aria-modal="true" aria-labelledby="writing-action-heading" tabindex="-1" @keydown="modalKeyboard">
+    <header><h2 id="writing-action-heading">{{dialog==='leave'?'保存当前修改？':dialog==='undo-preparation'?'撤回上一次采用':dialog==='project'?'新建作品':dialog==='chapter'?'新建章节':dialog==='apply-draft'?'对照正文与候选':dialog==='preparation'?'准备候选预览':dialog==='candidate-edit'?'编辑独立候选':dialog==='history'?'历史正文':dialog==='manual-review'?'完成人工审阅':dialog==='confirm'?'确认本章与资料变化':dialog==='recovery'?'恢复编辑预览':dialog==='export'?'导出已保存正文':dialog==='reference'?'选择阅读参考':'确认在线生成'}}</h2><button class="writing-icon" aria-label="关闭对话框" :disabled="busy" @click="closeDialog"><X/></button></header>
     <template v-if="dialog==='leave'">
       <p>{{dirty?'本章有未保存的正文或章名。':'作品资料有未保存的修改。'}}保存成功后再继续，取消会保留当前编辑。</p>
       <p v-if="pendingWrite||refreshAvailable" class="writing-stale">写入状态待核对，请返回编辑器处理后再继续。</p>
@@ -1545,16 +1619,33 @@ defineExpose({flush})
     </template>
     <template v-else-if="dialog==='manual-review'"><p>核对当前正文修订 {{dialogContext?.chapter_revision}} 的因果、时间、人物动机、知情范围、设定冲突和重复内容。可以不调用模型。</p><label v-if="dialogTask" class="writing-check"><input v-model="useReviewReport" type="checkbox" :disabled="busy"/>关联这份已完成的审阅报告；取消后仅记录人工审阅。</label><p v-if="useReviewReport&&dialogTask?.writing_stale" class="writing-stale">下列建议来自旧正文。请按当前正文重新核对；旧任务仍保留“需复查”状态。</p><article v-for="finding in useReviewReport?(dialogTask?.review_findings||[]):[]" :key="finding.id" class="writing-fact-card"><small>{{reviewLabels[finding.category]}}</small><p>{{finding.issue}}</p><blockquote>{{finding.quote}}</blockquote><p>依据：{{finding.evidence}}</p><div class="writing-decision-options"><button v-for="option in [{value:'modified',label:'已修改'},{value:'ignored',label:'忽略'},{value:'question',label:'保留疑问'}]" :key="option.value" :aria-pressed="decisions[finding.id]?.resolution===option.value" :disabled="busy" @click="setDecision(finding.id,option.value as ReviewDecision['resolution'])">{{option.label}}</button></div><label v-if="decisions[finding.id]">处理说明（可选）<input v-model="decisions[finding.id].note" maxlength="2000"/></label></article><label class="writing-check"><input v-model="reviewAcknowledged" type="checkbox" :disabled="busy"/>我已通读当前保存版本，核对设定与前情，并记录仍保留的疑问。</label></template>
     <template v-else-if="dialog==='confirm'"><p>将当前正文修订 {{dialogContext?.chapter_revision}}、已核对依据和以下 {{selectedFactIds.length}} 项资料一起保存确认。</p><p v-if="!selectedFactIds.length" class="writing-muted">本次只确认正文，不新增资料。纯手工写作同样可以完成本章。</p><article v-for="id in selectedFactIds" :key="id" class="writing-fact-card"><small>{{memoryLabels[factEdits[id]?.kind||'fact']}}{{factCharacterName(factEdits[id]?.character_id)?' · '+factCharacterName(factEdits[id]?.character_id):''}}</small><p>{{factEdits[id]?.text}}</p><blockquote>{{factEdits[id]?.quote}}</blockquote></article><details class="writing-context"><summary>核对本次正文使用的设定与前情</summary><pre>{{dialogContext?.context}}</pre></details><p v-for="warning in dialogContext?.warnings||[]" :key="warning" class="writing-stale">{{warning}}</p><label class="writing-check"><input v-model="confirmAcknowledged" type="checkbox" :disabled="busy"/>已核对正文与所选资料；没有把计划、猜测或未发生情节写成事实。</label></template>
-    <template v-else-if="dialog==='recovery'"><p>恢复副本基于修订 {{recoveryRecord?.base_revision}}，保存于 {{workbenchTime(recoveryRecord?.saved_at||'')}}。{{recoveryRecord?.conflicts?'正式内容或数据代次已有变化，请逐项对照。':''}}</p><p>恢复仅放入编辑器，不自动覆盖正文，不重放生成或确认请求。</p><div class="writing-compare"><div><h3>当前已保存内容</h3><pre>{{recoverySavedText}}</pre></div><div><h3>可恢复编辑</h3><pre>{{recoveryDraftText}}</pre></div></div></template>
-    <template v-else-if="dialog==='export'"><div class="writing-export-options"><label>导出范围<AppSelect v-model="exportScope" :disabled="busy" :options="[{value:'chapter',label:'当前章节',disabled:!activeChapter},{value:'book',label:'整部作品'}]" label="导出范围" @change="changeExport"/></label><label>文件格式<AppSelect v-model="exportFormat" :disabled="busy" :options="[{value:'md',label:'Markdown 文档'},{value:'txt',label:'纯文本 TXT'}]" label="文件格式" @change="changeExport"/></label></div><p v-if="dirty||profileDirty" class="writing-stale">当前有未保存编辑。此预览和导出使用已保存内容。</p><p v-if="exportPreview?.unconfirmed.length" class="writing-stale">以下章节尚未确认或需复查：{{exportPreview.unconfirmed.join('、')}}</p><pre class="writing-history-preview">{{exportPreview?.content}}</pre></template>
+    <template v-else-if="dialog==='recovery'">
+      <p>恢复副本基于修订 {{recoveryRecord?.base_revision}}，保存于 {{workbenchTime(recoveryRecord?.saved_at||'')}}。{{recoveryRecord?.conflicts?'正式内容或数据代次已有变化，请逐项对照。':''}}</p><p>放入编辑器后仍需手动保存。已保存的版本不会自动更改。</p><div class="writing-compare"><div><h3>当前已保存内容</h3><pre>{{recoverySavedText}}</pre></div><div><h3>恢复副本</h3><p v-if="dirty||profileDirty" class="writing-stale">编辑器中还有修改。请先保存当前修改，再核对恢复副本。</p><pre>{{recoveryDraftText}}</pre></div></div></template>
+    <div v-else-if="dialog==='export'" class="writing-export-body" tabindex="0" role="region" aria-label="导出设置与正文预览">
+      <div class="writing-export-options"><label>导出范围<AppSelect v-model="exportScope" :disabled="busy" :options="[{value:'chapter',label:'当前章节',disabled:!activeChapter},{value:'book',label:'整部作品'}]" label="导出范围" @change="changeExport"/></label><label>文件格式<AppSelect v-model="exportFormat" :disabled="busy" :options="[{value:'md',label:'Markdown 文档'},{value:'txt',label:'纯文本 TXT'}]" label="文件格式" @change="changeExport"/></label></div>
+      <p v-if="dirty||profileDirty" class="writing-stale">当前有未保存编辑。此预览和导出使用已保存内容。</p>
+      <details v-if="exportPreview&&exportPreview.unconfirmed.length>1" class="writing-stale export-unconfirmed">
+        <summary>有 {{exportPreview.unconfirmed.length}} 章尚未确认或需复查</summary>
+        <ul><li v-for="(title,index) in exportPreview.unconfirmed" :key="index">{{title}}</li></ul>
+      </details>
+      <p v-else-if="exportPreview?.unconfirmed.length" class="writing-stale">《{{exportPreview.unconfirmed[0]}}》尚未确认或需复查。</p>
+      <pre class="writing-history-preview">{{exportPreview?.content}}</pre>
+    </div>
     <template v-else-if="dialog==='reference'"><p>写入《{{project?.title}}》的独立阅读参考。你可选择使用摘录或分析，不会自动改变正式设定。</p><article v-for="reference in incoming" :key="reference.id" class="writing-fact-card"><label class="writing-check"><input v-model="incomingChoices" type="checkbox" :value="reference.id" :disabled="busy"/>{{reference.title}} · {{reference.kind==='analysis'?'分析结果':'摘录'}}</label><small>来源位置 {{reference.page||'未指定'}}<span v-if="reference.offset!=null"> · 选区 {{reference.offset}} 至 {{reference.end_offset}}</span></small>
       <p v-if="knownExcerpt(reference)">{{knownExcerpt(reference)?.enabled?'这段摘录已添加，不会重复保存。':'这段摘录曾停用，勾选保存可重新启用。'}}</p>
       <p v-else-if="legacyExcerpt(reference)" class="writing-stale">旧参考「{{legacyExcerpt(reference)?.title}}」在同一位置有相同原句，未记录选区。请核对后决定是否勾选另存。</p><blockquote>{{reference.quote}}</blockquote><pre class="writing-preserve">{{reference.text}}</pre></article></template>
-    <template v-else><p>将向已配置在线服务发送本作品设定、相关人物、必要前情与本章正文。较长内容会分段处理，可能产生多次调用和费用。</p><p>本次操作：{{queued?labels[queued.kind]:''}} · {{queued?.kind==='facts'?'人物身份':'人物卡'}} {{sentCards.length}} 人</p>
+    <template v-else><p>将向已配置的在线服务发送创作要求、作品设定、相关人物和启用的参考资料。{{queued?.kind==='preparation'?'':'还会发送必要前情和本章正文。'}}较长内容可能分段处理，产生多次调用和费用。</p><p>本次操作：{{queued?labels[queued.kind]:''}} · {{queued?.kind==='facts'?'人物身份':'人物卡'}} {{sentCards.length}} 人</p>
       <details v-if="sentCards.length" class="writing-context"><summary>查看引用人物</summary><p>{{sentCards.map(person=>person.name||'未命名人物').join('、')}}</p></details></template>
     <p v-if="pendingPreparation" role="status" class="writing-feedback">尚未收到完整结果。请核对原请求，确认后再继续编辑。</p>
     <p v-else-if="error" class="writing-feedback is-error" role="alert">{{error}}</p>
-    <footer><button :disabled="busy" @click="closeDialog">{{pendingPreparation?'稍后核对':dialog==='recovery'?'暂不恢复':'取消'}}</button><button v-if="dialog==='recovery'" :disabled="busy" @click="keepSaved">保留当前编辑，不再提示</button><button v-if="dialog==='project'||dialog==='chapter'" class="primary" :disabled="busy||!dialogTitle.trim()" @click="dialog==='project'?createProject():createChapter()">{{dialog==='project'?'创建作品':'创建章节'}}</button><button v-else-if="dialog==='apply-draft'" class="primary" :disabled="busy" @click="applyDraft">确认采用</button><button v-else-if="pendingPreparation" class="primary" :disabled="busy" @click="retryPending">核对并重试原请求</button><button v-else-if="dialog==='preparation'" class="primary" :disabled="busy||!hasPreparationChanges" @click="applyPreparation">{{replaceMissing?'确认采用并移除 '+preparationDiff.removed.length+' 项':'确认采用准备资料'}}</button><button v-else-if="dialog==='undo-preparation'" class="primary" :disabled="busy" @click="undoPreparation">确认撤回准备资料</button><button v-else-if="dialog==='candidate-edit'" class="primary" :disabled="busy||!candidateText.trim()" @click="saveCandidate">保存人工候选</button><button v-else-if="dialog==='history'" class="primary" :disabled="busy||!!pendingWrite||refreshAvailable||!selectedRevision||!!selectedRevision.error||dirty||profileDirty" @click="useHistory">放入编辑器</button><button v-else-if="dialog==='manual-review'" class="primary" :disabled="busy||!reviewAcknowledged" @click="markReviewed">记录人工审阅</button><button v-else-if="dialog==='confirm'" class="primary" :disabled="busy||!confirmAcknowledged" @click="confirmChapter">确认本章</button><button v-else-if="dialog==='recovery'" class="primary" :disabled="busy||dirty||profileDirty||!!pendingWrite||refreshAvailable" @click="restoreRecovery">放入编辑器核对</button><button v-else-if="dialog==='export'" class="primary" :disabled="busy||!exportPreview" @click="downloadExport">保存导出文件</button><button v-else-if="dialog==='reference'" class="primary" :disabled="busy||!incomingChoices.length" @click="addReferences">保存所选参考</button><button v-else class="primary" :disabled="busy" @click="consent">确认发送</button></footer>
+    <template v-if="dialog==='recovery'&&confirmingIgnore">
+      <p role="alert" class="writing-stale">忽略后，这份副本将从待恢复列表中移除。已保存的版本和编辑器内容保持不变。</p>
+      <footer>
+        <button ref="keepEditing" :disabled="busy" @click="confirmIgnore(false)">继续核对</button>
+        <button :disabled="busy" @click="keepSaved">确认忽略副本</button>
+      </footer>
+    </template>
+    <footer v-else><button :disabled="busy" @click="closeDialog">{{pendingPreparation?'稍后核对':dialog==='recovery'?'暂不恢复':'取消'}}</button><button v-if="dialog==='recovery'" ref="ignoreButton" :disabled="busy" @click="confirmIgnore(true)">忽略此副本</button><button v-if="dialog==='project'||dialog==='chapter'" class="primary" :disabled="busy||!dialogTitle.trim()" @click="dialog==='project'?createProject():createChapter()">{{dialog==='project'?'创建作品':'创建章节'}}</button><button v-else-if="dialog==='apply-draft'" class="primary" :disabled="busy" @click="applyDraft">确认采用</button><button v-else-if="pendingPreparation" class="primary" :disabled="busy" @click="retryPending">核对并重试原请求</button><button v-else-if="dialog==='preparation'" class="primary" :disabled="busy||!hasPreparationChanges" @click="applyPreparation">{{replaceMissing?'确认采用并移除 '+preparationDiff.removed.length+' 项':'确认采用准备资料'}}</button><button v-else-if="dialog==='undo-preparation'" class="primary" :disabled="busy" @click="undoPreparation">确认撤回准备资料</button><button v-else-if="dialog==='candidate-edit'" class="primary" :disabled="busy||!candidateText.trim()" @click="saveCandidate">保存人工候选</button><button v-else-if="dialog==='history'" class="primary" :disabled="busy||!!pendingWrite||refreshAvailable||!selectedRevision||!!selectedRevision.error||dirty||profileDirty" @click="useHistory">放入编辑器</button><button v-else-if="dialog==='manual-review'" class="primary" :disabled="busy||!reviewAcknowledged" @click="markReviewed">记录人工审阅</button><button v-else-if="dialog==='confirm'" class="primary" :disabled="busy||!confirmAcknowledged" @click="confirmChapter">确认本章</button><button v-else-if="dialog==='recovery'" class="primary" :disabled="busy||dirty||profileDirty||!!pendingWrite||refreshAvailable" @click="restoreRecovery">放入编辑器核对</button><button v-else-if="dialog==='export'" class="primary" :disabled="busy||!exportPreview" @click="downloadExport">保存导出文件</button><button v-else-if="dialog==='reference'" class="primary" :disabled="busy||!incomingChoices.length" @click="addReferences">保存所选参考</button><button v-else class="primary" :disabled="busy" @click="consent">确认发送</button></footer>
     </template>
   </section></div></Teleport>
 </section>

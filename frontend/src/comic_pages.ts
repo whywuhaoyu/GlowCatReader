@@ -13,9 +13,12 @@ export function comicSource(c:Comic){
   if(c.source==='network')return '网络漫画'
   return c.source==='local'?'漫画 · 原位置引用':c.source==='copy'?'漫画 · 已入库':'漫画'
 }
+export function comicPageCaption(page:number,half?:'left'|'right'){
+  return '第 '+(page+1)+' 页'+(half==='left'?' · 左半页':half==='right'?' · 右半页':'')
+}
 export function pageLabel(c:Comic){
   const page=c.progress?.page
-  return (c.current_title||c.progress?.chapter_id)&&page!=null&&Number.isInteger(page)&&page>=0?'第 '+(page+1)+' 页'+(c.progress.half==='left'?' · 左半页':c.progress.half==='right'?' · 右半页':''):''
+  return (c.current_title||c.progress?.chapter_id)&&page!=null&&Number.isInteger(page)&&page>=0?comicPageCaption(page,c.progress.half):''
 }
 export function comicPosition(c:Comic){
   const title=c.current_title||(c.progress?.chapter_id?'上次章节已不在目录':'')
@@ -59,10 +62,28 @@ export type Layout='auto'|'strip'|'single'|'spread'|'horizontal'
 export type Fit='width'|'height'|'contain'|'actual'
 export const defaults={
   mode:'auto' as Layout,rtl:false,fit:'contain' as Fit,width:100,fixedWidth:900,fixed:false,
-  zoom:100,gap:0,brightness:100,rotation:0,trim:false,bg:'#202123',divider:true,
+  zoom:100,gap:0,brightness:100,rotation:0,trim:false,bg:'#20262d',divider:true,
   soloCover:true,splitWide:false,filmstrip:true,autoHide:true,pin:false,autoFit:true
 }
 export type Preferences=typeof defaults
+export function comicReaderPreferences(settings:Partial<Preferences>={}):Preferences{
+  const prefs={...defaults,...settings}
+  // 旧版智能模式只会自动适宽或适应窗口，另两种是手动选择。
+  if(settings.autoFit===undefined&&(prefs.fit==='height'||prefs.fit==='actual'))prefs.autoFit=false
+  return prefs
+}
+export function setComicMode(prefs:Preferences,value:Layout,strip=false){
+  if(value===prefs.mode&&(value!=='auto'||prefs.autoFit))return
+  prefs.mode=value
+  prefs.autoFit=value==='auto'
+  prefs.zoom=100
+  prefs.fit=value==='strip'||value==='auto'&&strip?'width':value==='horizontal'?'height':'contain'
+}
+export function setComicFit(prefs:Preferences,key:Fit){
+  prefs.autoFit=false
+  prefs.fit=key
+  prefs.zoom=100
+}
 export const clamp=(n:number,min:number,max:number)=>Math.min(max,Math.max(min,n))
 export const pageKey=({chapter,page}:Page)=>chapter+'-'+page
 export function adjacent(chapters:Chapter[],current:Page,direction:number):Page|null{

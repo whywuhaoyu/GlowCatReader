@@ -4,7 +4,7 @@ import {ArrowLeft,ArrowRight,ChevronRight,Plus,RefreshCw,Rss,Unlink,X} from 'luc
 import {api} from '../api'
 import {dateLabel,friendlyError} from '../online'
 import {privacy,showRestricted} from '../privacy'
-import {familyName,loadCenter} from '../source_center'
+import {familyName,loadCenter,type CenterPlace} from '../source_center'
 import ResultPager from './ResultPager.vue'
 
 interface Feed{
@@ -18,7 +18,7 @@ interface Change{
   comparison?:{label:string;before:string;after:string}[]
 }
 interface Report{revision:string;items:Change[]}
-const props=defineProps<{generation:string}>()
+const props=defineProps<{generation:string;initial?:CenterPlace['feed']}>()
 const base='/source-feeds'
 const feeds=ref<Feed[]>([]),busy=ref(false),error=ref(''),message=ref(''),review=ref<Report>()
 const editing=ref<Feed>(),pending=ref<Feed>(),selected=ref<Feed>(),chosen=ref<string[]>([])
@@ -109,8 +109,30 @@ function back(){
   review.value=selected.value=undefined;chosen.value=[];message.value=error.value=''
   void nextTick(()=>feedCards.value?.querySelectorAll<HTMLButtonElement>('.feed-info .feed-open')[index]?.focus())
 }
-onMounted(()=>void run(reload))
-defineExpose({busy,editing})
+function place(){
+  if(!selected.value||!review.value)return
+  return {id:selected.value.id,revision:review.value.revision,filter:filter.value,chosen:[...chosen.value],
+    page:page.value,size:size.value,top:reviewPane.value?.scrollTop??0}
+}
+onMounted(()=>void run(async()=>{
+  await reload()
+  const prior=props.initial
+  if(!prior)return
+  const feed=feeds.value.find(f=>f.id===prior.id)
+  if(!feed){message.value='这份订阅已移除。';return}
+  // 仅复读本机差异。修订已变化时，旧勾选不再代表同一批内容。
+  await inspect(feed)
+  if(review.value?.revision!==prior.revision){message.value='订阅内容已变化，请重新核对并选择。';return}
+  filter.value=prior.filter
+  size.value=prior.size
+  const valid=new Set(actionable.value.map(row=>row.key))
+  chosen.value=prior.chosen.filter(key=>valid.has(key))
+  await nextTick()
+  page.value=Math.min(prior.page,Math.max(1,Math.ceil(items.value.length/size.value)))
+  await nextTick()
+  reviewPane.value?.scrollTo(0,prior.top)
+}))
+defineExpose({busy,editing,place})
 </script>
 
 <template>

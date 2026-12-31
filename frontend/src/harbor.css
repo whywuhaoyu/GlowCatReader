@@ -26,6 +26,8 @@
 .ui .field-search:focus-within{border-color:var(--ui-accent);box-shadow:0 0 0 2px var(--chosen)}
 .ui .field-search input,.ui .field-search input:focus{color:var(--ui-ink);height:var(--control-height);border:0;padding:0;background:transparent;box-shadow:none}
 .ui .field-search input::-webkit-search-cancel-button{display:none}
+.ui .source-search input{min-width:0;flex:1;width:0}
+.ui .source-search button.compact{display:grid;place-items:center;flex:none;min-width:26px;height:calc(var(--control-height) - 6px);margin-right:-6px}
 .ui .field-search svg{width:17px;height:17px;flex-shrink:0}
 .ui .field-search .compact{padding:0;border:0;background:none}
 .ui input[role=switch][type=checkbox]{

@@ -10,6 +10,31 @@ use windows::Win32::{
     },
 };
 
+// 主文档、嵌入式启动页均在首帧前得到同一纸色。普通网页使用独立控制器。
+pub const NIGHT_START: &str = r#"(()=>{
+  if(window.top!==window)return;
+  const mark=()=>{if(!document.documentElement)return false;document.documentElement.dataset.nightStart='';return true};
+  if(!mark()){const observer=new MutationObserver(()=>{if(mark())observer.disconnect()});observer.observe(document,{childList:true})}
+})()"#;
+
+// 仅一位外观提示，放在可重建的运行目录中。读不到时沿用系统配色。
+// 通过原子替换写入，避免截断已有文件或经硬链接改到其他位置。
+pub fn starts_at_night(root: &std::path::Path) -> bool {
+    let path = root.join("runtime").join("startup-night");
+    std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 1)
+        && std::fs::read(path).is_ok_and(|bytes| bytes == b"1")
+}
+
+pub fn remember_night(root: &std::path::Path, night: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    if night == starts_at_night(root) { return Ok(()) }
+    let dir = root.join("runtime");
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+    tmp.write_all(if night { b"1" } else { b"0" })?;
+    tmp.persist(dir.join("startup-night"))?;
+    Ok(())
+}
+
 fn high_contrast() -> bool {
     let mut flags = HIGHCONTRASTW {
         cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
@@ -72,6 +97,18 @@ mod tests {
         assert_eq!(colors([25, 30, 28], false), (0x1c1e19, 0xffffff, true));
         assert_eq!(colors([0, 0, 255], false), (0xff0000, 0xffffff, true));
         assert_eq!(colors([0, 255, 0], false), (0x00ff00, 0, false));
+    }
+
+    #[test]
+    fn startup_color_is_local_and_reversible() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("runtime")).unwrap();
+        assert!(!starts_at_night(root));
+        remember_night(root, true).unwrap();
+        assert!(starts_at_night(root));
+        remember_night(root, false).unwrap();
+        assert!(!starts_at_night(root));
     }
 
     #[test]

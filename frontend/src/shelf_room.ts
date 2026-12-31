@@ -16,7 +16,7 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
     family:Family,cover:(item:T)=>CoverBook,preview?:(item:T)=>CoverChoice|undefined){
  const compact=W<775||H<418,roomy=study.spacing==='roomy',dense=study.spacing==='dense',few=list.length<=3
  const plan=catalogue.value[family]
- const manual=study.poses&&plan.manual&&!preview&&Object.keys(plan.pose).length>0
+ const manual=study.poses&&plan.manual&&!preview&&list.some(b=>plan.pose[keyFor(family,b.id)])
  const r=manual?study.room===0||study.room===2||study.room===5?2:1:study.layout==='auto'?study.room:({spine:1,front:2,focus:3,series:study.room===4?4:1,mix:study.room===6?6:study.room===5?5:1})[study.layout]
  const poster=!manual&&study.style==='C'&&study.layout==='auto'
  const boards:{kind:string;style:ReturnType<typeof position>&{transform?:string;zIndex?:number}}[]=[]
@@ -112,12 +112,16 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
  }else if(r===1){
   const margin=Math.max(15,W*.029),space=W-2*margin
   const only=study.layout==='spine'||study.layout==='series'
-  const cap=only?Math.max(2,Math.floor(space/(dense?28:roomy?63:44))):roomy?4:dense?(compact?11:16):6
-  const singleTier=list.length>0&&list.length<=cap&&!dense&&study.layout==='auto'
+  const slot=dense?28:roomy?Math.max(48,Math.min(63,(H-12)*.116)):44
+  const maxCols=only?Math.max(2,Math.floor(space/slot)):roomy?4:dense?(compact?11:16):6
+  const singleTier=list.length>0&&list.length<=maxCols&&(only||!dense&&study.layout==='auto')
   const classic=study.layout==='auto'&&!dense&&!roomy&&study.fronts<0
   // 在高缩放的小窗中，书高仍有约 80 像素时保留胡桃木双层柜，避免翻页和摆件突变。
   const twoTierHeight=classic&&study.room===1&&W>=440?264:296
-  const nrow=singleTier||H<twoTierHeight||roomy&&list.length<=cap?1:dense&&H>=440?3:2
+  // 书脊能放下一层时不留整层空柜。单页多层均摊书目，键盘上下沿相同列数移动。
+  const maxRows=singleTier||H<twoTierHeight||roomy&&list.length<=maxCols?1:dense&&H>=440?3:2
+  const nrow=only&&list.length?Math.min(maxRows,Math.ceil(list.length/maxCols)):maxRows
+  const cap=only&&list.length?Math.min(maxCols,Math.ceil(list.length/nrow)):maxCols
   columns=cap
   const data=paged(nrow*cap),top=H*.082,rh=(H-top-12)/nrow
   const cabinet=classic&&nrow===2
@@ -164,11 +168,12 @@ export function roomDisplay<T extends RoomWork>(list:readonly T[],ix:number,W:nu
     })
     continue
    }
+   const height=singleTier&&only?(dense?.476:roomy?.696:.63):dense?.74:singleTier?.703:.759
    let groups=row.map((b,i)=>{
     const frontSlots=compact?[[1,7],[3,9],[0,6]]:[[1,5,10,14],[0,4,9,13],[2,6,11,15]]
     let forward=!only&&(study.layout==='auto'&&j===0&&!dense|| (dense?(!b.vol&&(frontSlots[j].includes(i)||row.length===1)):(row.length<5?i===1||row.length===1||i===3:(j===0?(i===0||i===2||i===cap-1):(i===2||i===3||i===cap-1)))))
     if(!only&&study.fronts>=0)forward=Math.floor((i+1)*study.fronts/100+.5)>Math.floor(i*study.fronts/100+.5)
-    let h=rh*(dense?.74:singleTier?.703:.759)*b.h,th=Math.max(h*b.d/(dense?143:165),h*(dense?.179:.153))
+    let h=rh*height*b.h,th=Math.max(h*b.d/(dense?143:165),h*(dense?.179:.153))
     return {b,i,h,th,forward,span:forward?h*b.ratio+th*.4:th}
    })
    let total=groups.reduce((q,g)=>q+g.span+3,0)

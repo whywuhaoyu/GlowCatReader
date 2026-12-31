@@ -81,6 +81,8 @@
  background:#17140659;transform:rotate(-3deg);border-radius:70%;filter:blur(8px)}
 .ink-home .lead-turns{position:absolute;bottom:-3%;left:0;display:flex;gap:0;z-index:2;align-items:center;font-variant-numeric:tabular-nums}
 .ink-home .lead-turns button.plain{min-width:28px;min-height:27px;padding:2px 3px;gap:5px;font-size:12px;color:var(--ui-muted)}
+.ink-home .lead-turns .plain.lead-reset{width:56px;justify-content:center;white-space:nowrap}
+.ink-home .lead-turns .lead-reset.preview{color:var(--ui-accent);text-decoration:underline;text-underline-offset:3px}
 .ink-home .lead-turns button:hover{color:var(--ui-ink)}
 .ink-home .lead-turns svg{width:15px;height:15px}
 .ink-home .lead-copy{min-width:0;display:flex;flex-direction:column;align-items:flex-start;padding-top:3%}
@@ -189,8 +191,50 @@
 .ink-home .home-actions button:enabled:hover{background:var(--chosen);color:var(--ui-accent)}
 .ink-home .home-actions button svg{display:none}
 @container recent-book (min-width:153px){.ink-home .home-actions button svg{display:inline-block;width:15px}}
+.desk-snooze{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0;color:var(--ui-muted);font-size:var(--desk-small)}
+.ink-home .desk-snooze button{color:var(--ui-accent);min-height:32px}
 .ink-home .recent-drafts{padding-bottom:12px}
-.ink-home-body>.recent-drafts:first-child{padding-top:34px;border:0}
+/* 只有手稿的书桌。封面是纸张题签，不加载正文、人物或设定。 */
+.ink-home .manuscript-home{
+  width:min(100%,1100px);margin-inline:auto;display:flex;flex:1 0 auto;flex-direction:column;gap:22px
+}
+.manuscript-home.dragged{outline:2px dashed var(--ui-accent);outline-offset:-3px}
+.manuscript-home.dragged>*{pointer-events:none}
+.manuscript-stage{
+  display:grid;grid-template-columns:52% minmax(0,1fr);align-items:center;flex:1;gap:clamp(32px,5vw,84px);
+  padding-block:clamp(18px,5vh,72px);isolation:isolate
+}
+.manuscript-art{position:relative;width:min(100%,53vh,500px);aspect-ratio:1.1;justify-self:end;container-type:inline-size}
+.ink-home .manuscript-art .desk-art{
+  position:absolute;inset:auto auto 5% 0;width:76%;height:61%;border-radius:1px;border:1px solid var(--ui-line)
+}
+.manuscript-page{
+  background:linear-gradient(90deg,#6c503817,transparent 4%),var(--ui-control);border:1px solid var(--ui-line);
+  box-shadow:0 8px 24px #25180812,0 2px 3px #1c160c0f;position:absolute;inset:0 0 0 auto;width:65%;
+  display:flex;flex-direction:column;padding:8% 7%;gap:8%;color:var(--ui-ink);font-family:var(--ink-serif)
+}
+.manuscript-page span,.manuscript-page small{font-size:clamp(11px,3cqw,16px);letter-spacing:.22em;color:var(--ui-muted)}
+.manuscript-page span{display:flex;gap:10%;align-items:center}
+.manuscript-page span::after{content:"";height:1px;width:16%;background:currentColor}
+.manuscript-page b,.manuscript-copy h1{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-wrap:balance}
+.manuscript-page b{margin-block:auto;font-size:7cqw;line-height:1.45;-webkit-line-clamp:3}
+.manuscript-page small{display:flex;justify-content:space-between;padding-top:7%;border-top:1px solid var(--ui-line)}
+.manuscript-page small::after{content:"";width:.75em;height:.75em;background:var(--ui-accent);align-self:center}
+.ink-home .manuscript-copy h1{
+  font:650 clamp(var(--desk-title),2.6vw,42px)/1.4 var(--ink-serif);margin:12px 0 14px;-webkit-line-clamp:4
+}
+.manuscript-copy>span,.manuscript-copy p{font-size:var(--desk-size);color:var(--ui-muted)}
+.manuscript-copy>span{letter-spacing:.12em}
+.ink-home .manuscript-copy button{margin-top:clamp(22px,4vh,40px);min-height:40px;gap:9px;padding:8px 24px}
+.manuscript-foot{padding-top:12px;border-top:1px solid var(--ui-line)}
+.manuscript-links{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px}
+.ink-home .manuscript-links h2{font:400 var(--desk-size)/1.6 var(--font-ui);color:var(--ui-muted);margin-right:10px}
+.ink-home .manuscript-links button{min-height:36px;max-width:min(100%,22ch);gap:6px;padding:4px 6px}
+.ink-home .manuscript-links svg{flex:none;width:16px;height:16px}
+@media(max-height:680px){
+  .manuscript-stage{padding-block:14px}
+  .ink-home .manuscript-home{gap:10px}
+}
 .draft-lines{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:6px 30px}
 .ink-window .ink-home .draft-lines .ink-return{border-bottom:1px solid var(--ui-line);gap:10px;padding:15px 3px}
 .ink-home .draft-lines .ink-return:hover{color:var(--ui-accent);background:var(--ui-hover)}

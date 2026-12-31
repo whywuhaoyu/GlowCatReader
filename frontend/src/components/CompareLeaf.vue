@@ -1,22 +1,31 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,onMounted,ref,shallowRef} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {Bookmark,Check,ChevronDown,ChevronLeft,ChevronRight,Maximize2,Minimize2,Search,X} from 'lucide-vue-next'
 import {api} from '../api'
 import {alignImage,bookmarkAt,visibleImage} from '../epub_bookmarks'
-import type {Book,BookDetail,BookMark,ChapterContent,ImageAnchor} from '../book_types'
+import type {Book,BookAnnotation,BookDetail,BookMark,BookNote,BookSelection,ChapterContent,ImageAnchor} from '../book_types'
 import type {ReaderPosition,ReaderSelection} from '../pdf_reader'
 import PdfReader from './PdfReader.vue'
 
-const props=defineProps<{book:Book;generation:string;expanded:boolean}>()
-const emit=defineEmits<{choose:[];enlarge:[];move:[value:number]}>()
+const props=defineProps<{book:Book;generation:string;expanded:boolean;added:BookNote[];pending:boolean}>()
+const emit=defineEmits<{choose:[];enlarge:[];move:[value:number];annotated:[note:BookNote]}>()
 const root=ref<HTMLElement>(),viewport=ref<HTMLElement>(),article=ref<HTMLElement>(),field=ref<HTMLInputElement>()
 const base='/books/'+encodeURIComponent(props.book.id)
 const isPdf=props.book.format==='pdf'
 const pdf=shallowRef<InstanceType<typeof PdfReader>>(),pdfState=shallowRef<ReaderPosition>()
 const detail=shallowRef<BookDetail>(),chapter=ref(0),content=shallowRef<ChapterContent>(),total=ref(props.book.chapter_count)
-const quote=ref(''),message=ref(''),busy=ref(true),saving=ref(false),readable=ref(false)
+const excerpt=shallowRef<BookSelection&{request_id:string;source:string}>()
+const savedExcerpt=computed(()=>{
+ const target=excerpt.value
+ if(!target)return false
+ const same=(item:BookSelection)=>item.chapter===target.chapter&&item.offset===target.offset&&
+   item.quote===target.quote&&item.pdf_anchor?.occurrence===target.pdf_anchor?.occurrence
+ return detail.value?.annotations.some(same)||props.added.some(item=>item.book_id===props.book.id&&same(item))
+})
+const message=ref(''),busy=ref(true),saving=ref(false),readable=ref(false)
 const panel=ref<''|'find'|'directory'|'marks'>(''),limit=ref(80),query=ref(''),searched=ref(''),finding=ref(false)
 const hits=shallowRef<{chapter:number;offset:number;quote:string}[]>([]),marks=shallowRef<BookMark[]>([])
+const activeHit=ref(-1)
 const heading=computed(()=>isPdf?'第 '+(chapter.value+1)+' 页':content.value?.title||detail.value?.chapters[chapter.value]?.title||'')
 const print=computed(()=>{
  const html=content.value?.html||''
@@ -83,6 +92,7 @@ async function go(index:number,offset=0,image?:ImageAnchor,scroll=0){
  try{
   const data=await api<ChapterContent>(base+'/chapters/'+index,undefined,task.signal)
   if(disposed||task.signal.aborted)return
+  excerpt.value=undefined
   chapter.value=index;content.value=data;fraction.value=0
   await nextTick()
   if(task.signal.aborted)return
@@ -122,19 +132,34 @@ async function load(){
  }catch{if(!disposed){busy.value=false;message.value='书籍或原件已变化，请关闭对照并重新打开。'}}
 }
 function toggle(key:'find'|'directory'|'marks'){
- limit.value=80;panel.value=panel.value===key?'':key
+ limit.value=key==='directory'?Math.max(80,chapter.value+1):80;panel.value=panel.value===key?'':key
  if(panel.value==='find')void nextTick(()=>field.value?.focus())
 }
-function find(){
- if(isPdf)root.value?.querySelector<HTMLButtonElement>('.pdf-search-toggle')?.click()
- else{panel.value='';toggle('find')}
+function showPanel(key:'find'|'directory'){
+ panel.value='';toggle(key)
+ if(key==='directory')void nextTick(()=>{
+  const target=root.value?.querySelector<HTMLButtonElement>('.leaf-panel [aria-current=true]:enabled')??
+    root.value?.querySelector<HTMLButtonElement>('.leaf-panel>button:enabled')
+  target?.focus()
+ })
+}
+watch(query,()=>{
+ searchJob?.abort()
+ finding.value=false;hits.value=[];searched.value='';activeHit.value=-1
+})
+function visitHit(index:number){
+ const hit=hits.value[index]
+ if(!hit||busy.value||saving.value||query.value.trim()!==searched.value)return
+ activeHit.value=index
+ void go(hit.chapter,hit.offset)
+ void nextTick(()=>viewport.value?.focus({preventScroll:true}))
 }
 async function search(){
  const q=query.value.trim()
  if(!q||isPdf)return
  searchJob?.abort()
  const task=searchJob=new AbortController()
- finding.value=true;hits.value=[];searched.value='';message.value=''
+ finding.value=true;hits.value=[];searched.value='';message.value='';activeHit.value=-1
  try{
   const data=await api<{items:typeof hits.value;partial?:boolean}>(base+'/search?q='+encodeURIComponent(q),undefined,task.signal)
   if(task.signal.aborted)return
@@ -157,17 +182,82 @@ async function mark(){
  }catch{message.value='未能保存书签。请检查书籍和书库是否仍可用。'}
  finally{saving.value=false}
 }
-function selected(){
- const selection=window.getSelection()
- if(!selection||selection.isCollapsed||!article.value?.contains(selection.anchorNode)||!article.value.contains(selection.focusNode))return
- quote.value=selection.toString().trim().slice(0,1000)
+function preview(value:BookSelection,source:string){
+ if(saving.value||busy.value)return
+ const previous=excerpt.value
+ if(previous&&previous.chapter===value.chapter&&previous.offset===value.offset&&previous.quote===value.quote&&
+    previous.pdf_anchor?.occurrence===value.pdf_anchor?.occurrence)return
+ message.value=''
+ if(value.quote.length>20000&&Array.from(value.quote).length>20000){
+  excerpt.value=undefined;message.value='选文超过 20000 字，请缩小范围后再摘录。';return
+ }
+ excerpt.value={...value,source,request_id:crypto.randomUUID()}
 }
-function pdfSelect(value:ReaderSelection|null){if(value?.quote)quote.value=value.quote.slice(0,1000)}
+function selected(){
+ const selection=window.getSelection(),target=article.value
+ if(!selection?.rangeCount||selection.isCollapsed||!target)return
+ const range=selection.getRangeAt(0)
+ if(!target.contains(range.commonAncestorContainer))return
+ const raw=range.toString(),quote=raw.trim()
+ if(!quote)return
+ // 与单书阅读共用原文的 UTF-16 坐标，保留段落间隐藏的原始换行。
+ const prefix=document.createRange()
+ prefix.selectNodeContents(target)
+ prefix.setEnd(range.startContainer,range.startOffset)
+ const offset=prefix.toString().length+raw.length-raw.trimStart().length
+ preview({quote,offset,chapter:chapter.value},heading.value||'第 '+(chapter.value+1)+' 章')
+}
+function pdfSelect(value:ReaderSelection|null){
+ if(value?.quote)preview({chapter:value.page-1,offset:value.offset,quote:value.quote,pdf_anchor:value.pdf_anchor},'第 '+value.page+' 页')
+}
+async function saveExcerpt(){
+ if(!excerpt.value||savedExcerpt.value||busy.value||saving.value||props.pending)return
+ const {source,...data}=excerpt.value
+ saving.value=true;message.value=''
+ try{
+  const saved=await api<BookAnnotation>(base+'/annotations',{...data,body:'',generation:props.generation})
+  emit('annotated',{...saved,book_id:props.book.id})
+  message.value='摘录已存入笔记 · '+source
+ }catch{message.value='未能确认摘录已保存，请重试或在笔记中核对。'}
+ finally{saving.value=false}
+}
+function dismissExcerpt(){
+ excerpt.value=undefined;message.value=''
+ const selected=window.getSelection()
+ if(root.value?.contains(selected?.anchorNode??null))selected?.removeAllRanges()
+ root.value?.querySelector<HTMLElement>('.leaf-flow,.pdf-scroll')?.focus({preventScroll:true})
+}
+function pdfPosition(value:ReaderPosition){
+ if(chapter.value!==value.page-1)excerpt.value=undefined
+ chapter.value=value.page-1
+}
 function textClick(e:MouseEvent){if((e.target as HTMLElement).closest('a'))e.preventDefault()}
 function keys(e:KeyboardEvent){
- if(e.isComposing)return
- if(e.ctrlKey&&e.key.toLowerCase()==='f'){e.preventDefault();find()}
- if(e.key==='Escape'&&panel.value){e.preventDefault();panel.value=''}
+ if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.altKey||root.value?.closest('[inert]'))return
+ if(e.key==='Escape'&&panel.value){
+  e.preventDefault();panel.value=''
+  void nextTick(()=>root.value?.querySelector<HTMLElement>('.leaf-flow,.pdf-scroll')?.focus({preventScroll:true}))
+  return
+ }
+ if(e.key==='Escape'&&excerpt.value&&!saving.value&&!isPdf){
+  e.preventDefault();dismissExcerpt();return
+ }
+ if(isPdf){
+  if(!panel.value)pdf.value?.searchKey(e)
+  if(!e.defaultPrevented&&e.key==='Escape'&&excerpt.value&&!saving.value){e.preventDefault();dismissExcerpt()}
+  return
+ }
+ const ctrl=e.ctrlKey||e.metaKey
+ if(ctrl&&e.key.toLowerCase()==='f'){e.preventDefault();showPanel('find')}
+ else if(ctrl&&e.key.toLowerCase()==='g'){e.preventDefault();showPanel('directory')}
+ else if(!ctrl&&e.key==='F3'){
+  e.preventDefault()
+  if(!hits.value.length)showPanel('find')
+  else if(!e.repeat){
+   const start=activeHit.value<0&&e.shiftKey?0:activeHit.value
+   visitHit((start+(e.shiftKey?-1:1)+hits.value.length)%hits.value.length)
+  }
+ }
 }
 onMounted(load)
 onBeforeUnmount(()=>{disposed=true;loadJob.abort();pageJob?.abort();searchJob?.abort()})
@@ -190,8 +280,8 @@ defineExpose({saving,syncTo})
    <p v-if="!busy&&!print">{{heading||'本章没有可显示的正文。'}}</p>
   </div>
   <div v-else class="pair-pdf">
-   <PdfReader v-if="pdfState" ref="pdf" :url="'/api'+base+'/file'" :title="book.title" :initial-state="pdfState"
-    @state="chapter=$event.page-1" @selection="pdfSelect" @ready="total=$event" @readable="readable=$event"/>
+   <PdfReader v-if="pdfState" ref="pdf" comparison :url="'/api'+base+'/file'" :title="book.title" :initial-state="pdfState"
+    @state="pdfPosition" @selection="pdfSelect" @ready="total=$event" @readable="readable=$event"/>
   </div>
   <small v-if="busy" role="status" class="leaf-busy">正在排版…</small>
   <aside v-if="panel" class="leaf-panel">
@@ -205,7 +295,7 @@ defineExpose({saving,syncTo})
      <button :disabled="!query.trim()||finding">查找</button>
     </form>
     <small>{{finding?'正在查找…':searched?('“'+searched+'” · '+hits.length+' 处'+(hits.length===100?'，仅显示前 100 处':'')):''}}</small>
-    <button class="pair-hit" v-for="(hit,i) in hits" :key="i" @click="go(hit.chapter,hit.offset)">{{hit.quote}}</button>
+    <button class="pair-hit" v-for="(hit,i) in hits" :key="i" :aria-current="i===activeHit?'location':undefined" @click="visitHit(i)">{{i+1}} · {{hit.quote}}</button>
    </template>
    <template v-else-if="panel==='directory'">
     <button v-for="item in detail?.chapters.slice(0,limit)" :key="item.index" :disabled="!!item.error" :aria-current="item.index===chapter" @click="go(item.index)">{{item.title}}</button>
@@ -217,10 +307,18 @@ defineExpose({saving,syncTo})
     <button v-if="marks.length>limit" @click="limit+=80">更多书签</button>
    </template>
   </aside>
-  <blockquote v-if="quote"><span>{{quote}}</span><button aria-label="取消选段" @click="quote=''"><X/></button></blockquote>
+  <blockquote v-if="excerpt">
+   <small :title="'《'+book.title+'》 · '+excerpt.source">《{{book.title}}》 · {{excerpt.source}}</small>
+   <span tabindex="0" aria-label="选中原文">{{excerpt.quote}}</span>
+   <div>
+    <button class="save-excerpt" :disabled="busy||pending||saving||savedExcerpt" @click="saveExcerpt">{{savedExcerpt?'已摘录':saving?'保存中…':'保存摘录'}}</button>
+    <button aria-label="取消选段" title="取消选段" :disabled="saving" @click="dismissExcerpt"><X/></button>
+   </div>
+  </blockquote>
   <footer v-if="!isPdf">
    <button :disabled="!chapter||busy||saving" @click="go(chapter-1)"><ChevronLeft/>上一章</button>
-   <button title="添加此处书签" aria-label="添加对照书签" :disabled="busy||saving||!readable" @click="mark">{{percent}}%</button>
+   <span class="leaf-progress" aria-live="polite">{{percent}}%</span>
+   <button title="添加此处书签" aria-label="添加对照书签" :disabled="busy||saving||!readable" @click="mark"><Bookmark/><span>书签</span></button>
    <button :disabled="chapter+1>=total||busy||saving" @click="go(chapter+1)">下一章<ChevronRight/></button>
   </footer>
  </div>

@@ -1,4 +1,4 @@
-import {computed, nextTick, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
 import {syncPreference} from './preferences_sync'
 
 export type ShelfView = 'grid' | 'cover' | 'rows' | 'table'
@@ -15,6 +15,97 @@ function viewport(gallery:HTMLElement){
   const pinned=container.querySelector<HTMLElement>('thead th,.cm-library-head')
   const bounds=container.getBoundingClientRect()
   return {container,top:Math.max(bounds.top,pinned?.getBoundingClientRect().bottom??0),bottom:bounds.bottom}
+}
+
+/** 仅从书架留白开始框选。书本上的拖动仍交给原来的分类、分组拖放。
+ * 先预览范围，松手才改选择，避免整理栏出现时移动正在框选的书。 */
+export function useShelfSelection(items:()=>{id:string}[], current:()=>string[],
+  blocked:()=>boolean, apply:(ids:string[])=>void){
+  let cancel:(()=>void)|undefined
+  onBeforeUnmount(()=>cancel?.())
+  watch(items,()=>cancel?.(),{flush:'sync'})
+  return (event:PointerEvent)=>{
+    const area=event.currentTarget as HTMLElement
+    if(event.target!==area||event.pointerType!=='mouse'||event.button!==0||!event.isPrimary||
+      event.altKey||event.defaultPrevented||event.offsetX>=area.clientWidth||event.offsetY>=area.clientHeight||blocked())return
+    cancel?.()
+    const {container,top,bottom}=viewport(area)
+    const left=area.getBoundingClientRect().left,right=left+area.clientWidth
+    if(event.clientY<top||event.clientY>=bottom)return
+    const startX=event.clientX,startY=event.clientY+container.scrollTop
+    const keep=event.ctrlKey||event.metaKey||event.shiftKey
+    const base=new Set(keep?current():[])
+    const allowed=new Set(items().map(item=>item.id))
+    const boxes=new Map<string,{left:number;right:number;top:number;bottom:number}>()
+    const frame=document.createElement('div')
+    frame.className='shelf-selection-frame'
+    frame.setAttribute('aria-hidden','true')
+    const abort=new AbortController(),options={signal:abort.signal}
+    const pointer=event.pointerId
+    let x=startX,y=event.clientY,raf=0,active=false
+    function finish(){
+      cancelAnimationFrame(raf)
+      abort.abort()
+      if(area.hasPointerCapture(pointer))area.releasePointerCapture(pointer)
+      frame.remove()
+      cancel=undefined
+    }
+    function update(){
+      const scroll=container.scrollTop
+      const x1=Math.min(x,startX),x2=Math.max(x,startX)
+      const y1=Math.min(y+scroll,startY),y2=Math.max(y+scroll,startY)
+      const clipTop=Math.max(top,y1-scroll)
+      Object.assign(frame.style,{left:x1+'px',top:clipTop+'px',width:Math.max(1,x2-x1)+'px',height:Math.max(1,Math.min(bottom,y2-scroll)-clipTop)+'px'})
+      // 虚拟书架会回收滚出视口的行，记住经过的书在滚动内容中的坐标。
+      for(const node of Array.from(area.querySelectorAll<HTMLElement>('[data-book],[data-comic]'))){
+        const id=node.dataset.book||node.dataset.comic
+        if(!id||!allowed.has(id))continue
+        const r=node.getBoundingClientRect()
+        boxes.set(id,{left:r.left,right:r.right,top:r.top+scroll,bottom:r.bottom+scroll})
+      }
+      return {x1,x2,y1,y2}
+    }
+    function paint(){
+      raf=0
+      if(!area.isConnected||blocked()){finish();return}
+      update()
+      const before=container.scrollTop
+      if(y<top+16)container.scrollTop-=12
+      else if(y>bottom-16)container.scrollTop+=12
+      if(before!==container.scrollTop)raf=requestAnimationFrame(paint)
+    }
+    area.setPointerCapture(pointer)
+    cancel=finish
+    area.addEventListener('pointermove',e=>{
+      if(e.pointerId!==pointer)return
+      x=Math.min(right,Math.max(left,e.clientX))
+      y=Math.min(bottom,Math.max(top,e.clientY))
+      if(!active){
+        if(Math.hypot(x-startX,y+container.scrollTop-startY)<5)return
+        active=true
+        document.body.append(frame)
+      }
+      if(!raf)raf=requestAnimationFrame(paint)
+    },options)
+    area.addEventListener('pointerup',e=>{
+      if(e.pointerId!==pointer)return
+      if(active){
+        const {x1,x2,y1,y2}=update()
+        for(const [id,r] of boxes)if(r.right>x1&&r.left<x2&&r.bottom>y1&&r.top<y2)base.add(id)
+      }
+      finish()
+      if(!blocked()&&(active||!keep))apply([...base])
+    },options)
+    area.addEventListener('lostpointercapture',finish,options)
+    area.addEventListener('pointercancel',finish,options)
+    window.addEventListener('blur',finish,options)
+    window.addEventListener('resize',finish,options)
+    window.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation()}
+      if(!['Shift','Control','Meta'].includes(e.key))finish()
+    },{...options,capture:true})
+    event.preventDefault()
+  }
 }
 
 /** 从实体陈列切回普通视图后，选中的作品若仍在画面内，就让它继续作为下一种布局的起点。 */
@@ -122,7 +213,7 @@ export function useShelfLayout(section:'shelf'|'comics'){
   })
   // 只跟踪由键盘打开的条目，鼠标返回时不常驻焦点框或悬浮工具。
   const controls=comics?['.cm-cover','.cm-name']:[
-    '.books-cover','.books-item-title>button:not(.books-edit)','tr[data-book]',
+    '.books-cover','.books-card-select input','.books-item-title>button:not(.books-edit)','tr[data-book]',
     '.shelf-row-read','.shelf-row-detail','.shelf-cover-detail'
   ]
   const control=(el:Element)=>controls.find(selector=>el.matches(selector))
@@ -191,4 +282,48 @@ export function cycleDialogFocus(e:KeyboardEvent){
   e.preventDefault()
   const target=e.shiftKey?last:first
   target.focus()
+}
+
+/** 原生 popover 进入顶层后用客户区坐标定位，字号、布局和窗口变化时重新避让。 */
+export function useShelfPopup(){
+ let panel:HTMLElement|undefined,trigger:HTMLElement|undefined
+ let observing:ResizeObserver|undefined
+ function position(){
+  if(!panel||!trigger||!panel.matches(':popover-open'))return
+  const rect=trigger.getBoundingClientRect()
+  const below=innerHeight-rect.bottom-16,above=rect.top-16
+  const up=below<220&&above>below
+  panel.style.maxHeight=Math.max(0,up?above:below)+'px'
+  const width=panel.offsetWidth
+  let left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width))
+  const book=trigger.closest('.study-browser')?.querySelector('.room-book.here')?.getBoundingClientRect()
+  if(book&&panel.classList.contains('study-room-picker')&&left<book.right+8&&left+width>book.left-8){
+   left=book.left>innerWidth-book.right?8:innerWidth-width-8
+  }
+  panel.style.left=Math.max(8,left)+'px'
+  panel.style.top=Math.max(8,up?rect.top-panel.offsetHeight-8:rect.bottom+8)+'px'
+ }
+ function release(){
+  observing?.disconnect()
+  window.removeEventListener('resize',position)
+  panel=trigger=undefined
+ }
+ onBeforeUnmount(release)
+ return (event:Event)=>{
+  const element=event.currentTarget as HTMLElement
+  if(!element.matches(':popover-open')){if(panel===element)release();return}
+  release()
+  panel=element
+  trigger=panel.parentElement?.querySelector<HTMLElement>('[popovertarget="'+panel.id+'"]')??undefined
+  if(!trigger)return
+  observing=new ResizeObserver(position)
+  observing.observe(trigger);observing.observe(panel)
+  window.addEventListener('resize',position)
+  position()
+  if(trigger.matches(':focus-visible')){
+   const selected=panel.querySelector<HTMLElement>('button[aria-pressed=true]:enabled')||panel.querySelector<HTMLElement>('button:enabled')
+   selected?.focus({preventScroll:true})
+   selected?.scrollIntoView({block:'nearest'})
+  }
+ }
 }

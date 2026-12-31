@@ -3,12 +3,14 @@ import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {ArrowRight,BookOpenText,Feather,PenLine,Plus,Search,X} from 'lucide-vue-next'
 import Cover from './Cover.vue'
 import {normalize} from '../book_shelf'
-import {resumeChapter,writingLocations,type ProjectSummary} from '../writing'
+import {resumeChapter,writingLocations,type ProjectSummary,type WritingLibraryPlace} from '../writing'
 
 const props=defineProps<{projects:ProjectSummary[];generation:string}>()
 const emit=defineEmits<{create:[];open:[id:string,chapter?:string]}>()
 const query=defineModel<string>('query',{required:true})
 const projectId=defineModel<string>('projectId',{required:true})
+const place=defineModel<WritingLibraryPlace>('place')
+const resume=ref<HTMLButtonElement>()
 const search=ref<HTMLInputElement>(),list=ref<HTMLElement>(),contents=ref<HTMLElement>()
 const chapterQuery=ref(''),chapterSearch=ref<HTMLInputElement>()
 const locations=computed(()=>writingLocations(props.generation))
@@ -42,13 +44,35 @@ const chapters=computed(()=>{
   const needle=searchText(chapterQuery.value)
   return selected.value?.entries.filter(c=>!needle||c.key.includes(needle))||[]
 })
+function openWork(id:string,from:WritingLibraryPlace['from'],chapter?:string){
+  const current=selected.value?.work.id===id
+  place.value={
+    project:id,chapter,term:query.value,chapterQuery:current?chapterQuery.value:'',
+    listTop:list.value?.scrollTop||0,indexTop:current?contents.value?.scrollTop||0:0,from
+  }
+  emit('open',id,chapter)
+}
+function restore(p:WritingLibraryPlace){
+  void nextTick(()=>{
+    if(list.value)list.value.scrollTop=p.listTop
+    if(contents.value)contents.value.scrollTop=p.indexTop
+    const item=Array.from(contents.value?.querySelectorAll<HTMLButtonElement>('[data-chapter]')??[])
+      .find(el=>el.dataset.chapter===p.chapter)
+    const target=p.from==='works'?search.value:p.from==='chapter'?chapterSearch.value:
+      p.from==='list'?list.value?.querySelector<HTMLButtonElement>('.chosen .work-continue'):
+      p.from==='index'?item:resume.value
+    const focus=target??chapterSearch.value??search.value
+    focus?.focus({preventScroll:true})
+    focus?.scrollIntoView({block:'nearest'})
+  })
+}
 function searchKey(e:KeyboardEvent){
   if(e.defaultPrevented||e.isComposing||e.keyCode===229||!selected.value)return
   if(e.key==='Enter'){
     const byTitle=e.target===search.value&&selected.value.key.includes(term.value)
     if(e.target===search.value&&results.value.length!==1)return
-    if(byTitle)emit('open',selected.value.work.id)
-    else if(chapters.value.length===1)emit('open',selected.value.work.id,chapters.value[0].id)
+    if(byTitle)openWork(selected.value.work.id,'works')
+    else if(chapters.value.length===1)openWork(selected.value.work.id,e.target===search.value?'works':'chapter',chapters.value[0].id)
     else contents.value?.querySelector<HTMLButtonElement>('button')?.focus()
   }else if(e.key==='ArrowDown'){
     const item=e.target===search.value?list.value?.querySelector<HTMLButtonElement>('.chosen h3 button'):
@@ -80,7 +104,15 @@ function reveal(){
   })
 }
 // 仅命中章名时，直接显示该作品内命中的章节。下方搜索框可以独立清空或改查。
+let initial=place.value
 watch([()=>selected.value?.work.id,query],()=>{
+  const saved=initial
+  initial=undefined
+  if(saved&&saved.project===selected.value?.work.id&&saved.term===query.value){
+    chapterQuery.value=saved.chapterQuery
+    restore(saved)
+    return
+  }
   chapterQuery.value=selected.value&&!selected.value.key.includes(term.value)?query.value:''
   reveal()
 },{immediate:true})
@@ -137,7 +169,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
               <small><time v-if="updated" :datetime="work.updated_at" :title="'修订于 '+updated"><span>修订于 </span>{{updated}}</time><span>{{work.chapter_count}} 章</span></small>
             </div>
             <button class="plain work-continue" :aria-label="chapter?'继续写作':'开始写作'"
-              :title="chapter?'继续写作 · '+chapter.title:'开始写作 · '+work.title" @click.stop="emit('open',work.id)"><PenLine/></button>
+              :title="chapter?'继续写作 · '+chapter.title:'开始写作 · '+work.title" @click.stop="openWork(work.id,'list')"><PenLine/></button>
           </article>
         </div>
       </section>
@@ -155,7 +187,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
             <small>{{selected.chapter?(selected.visited?'上次写到':'最近修订'):'尚未建立章节'}} · {{selected.words.toLocaleString()}} 字</small>
             <strong v-if="selected.chapter" class="clip" :title="selected.chapter.title">{{selected.chapter.title}}</strong>
           </div>
-          <button class="primary" @click="emit('open',selected.work.id)">
+          <button ref="resume" class="primary" @click="openWork(selected.work.id,'resume')">
             {{selected.chapter?'继续写作':'开始写作'}}<ArrowRight/>
           </button>
         </div>
@@ -172,7 +204,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
         <section v-if="selected.work.chapter_count" ref="contents" class="works-index" aria-label="正文章节"
           @keydown.up="moveRow" @keydown.down="moveRow">
           <button v-for="c in chapters" :key="c.id" class="list-row" :title="c.title"
-            :aria-current="selected.chapter?.id===c.id" @click="emit('open',selected.work.id,c.id)">
+            :data-chapter="c.id" :aria-current="selected.chapter?.id===c.id" @click="openWork(selected.work.id,'index',c.id)">
             <small v-if="!hasChapterNumbers" aria-hidden="true" class="work-number">{{String(c.order).padStart(2,'0')}}</small>
             <span class="clip grow">{{c.title}}</span>
             <i v-if="selected.chapter?.id===c.id" class="work-current" aria-label="续写位置"/>
@@ -196,7 +228,7 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 .works-head>.works-search{width:clamp(200px,21vw,320px)}
 .works-head .primary,.blank .primary,.work-resume .primary{min-height:38px;padding-inline:18px;font-size:var(--desk-size)}
 .ink-works :is(.works-search,.chapter-search){
-  display:flex;align-items:center;gap:8px;min-width:0;height:36px;padding-inline:11px 4px;flex:none;
+  display:flex;align-items:center;gap:8px;min-width:0;height:max(38px,2.5em);padding-inline:11px 4px;flex:none;
   background:var(--ui-surface);color:var(--ui-muted);border-radius:var(--radius-control);border:1px solid var(--ui-line)
 }
 .ink-works :is(.works-search,.chapter-search):focus-within{background:var(--ui-control);border-color:var(--ui-accent)}
@@ -204,7 +236,9 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
   flex:1;min-width:0;height:100%;background:transparent;font-size:var(--desk-size);color:var(--ui-ink);padding:0;border:0;box-shadow:none
 }
 .ink-works input::-webkit-search-cancel-button{display:none}
-.ink-works .compact{padding:3px}
+.ink-works .compact{padding:3px;width:29px;min-height:29px;flex:none}
+.works-head .primary{height:max(38px,2.5em)}
+.works-list :is(h3 button,.work-continue):focus-visible,.works-index .list-row:focus-visible{outline:2px solid var(--ui-focus)}
 .ink-works .blank>svg{color:var(--folio-rust);stroke-width:1.4}
 .ink-works .blank h2{font:600 var(--desk-title)/1.5 var(--ink-serif)}
 .ink-library{
@@ -259,13 +293,13 @@ onUnmounted(()=>window.removeEventListener('keydown',shortcut))
 .work-resume .primary{min-height:43px;padding-inline:22px}
 .works-contents{padding:clamp(16px,3vh,32px) 0 13px;flex:none}
 .works-contents small{flex:1;white-space:nowrap}
-.works-contents .chapter-search{width:clamp(148px,16vw,235px);background:transparent;height:34px}
+.works-contents .chapter-search{width:clamp(148px,16vw,235px);background:transparent}
 .works-index{border-top:1px solid var(--work-rule)}
 .works-index .list-row{padding:14px 10px;font-size:var(--desk-size);border-bottom:1px solid var(--work-rule);font-weight:400}
 .works-index .list-row:focus-visible{outline-offset:-2px}
 .works-index .list-row[aria-current=true]{font-weight:600;color:var(--ui-accent);background:var(--folio-paper)}
 .work-current{width:7px;height:7px;flex:none;background:var(--folio-rust);border-radius:50%}
-.works-index .list-row small{flex:none;font-weight:400}
+.works-index .list-row small{flex:none;font-weight:400;white-space:nowrap}
 .works-index .work-number{min-width:2em;text-align:center}
 .works-index p,.ink-library .work-unstarted{display:flex;gap:8px;align-items:center;color:var(--ui-muted);padding:16px 0}
 @container works (max-width:980px){

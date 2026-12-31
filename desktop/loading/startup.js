@@ -1,4 +1,8 @@
 const hint = document.getElementById('hint')
+document.getElementById('retry').addEventListener('click', event => {
+  event.currentTarget.disabled = true
+  window.location.reload()
+})
 document.getElementById('logs').addEventListener('click', async () => {
   try {
     await window.__TAURI__.core.invoke('open_storage_location', {kind: 'logs'})

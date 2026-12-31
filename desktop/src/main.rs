@@ -401,15 +401,28 @@ fn open_web_link(url: String) -> Result<(), String> {
 
 // 用户选择导出位置；独占创建文件，重复导出另存编号，不覆盖已有笔记。
 #[tauri::command]
-async fn save_excerpt_image(png: Vec<u8>) -> Result<bool, String> {
+async fn save_excerpt_image(png: Vec<u8>, filename: Option<String>) -> Result<bool, String> {
     if png.len() > 12 * 1024 * 1024 || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("摘录卡片不是有效的 PNG 图片或尺寸过大".to_string());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        // 仅作为文件名建议，实际位置仍由用户在原生对话框内选择。
+        let label: String = filename
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control() && !"<>:\"/\\|?*".contains(*c))
+            .take(88)
+            .collect();
+        let label = label.trim_matches(|c: char| c.is_whitespace() || c == '.');
+        let suggested = if label.is_empty() {
+            "光猫阅读-摘录卡.png".to_string()
+        } else {
+            format!("光猫阅读-{label}.png")
+        };
         let Some(mut path) = rfd::FileDialog::new()
             .set_title("保存摘录卡片")
             .add_filter("PNG 图片", &["png"])
-            .set_file_name("光猫阅读-摘录卡.png")
+            .set_file_name(&suggested)
             .save_file() else {
                 return Ok(false);
             };
@@ -475,8 +488,9 @@ async fn save_markdown_export(
 }
 
 #[tauri::command]
-fn set_window_palette(window: tauri::WebviewWindow, rgb: [u8; 3]) {
+fn set_window_palette(window: tauri::WebviewWindow, control: State<Control>, rgb: [u8; 3], night: bool) {
     window_palette::apply(&window, rgb);
+    let _ = window_palette::remember_night(&control.root, night);
 }
 
 #[tauri::command]
@@ -501,6 +515,67 @@ async fn finish_exit(app: tauri::AppHandle, control: State<'_, Control>) -> Resu
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// 首次打开和扉页的「重新尝试」共用这条路径。只有上次服务已经退出才允许再起一个。
+fn launch_or_reuse(control: &Control) -> Result<u32, String> {
+    let mut slot = control.child.lock().map_err(|_| "启动状态不可用，请关闭后重新打开。")?;
+    if let Some(child) = slot.as_mut() {
+        if child.try_wait().map_err(|_| "无法核对后台状态，请关闭窗口后再试。")?.is_none() {
+            return Ok(child.id());
+        }
+    }
+    let exe = env::current_exe().map_err(|_| "无法定位程序目录，请使用完整程序包。")?;
+    let backend = exe.parent().ok_or("程序目录无效")?.join("backend").join("glowcatreader-server.exe");
+    if !backend.is_file() {
+        return Err("缺少光猫阅读后台程序。尚未打开书库，原有记录未改动。请补全程序文件后重试。".into());
+    }
+    let logs = control.root.join("logs");
+    let log_error = "尚未打开书库。无法写入日志，请检查数据目录权限与磁盘空间后重试。";
+    fs::create_dir_all(&logs).map_err(|_| log_error)?;
+    let log = OpenOptions::new().create(true).append(true).open(logs.join("server-console.log"))
+        .map_err(|_| log_error)?;
+    let child = Command::new(backend)
+        .arg("--data").arg(&control.root)
+        .arg("--port").arg(control.port.to_string())
+        .arg("--parent").arg(std::process::id().to_string())
+        .creation_flags(0x08000000)
+        .stdout(Stdio::from(log.try_clone().map_err(|_| log_error)?))
+        .stderr(Stdio::from(log))
+        .spawn().map_err(|_| "尚未打开书库。本地服务未能启动，请检查程序完整性及执行权限后重试。")?;
+    let id = child.id();
+    *slot = Some(child);
+    Ok(id)
+}
+
+fn open_workspace(window: &tauri::WebviewWindow, control: &Control) -> Result<(), String> {
+    let expected = launch_or_reuse(control)?;
+    // 旧库升级会先备份，等待期间继续核对同一进程，避免重复启动或连接其他服务。
+    let startup = Instant::now();
+    let mut notified = 0;
+    let url = format!("http://127.0.0.1:{}/?v={}", control.port, env!("CARGO_PKG_VERSION"));
+    loop {
+        if !control.child_running() {
+            return Err("本地服务已退出，未能核实书库状态。请保留原目录，查看日志中的 server-console.log 后重试。".into());
+        }
+        let response = request(control.port, "/api/health");
+        if response.as_ref().is_some_and(|text| matches_backend(text, expected)) {
+            window.navigate(url.parse().map_err(|_| "工作台地址无效")?)
+                .map_err(|_| "本地服务已就绪，工作台未能打开。请重试。")?;
+            return Ok(());
+        }
+        let elapsed = startup.elapsed().as_secs();
+        if elapsed >= 40 && elapsed >= notified + 5 {
+            let detail = if response.is_some() {
+                "已收到响应，但服务身份或版本不匹配。请检查程序文件是否完整。"
+            } else {
+                "正在等待本地服务，首次准备或升级书库可能较慢。"
+            };
+            set_message(window, &format!("{detail} 已等待 {elapsed} 秒，仍在自动检查。"), false);
+            notified = elapsed;
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
 }
 
 fn main() {
@@ -570,23 +645,42 @@ fn main() {
                 (1440_f64.min((area.size.width as f64/scale-48.).max(1.)),900_f64.min((area.size.height as f64/scale-72.).max(1.)))
             }).unwrap_or((1360.,840.));
             let allowed_port=control.port;
+            let starting=Arc::new(AtomicBool::new(false));
+            let night=window_palette::starts_at_night(&control.root);
+            let background=if night { tauri::webview::Color(17,34,36,255) }
+                else { tauri::webview::Color(246,243,234,255) };
             let window=WebviewWindowBuilder::new(app,"main",WebviewUrl::App("index.html".into()))
                 .title("光猫阅读").decorations(true).visible(false)
-                .background_color(tauri::webview::Color(246,243,234,255)).inner_size(width,height).min_inner_size(830_f64.min(width),580_f64.min(height))
+                .initialization_script(if night { window_palette::NIGHT_START } else { "" })
+                .background_color(background).inner_size(width,height).min_inner_size(830_f64.min(width),580_f64.min(height))
                 // 书架和设置页共用 HTML5 拖放。外部文件路径由 WebView2 的文件对象提供。
                 .disable_drag_drop_handler()
                 .data_directory(control.root.join("runtime").join("webview"))
                 .on_navigation(move |url|(url.scheme()=="tauri"&&url.host_str()==Some("localhost"))||(url.scheme()=="http"&&url.host_str()==Some("tauri.localhost"))||(url.scheme()=="http"&&url.host_str()==Some("127.0.0.1")&&url.port()==Some(allowed_port)))
-                .on_page_load(|window,payload|{
+                .on_page_load(move |window,payload|{
                     // 新文档替换旧页面后，等待它注册关闭监听并调用 mark_ready。
                     if matches!(payload.event(),tauri::webview::PageLoadEvent::Started){
                         window.state::<Control>().ready.store(false,Ordering::SeqCst);
                         platforms::close_all();
+                        return;
                     }
+                    // 等本地扉页就绪再启动，避免错误通知发给即将消失的空文档。
+                    let url=payload.url();
+                    let splash=matches!((url.scheme(),url.host_str()),
+                        ("tauri",Some("localhost"))|("http",Some("tauri.localhost")));
+                    if !splash || starting.swap(true,Ordering::SeqCst){return}
+                    let pending=starting.clone();
+                    let state=window.state::<Control>().inner().clone();
+                    thread::spawn(move || {
+                        let result=open_workspace(&window,&state);
+                        pending.store(false,Ordering::SeqCst);
+                        if let Err(error)=result{set_message(&window,&error,true)}
+                    });
                 })
                 .build()?;
             // 在书库偏好可用前，启动画面和原生标题栏使用同一组日夜纸色。
-            let paper=if matches!(window.theme(),Ok(tauri::Theme::Dark)){[17,34,36]}else{[246,243,234]};
+            let paper=if night||matches!(window.theme(),Ok(tauri::Theme::Dark)){[17,34,36]}else{[246,243,234]};
+            window.set_background_color(Some(tauri::webview::Color(paper[0],paper[1],paper[2],255)))?;
             window_palette::apply(&window, paper);
             book_drop::attach(&window,allowed_port);
             if let Some(m)=monitor {
@@ -611,43 +705,7 @@ fn main() {
                 }
                 _ => {}
             });
-            let launch_port=control.port;
-            thread::spawn(move ||{
-                let result=(||->Result<(),String>{
-                    let exe=env::current_exe().map_err(|e|e.to_string())?;
-                    let backend=exe.parent().ok_or("程序目录无效")?.join("backend").join("glowcatreader-server.exe");
-                    if !backend.is_file(){return Err("缺少光猫阅读后台程序，请使用完整程序包修复后重新打开。".into())}
-                    fs::create_dir_all(control.root.join("logs")).map_err(|e|e.to_string())?;
-                    let log=OpenOptions::new().create(true).append(true).open(control.root.join("logs").join("server-console.log")).map_err(|e|e.to_string())?;
-                    let child=Command::new(backend).arg("--data").arg(&control.root).arg("--port").arg(launch_port.to_string()).arg("--parent").arg(std::process::id().to_string())
-                        .creation_flags(0x08000000).stdout(Stdio::from(log.try_clone().map_err(|e|e.to_string())?)).stderr(Stdio::from(log)).spawn().map_err(|_|"本地服务未能启动，请检查程序完整性及执行权限。")?;
-                    let expected=child.id();*control.child.lock().map_err(|_|"启动状态不可用")?=Some(child);
-                    // 旧库升级先完成本地备份。后台还活着就继续检查，不能在备份未结束时放弃页面导航。
-                    let startup=Instant::now();
-                    let mut notified=0;
-                    let url=format!("http://127.0.0.1:{launch_port}/?v={}", env!("CARGO_PKG_VERSION"));
-                    loop {
-                        if !control.child_running(){
-                            return Err("本地服务已退出。请打开日志目录核对 server-console.log，再关闭窗口重新打开。".into())
-                        }
-                        let response=request(launch_port,"/api/health");
-                        if let Some(ref text)=response {
-                            if matches_backend(text, expected) {
-                                window.navigate(url.parse().map_err(|_|"工作台地址无效")?).map_err(|_|"无法打开工作台，请关闭窗口后重新打开。")?;
-                                return Ok(())
-                            }
-                        }
-                        let elapsed=startup.elapsed().as_secs();
-                        if elapsed>=40&&elapsed>=notified+5 {
-                            let detail=if response.is_some(){"已收到响应，但服务身份或版本不匹配。请检查程序文件是否完整。"}
-                                else{"正在等待本地服务，首次准备或升级书库可能较慢。"};
-                            set_message(&window,&format!("{detail} 已等待 {elapsed} 秒，仍在自动检查。"),false);
-                            notified=elapsed;
-                        }
-                        thread::sleep(Duration::from_millis(250));
-                    }
-                })();if let Err(error)=result{set_message(&window,&error,true)}
-            });Ok(())
+            Ok(())
         }).build(tauri::generate_context!()).expect("无法打开光猫阅读的桌面窗口");
     app.run(|_, _| {});
 }

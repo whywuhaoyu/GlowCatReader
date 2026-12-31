@@ -229,7 +229,7 @@ def _identify(site, head, code):
 
 def _probe(site, method, guard):
     url = 'https://'+site['host']+site.get('path','/')
-    headers = {'User-Agent':'GlowCatReader/0.2.8', 'Accept':'text/html,application/xhtml+xml',
+    headers = {'User-Agent':'GlowCatReader/0.2.9', 'Accept':'text/html,application/xhtml+xml',
                'Accept-Encoding':'identity'}
     deadline = time.monotonic()+10
     seen = set()

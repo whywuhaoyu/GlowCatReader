@@ -55,7 +55,28 @@ async function test() {
     await page.goto(origin + '/api/health')
     const legacy = { [id]: ['later'] }
     await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [markers, legacy])
-    await page.goto(origin)
+    // 模拟上次选择深色、端口变化后本机偏好尚未读回。此时不应切成浅色或挂载故障页。
+    await page.route(origin + '/', async route => {
+      const response = await route.fetch()
+      const html = await response.text()
+      await route.fulfill({ response, body: html.replace('<html ', '<html data-night-start ') })
+    }, { times: 1 })
+    let resume
+    const opening = new Promise(resolve => { resume = resolve })
+    await page.route('**/api/bootstrap', async route => {
+      await opening
+      await route.continue()
+    }, { times: 1 })
+    try {
+      await page.goto(origin)
+      await page.locator('.opening-shelf').waitFor({ state: 'attached' })
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+      assert.equal(await page.getByText('无法打开书库', { exact: true }).count(), 0)
+      assert.equal(await page.locator('.first-light').isVisible(), true)
+      assert.equal(await page.evaluate(() => localStorage.getItem('inkdesk.theme')), null)
+    } finally {
+      resume()
+    }
     await ready()
     assert.deepEqual((await api('/preferences')).items[markers], legacy)
     const dirty = { [id]: ['later', 'paused'] }

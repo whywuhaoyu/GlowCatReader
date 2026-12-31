@@ -3,6 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <!-- 从原生扉页转入本地页面时，先填满画布，不等待样式包。 -->
+  <style>
+    :root:not([data-theme]){background-color:var(--ui-page,#f6f3ea)}
+    :root[data-night-start]:not([data-theme]){color-scheme:dark;background-color:var(--ui-page,#112224)}
+    @media(prefers-color-scheme:dark){:root:not([data-theme]){color-scheme:dark;background-color:var(--ui-page,#112224)}}
+  </style>
   <link rel="icon" type="image/svg+xml" href="../desktop/loading/icon.svg">
   <link rel="stylesheet" href="../desktop/loading/startup.css">
   <style>.first-light{--morning:url('./src/tide-bay.jpg');--evening:url('./src/tide-night.jpg')}</style>

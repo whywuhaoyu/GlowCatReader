@@ -4,12 +4,12 @@ import {api} from '../api'
 import {novelPath} from '../online'
 import type {Family} from '../privacy'
 import type {BookAnnotation,BookDetail,ReadingTarget} from '../book_types'
-import {catalogue,keyFor,showStudio} from '../catalogue'
+import {catalogue,keyFor} from '../catalogue'
 import {canReadPage,type Chapter} from '../comic_pages'
 
 type ComicDetail={chapters:Chapter[];bookmarks:{id:string;chapter_id:string;note:string;page:number;offset?:number;half?:'left'|'right'}[]}
 const props=defineProps<{family:Family;workId:string;title:string;author:string;line?:string;amount:string;action:string;details:string;allowed:boolean;plaque:boolean}>()
-const emit=defineEmits<{read:[];detail:[];close:[];jump:[target:ReadingTarget];frame:[chapter:string,page:number,offset?:number,half?:'left'|'right']}>()
+const emit=defineEmits<{studio:[];read:[];detail:[];close:[];jump:[target:ReadingTarget];frame:[chapter:string,page:number,offset?:number,half?:'left'|'right',review?:boolean]}>()
 const tabs=['内容简介','目录','笔记'] as const
 const tab=ref<typeof tabs[number]>('内容简介'),limit=ref(70),state=ref('')
 const novel=shallowRef<BookDetail>(),comic=shallowRef<ComicDetail>()
@@ -38,7 +38,7 @@ watch(()=>[props.family,props.workId,props.allowed],(_,__,cleanup)=>{
  cleanup(()=>{clearTimeout(timer);controller.abort();busy.value=false})
 },{immediate:true})
 watch(tab,()=>limit.value=70)
-function jump(mark:BookAnnotation){emit('jump',{page:mark.chapter+1,offset:mark.offset,chapterId:mark.chapter_id||novel.value?.chapters[mark.chapter]?.id,mark})}
+function jump(mark:BookAnnotation){emit('jump',{mode:'review',page:mark.chapter+1,offset:mark.offset,chapterId:mark.chapter_id||novel.value?.chapters[mark.chapter]?.id,mark})}
 </script>
 <template>
  <aside class="book-reverse" aria-label="封底资料">
@@ -59,11 +59,11 @@ function jump(mark:BookAnnotation){emit('jump',{page:mark.chapter+1,offset:mark.
     <small v-if="data.stars">{{'★'.repeat(data.stars)}}</small>
     <small v-if="date">上次阅读　{{date}}</small>
     <small v-if="novel&&(novel.bookmarks?.length||novel.annotations?.length)">{{novel.bookmarks?.length||0}} 枚书签　{{novel.annotations?.length||0}} 则笔记</small>
-    <button v-if="plaque" class="reverse-label" @click="showStudio(family,workId)">
+    <button v-if="plaque" class="reverse-label" @click="emit('studio')">
      <strong>{{data.precious?'我的典藏':'藏书短笺'}}</strong><span v-for="(v,i) in signature" :key="i">{{v}}</span>
      <span v-if="!signature.length">写下收藏缘由</span>
     </button>
-    <button v-else @click="showStudio(family,workId)">编辑藏书卡</button>
+    <button v-else @click="emit('studio')">编辑藏书卡</button>
    </template>
    <p v-else-if="busy">正在翻阅…</p>
    <p v-else-if="state" role="alert">{{state}}</p>
@@ -74,11 +74,11 @@ function jump(mark:BookAnnotation){emit('jump',{page:mark.chapter+1,offset:mark.
     <p v-if="!novel?.chapters.length&&!comic?.chapters.length">暂无可用目录</p>
    </template>
    <template v-else>
-    <button v-for="mark in novel?.annotations?.slice(0,limit)" :key="mark.id" class="reverse-entry" @click="jump(mark)">
+    <button v-for="mark in novel?.annotations?.slice(0,limit)" :key="mark.id" class="reverse-entry" title="回到原文，不改进度" @click="jump(mark)">
      <small>{{novel?.chapters[mark.chapter]?.title}}</small>{{mark.quote}}<span>{{mark.body}}</span>
     </button>
-    <button v-for="m in comic?.bookmarks?.slice(0,limit)" :key="m.id" class="reverse-entry" @click="emit('frame',m.chapter_id,m.page,m.offset,m.half)">
-     <small>{{comic?.chapters.find(ch=>ch.id===m.chapter_id)?.title}} · 第 {{m.page+1}} 页</small>{{m.note}}
+    <button v-for="m in comic?.bookmarks?.slice(0,limit)" :key="m.id" class="reverse-entry" title="回看书签，不改进度" @click="emit('frame',m.chapter_id,m.page,m.offset,m.half,true)">
+     <small>{{comic?.chapters.find(ch=>ch.id===m.chapter_id)?.title}} · 第 {{m.page+1}} 页{{m.half==='right'?' · 右半页':m.half==='left'?' · 左半页':''}}</small>{{m.note}}
     </button>
     <button v-if="(novel?.annotations?.length||comic?.bookmarks?.length||0)>limit" @click="limit+=70">继续展开</button>
     <p v-if="!novel?.annotations?.length&&!comic?.bookmarks?.length">{{family==='comic'?'还没有书签。':'还没有笔记。'}}</p>

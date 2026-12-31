@@ -8,7 +8,7 @@ const props=defineProps<{
   shown:Entry[];locked:boolean;runs:Map<string,{phase:string;ms?:number;error?:string}>
 }>()
 const emit=defineEmits<{toggle:[row:Entry];inspect:[row:Entry];test:[row:Entry];browse:[row:Entry]}>()
-const chosen=ref('')
+const chosen=defineModel<string>('chosen',{required:true})
 const site=computed(()=>props.shown.find(row=>row.key===chosen.value)??props.shown[0])
 const run=computed(()=>props.runs.get(site.value?.key))
 const side=ref<HTMLElement>()

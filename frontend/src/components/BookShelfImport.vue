@@ -52,6 +52,20 @@ const tabs=computed(()=>{
     .map(key=>({key,label:labels[key],count:counts[key]}))
 })
 const filename=(path:string)=>path.split(/[\\/]/).pop()||path
+// 同名的不同文件在预览中同时显示所在目录，避免靠逐一展开来决定选哪份。
+const repeatedNames=computed(()=>{
+  const names=new Set<string>(),repeated=new Set<string>()
+  for(const row of rows.value){
+    const name=filename(row.path).toLowerCase()
+    if(names.has(name))repeated.add(name)
+    names.add(name)
+  }
+  return repeated
+})
+function fileLabel(path:string){
+  const name=filename(path)
+  return repeatedNames.value.has(name.toLowerCase())?path.split(/[\\/]/).slice(-2).join(' / '):name
+}
 const stateName:Record<Row['status'],string>={
   ready:'新书',missing_source:'缺少原件',duplicate:'重复',batch_duplicate:'本批重复',error:'无法识别',encoding:'待选编码',imported:'已导入'
 }
@@ -86,7 +100,7 @@ function show(key:Subset){
 function summary(r:Row){
   if(r.status==='missing_source')return '托管副本缺失，可补回原件'
   if(r.status==='duplicate')return r.in_trash?'已在回收站':'已在书架中'
-  if(r.status==='batch_duplicate')return r.duplicate_path?'与「'+filename(r.duplicate_path)+'」内容相同':'与本批其他文件内容相同'
+  if(r.status==='batch_duplicate')return r.duplicate_path?'与「'+fileLabel(r.duplicate_path)+'」内容相同':'与本批其他文件内容相同'
   if(r.status==='error'||r.status==='encoding')return r.error
   return [r.status==='imported'?'已导入':'',r.author,r.chapter_count?r.chapter_count+(r.format==='pdf'?' 页':' 章'):'',(r.encoding==='utf-8-sig'?'UTF-8':r.encoding.toUpperCase()),!r.author&&!r.chapter_count&&!r.encoding?filename(r.path):''].filter(Boolean).join(' · ')
 }
@@ -316,14 +330,14 @@ defineExpose({start,dialog,working,close,depths})
           </div>
           <div v-for="r in shown" :key="r.path" class="books-import-item" :class="{'is-expanded':expanded===r.path}">
             <label class="item-line">
-              <input v-model="checked" type="checkbox" :value="r.path" :disabled="r.status!=='ready'||working" :aria-label="'选择书籍 '+r.title">
+              <input v-model="checked" type="checkbox" :value="r.path" :disabled="r.status!=='ready'||working" :aria-label="'选择书籍 '+r.title+(repeatedNames.has(filename(r.path).toLowerCase())?' · '+fileLabel(r.path):'')">
               <span class="import-spine" aria-hidden="true">
                 <Cover v-if="shown.length<=100" :book="jacket(r)"/>
                 <span v-else class="import-cloth" :style="spine(r)">{{(r.title||filename(r.path)).slice(0,2)}}</span>
               </span>
               <span class="import-title">
                 <strong :title="r.title">{{r.title||filename(r.path)}}</strong>
-                <small :class="{'import-error':kind(r)==='issues'}" :title="summary(r)"><template v-if="kind(r)==='ready'&&filename(r.path)!==summary(r)">{{filename(r.path)}} · </template>{{expanded===r.path&&kind(r)==='issues'&&r.status!=='missing_source'?(r.status==='encoding'?'待确认编码':'文件读取失败'):summary(r)}}</small>
+                <small :class="{'import-error':kind(r)==='issues'}" :title="summary(r)"><template v-if="kind(r)==='ready'&&fileLabel(r.path)!==summary(r)">{{fileLabel(r.path)}} · </template>{{expanded===r.path&&kind(r)==='issues'&&r.status!=='missing_source'?(r.status==='encoding'?'待确认编码':'文件读取失败'):summary(r)}}</small>
               </span>
             </label>
             <span class="file-format">{{r.format?.toUpperCase()}}</span>
@@ -383,7 +397,7 @@ defineExpose({start,dialog,working,close,depths})
   background:var(--ui-control);border:1px solid var(--ui-line)
 }
 .shelf-import button:enabled:hover{background:var(--ui-hover)}
-.shelf-import button:disabled{opacity:.55;cursor:default}
+.shelf-import button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .shelf-import button.primary{background:var(--ui-accent);border-color:var(--ui-accent);color:var(--ui-on-accent,#fff)}
 .shelf-import button.primary:enabled:hover{background:color-mix(in srgb,var(--ui-accent) 91%,black)}
 .shelf-import button:focus-visible{outline:2px solid var(--ui-focus,var(--ui-accent));outline-offset:1px}

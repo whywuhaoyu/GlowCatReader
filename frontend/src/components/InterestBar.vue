@@ -162,7 +162,7 @@ async function openPick(item:(typeof pickList.value)[number]){
           </button>
         </div>
         <div class="taste-field">
-          <input v-model="custom" aria-label="自定义兴趣" maxlength="20" placeholder="添加其他题材、作者或关键词" @input="tip=''" @keydown.enter.prevent="!$event.isComposing&&add()">
+          <input v-model="custom" aria-label="自定义兴趣" maxlength="20" placeholder="添加其他题材、作者或关键词" @input="tip=''" @keydown.enter="!$event.isComposing&&$event.keyCode!==229&&add()">
           <button type="button" @click="add"><Plus/>添加</button>
         </div>
         <label class="taste-muted">不感兴趣的词<input v-model="muted" maxlength="252" placeholder="例如 古典、历史演义，用顿号隔开" @input="tip=''"></label>

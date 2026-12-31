@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {BookOpen, ChevronRight, Pencil, Search, X} from 'lucide-vue-next'
 import {api} from '../api'
 import type {Book, BookAnnotation, BookChapter, BookDetail, BookGroup, BookMark} from '../book_types'
@@ -12,9 +12,10 @@ import BookShelfContents from './BookShelfContents.vue'
 
 type Tab='info'|'toc'|'sessions'|'bookmarks'|'notes'
 type Session={id:string;started_at:string;updated_at:string;duration_seconds:number}
-const props=defineProps<{book:Book;generation:string;groups:BookGroup[];categories:Category[];initialTab?:Tab}>()
+type DetailPlace={tab:Tab;keywords:{toc:string;bookmarks:string;notes:string};top:number;key?:string}
+const props=defineProps<{restore?:DetailPlace;book:Book;generation:string;groups:BookGroup[];categories:Category[];initialTab?:Tab}>()
 const emit=defineEmits<{close:[];open:[id:string,page?:number,offset?:number,mark?:BookAnnotation|BookMark];chapter:[id:string,entry:BookChapter];edit:[book:Book];cover:[book:Book];'open-material':[id:string,book?:BookDetail]}>()
-const dialog=ref<HTMLDialogElement>(),tab=ref<Tab>(props.initialTab||'info')
+const dialog=ref<HTMLDialogElement>(),tab=ref<Tab>(props.restore?.tab||props.initialTab||'info')
 const pdf=computed(()=>props.book.format==='pdf')
 const tabs=computed(()=>({info:'本书概览',toc:pdf.value?'页码':'目录',bookmarks:'书签',notes:'摘录与笔记',sessions:'阅读记录'} as const))
 const detail=ref<BookDetail & {sessions:Session[]}>(),summary=ref<BookSummary>(),notes=ref<MaterialItem[]>([])
@@ -29,7 +30,13 @@ const location=computed(()=>props.book.format==='pdf'
 const progress=computed(()=>bookProgressText(props.book,true))
 const section=ref<HTMLElement>(),filterField=ref<HTMLInputElement>()
 const contents=ref<InstanceType<typeof BookShelfContents>>()
-const keywords=ref({toc:'',bookmarks:'',notes:''})
+const keywords=ref({toc:'',bookmarks:'',notes:'',...props.restore?.keywords})
+function place():DetailPlace{
+  const row=section.value?.querySelector<HTMLElement>('[data-origin]:focus')
+  return {tab:tab.value,keywords:{...keywords.value},top:section.value?.scrollTop??0,key:row?.dataset.origin}
+}
+defineExpose({place})
+let restore=props.restore
 const criterion=computed(()=>tab.value==='toc'||tab.value==='bookmarks'||tab.value==='notes'?tab.value:null)
 const query=computed({
   get:()=>criterion.value?keywords.value[criterion.value]:'',
@@ -142,6 +149,18 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
     if(item.status==='rejected')issues.value.push(item.reason?.message||'部分书籍信息暂时不可用。')
   }
   loading.value=false
+  if(restore&&tab.value===restore.tab){
+    const prior=restore
+    restore=undefined
+    await nextTick()
+    if(signal.aborted||!section.value||!dialog.value?.open||tab.value!==prior.tab)return
+    section.value.scrollTop=prior.top
+    const row=prior.key&&section.value.querySelector<HTMLElement>('[data-origin="'+CSS.escape(prior.key)+'"]')
+    if(row&&!filterField.value?.matches(':focus')){
+      row.focus({preventScroll:true})
+      row.scrollIntoView({block:'nearest'})
+    }
+  }
 },{immediate:true})
 </script>
 
@@ -217,8 +236,8 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
               <h4>近期摘录</h4>
               <button @click="tab='notes'">全部摘录与笔记<ChevronRight/></button>
             </div>
-            <button v-for="item in recentNotes" :key="item.id" class="overview-quote"
-              :title="item.quote" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
+            <button v-for="item in recentNotes" :key="item.id" :data-origin="'recentNotes-'+item.id" class="overview-quote"
+              :title="'回到原文，不改进度 · '+item.quote" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
               <small>{{chapterLabel(item.chapter)}} · {{date(item.created_at,'compact')}}</small>
               <span>{{item.quote}}</span>
             </button>
@@ -228,7 +247,7 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
               <h4>最近的书签</h4>
               <button @click="tab='bookmarks'">全部书签<ChevronRight/></button>
             </div>
-            <button v-for="item in recentMarks" :key="item.id" class="overview-quote" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
+            <button v-for="item in recentMarks" :key="item.id" :data-origin="'recentMarks-'+item.id" class="overview-quote" title="回看书签，不改进度" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
               <small>{{date(item.created_at,'compact')}}</small>
               <span>{{item.quote||item.title||chapterLabel(item.chapter)}}</span>
             </button>
@@ -266,7 +285,7 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
           <p v-else-if="detail" class="detail-empty">{{pdf?'没有可用页码。':'没有可用章节。'}}</p>
         </template>
         <template v-else-if="tab==='bookmarks'">
-          <button v-for="item in bookmarks" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
+          <button v-for="item in bookmarks" :key="item.id" :data-origin="'bookmarks-'+item.id" class="detail-link" title="回到原文，不改进度" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
             <span>
               <strong :title="item.title">{{item.title||chapterLabel(item.chapter)}}</strong>
               <span v-if="item.quote&&item.quote!==item.title" class="quote">{{item.quote}}</span>
@@ -278,12 +297,12 @@ watch([()=>props.book.id,()=>props.generation,retry],async ([id,generation],_,on
         <template v-else>
           <template v-if="linkedNotes.length">
             <h4>关联笔记</h4>
-            <button v-for="item in linkedNotes" :key="item.id" class="detail-link" @click="emit('open-material',item.id,detail)">
+            <button v-for="item in linkedNotes" :key="item.id" :data-origin="'linkedNotes-'+item.id" class="detail-link" @click="emit('open-material',item.id,detail)">
               <span><strong :title="item.title">{{item.title}}</strong><small>{{date(item.updated_at,'compact')}}</small></span><ChevronRight/>
             </button>
           </template>
           <h4 v-if="annotations.length">书中摘录</h4>
-          <button v-for="item in annotations" :key="item.id" class="detail-link" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
+          <button v-for="item in annotations" :key="item.id" :data-origin="'annotations-'+item.id" class="detail-link" title="回到原文，不改进度" @click="emit('open',book.id,item.chapter+1,item.offset,item)">
             <span>
               <strong v-if="item.body">{{item.body}}</strong>
               <span class="quote">{{item.quote}}</span>

@@ -2,7 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
 import {ChevronLeft,ChevronRight,Contrast,Pin,SlidersHorizontal,X} from 'lucide-vue-next'
 import type {CoverBook,CoverChoice,WorkshopBook} from '../cover_design'
-import {savedChoice,tones,type Tone} from '../cover_design'
+import {effectiveChoice,tones,type Tone} from '../cover_design'
 import {editionArt,editionFor} from '../edition_art'
 import {study} from '../study'
 import BoundVolume from './BoundVolume.vue'
@@ -19,6 +19,7 @@ const style=computed(()=>props.proof(props.book))
 const pose=ref('立体'),angle=ref(24),deep=ref(false),zoom=ref(92)
 const poses:Record<string,number>={'正封':0,'书脊':90,'封底':180,'立体':24,'展开':0,'上架看':0}
 const pinned=ref<CoverChoice[]>([])
+function resetPose(){pose.value='立体';angle.value=24;zoom.value=92;refine.value=false}
 const refine=ref(false)
 const swatches:Tone[]=['stone','mint','night','soot','bronze','plum']
 function spread(tone:Tone):CoverChoice{
@@ -50,7 +51,7 @@ const previewSet=computed(()=>{
   return [props.book,...rest]
 })
 const targets=computed(()=>new Set(props.collection.map(b=>b.id)))
-function onShelf(b:WorkshopBook){return targets.value.has(b.id)?props.proof(b):savedChoice(b)}
+function onShelf(b:WorkshopBook){return targets.value.has(b.id)?props.proof(b):effectiveChoice(b)}
 function poseBook(label:string){
   emit('compare',false)
   refine.value=false
@@ -79,12 +80,12 @@ function begin(e:PointerEvent){
 <template>
   <section class="proof-space" :class="{deep,compare,refine,opened:pose==='展开'&&!compare}">
     <div ref="stage" class="proof-stage">
-      <div v-if="compare" class="paired" :style="{'--n':2+pinned.length}">
+      <div v-if="compare" class="paired" :class="{four:pinned.length===2}" :style="{'--n':2+pinned.length}">
         <figure><Cover :book="book" /><figcaption>当前</figcaption></figure>
-        <figure><Cover :book="book" :preview="style"/><figcaption>候选</figcaption></figure>
+        <figure class="draft"><Cover :book="book" :preview="style"/><figcaption>草稿</figcaption></figure>
         <figure v-for="(item,i) in pinned" :key="i">
           <button :aria-label="'采用候选 '+(i+1)" @click="emit('use',item)"><Cover :book="book" :preview="item"/></button>
-          <figcaption>固定 {{i+1}}<button :aria-label="'移除候选 '+(i+1)" @click="pinned.splice(i,1)"><X/></button></figcaption>
+          <figcaption>固定候选 {{i+1}}<button :aria-label="'移除候选 '+(i+1)" @click="pinned.splice(i,1)"><X/></button></figcaption>
         </figure>
       </div>
       <div v-if="!compare&&pose==='展开'" class="bench-scale" aria-hidden="true">
@@ -95,7 +96,7 @@ function begin(e:PointerEvent){
         <div class="flat-jacket" :class="{'album-sheet':face.c===4&&!face.v&&!style.photo}">
           <span class="endpaper" aria-hidden="true"/>
           <Cover :book="book" :preview="style"/>
-          <span v-html="spine"/><span v-html="back"/>
+          <span class="proof-spine" v-html="spine"/><span v-html="back"/>
         </div>
         <Cover class="loose-proof" :book="book" :preview="style"/>
       </div>
@@ -121,6 +122,7 @@ function begin(e:PointerEvent){
       <button v-if="!compare&&pose==='展开'" title="精调书衣" aria-label="精调书衣" :aria-pressed="refine" @click="refine=!refine"><SlidersHorizontal/></button>
       <button v-for="(_,label) in poses" :key="label" type="button" :aria-pressed="!compare&&pose===label"
         :title="label==='上架看'?'预览我的书房 · '+(study[family].name||'当前陈列'):label" @click="poseBook(String(label))">{{label}}</button>
+      <button v-if="!compare&&pose!=='上架看'&&pose!=='展开'" @click="resetPose" title="还原角度和缩放">归位</button>
       <button title="切换深浅背景" aria-label="深浅" :aria-pressed="deep" @click="deep=!deep"><Contrast/></button>
       <input v-if="!compare&&pose!=='上架看'&&pose!=='展开'" type="range" v-model.number="zoom" min="53" max="99" aria-label="样书大小">
       <button title="固定当前候选，最多两份" aria-label="固定候选" :disabled="busy" @click="pin"><Pin/></button>
@@ -232,7 +234,8 @@ function begin(e:PointerEvent){
  box-shadow:inset 1px 1px 1px #fff2,inset 0 -1px 2px #1d0e0442
 }
 .flat-jacket>span:last-child:before{transform:scaleX(-1)}
-.flat-jacket>span:nth-child(3){
+.flat-jacket>.proof-spine{
+  --sx:clamp(.38,calc(.14117 / var(--spine-ratio)),1.74);
  z-index:1;box-shadow:-1px 2px 4px #0e0e0a80,1px 1px 4px #0e0e0aa3;transform:scaleY(1.006);border-radius:4%
 }
 .flat-jacket>span:nth-child(3):before{
@@ -276,8 +279,10 @@ function begin(e:PointerEvent){
 .proof-stage .proof-shelf.ink-window{display:flex;width:auto;height:auto;min-width:0;min-height:0;position:absolute;inset:4%;background:none;border:1px solid #74695538;box-shadow:0 9px 20px #1f191124;overflow:hidden}
 .proof-stage .proof-shelf.is-paired{inset:61% 6% 2%}
 .paired{position:absolute;inset:5% 6% 41%;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:4%;align-items:end;justify-content:center}
-.paired figure{margin:0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:14px;height:100%;justify-content:end}
+.paired figure{margin:0;min-height:0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:14px;height:100%;justify-content:end}
 .paired figure>button,.paired figure>.ink-book-cover{width:min(100%,29cqh);padding:0;background:none;border:none;box-shadow:4px 9px 12px #24170842}
+.paired .draft>.ink-book-cover{outline:2px solid var(--desk-primary);outline-offset:5px}
+.paired .draft figcaption{color:var(--desk-primary);font-weight:650}
 .paired figcaption{display:flex;align-items:center;gap:5px;height:30px;justify-content:center;white-space:nowrap;color:var(--desk-text)}
 .paired figcaption button,.proof-space .proof-page button,.proof-space .proof-dock button{display:inline-flex;align-items:center;justify-content:center;border-radius:21px;color:var(--desk-text);border:0;background:none;padding:6px 13px;font-size:inherit;white-space:nowrap;min-height:31px}
 .proof-page,.proof-dock{position:relative;z-index:3;margin:4px auto 18px;display:flex;align-items:center;justify-content:center;gap:3px;background:var(--desk-plate);color:var(--desk-text);
@@ -287,7 +292,26 @@ function begin(e:PointerEvent){
 .proof-dock button:hover,.proof-page button:hover{background:#818a8029}
 .proof-space .proof-dock button[aria-pressed=true]{background:var(--desk-primary);color:var(--desk-reversed)}
 .proof-space button svg{width:17px;height:17px}
-@container proof (max-width:690px){.proof-space .proof-dock button{padding:4px 8px}.proof-dock input{display:none}.proof-dock{gap:1px;padding:4px 7px;margin-bottom:10px}.proof-page{top:2px;left:6px}}
+@container proof (max-width:800px){
+ .proof-space .proof-dock button{padding:4px 8px;min-height:32px}
+ .proof-dock{flex-wrap:wrap;max-width:96%;gap:2px;padding:4px 7px;margin-bottom:10px;border-radius:12px}
+ .proof-page{top:2px;left:6px}
+ .paired figcaption{font-size:13px;gap:2px}
+ .paired figcaption button{padding:4px}
+}
+@container proof (max-width:560px){
+ .proof-space:not(.opened) .proof-dock{gap:1px;padding-inline:5px}
+ .proof-space:not(.opened) .proof-dock button{padding-inline:5px;min-width:30px}
+ .proof-dock input{margin-inline:3px}
+}
+@container proof (max-width:510px){
+ .proof-stage .proof-shelf.ink-window.is-paired{display:none}
+ .paired{inset:3% 5%;gap:3%;grid-auto-rows:minmax(0,1fr)}
+ .paired figure{gap:10px;justify-content:center}
+ .paired figure>button,.paired figure>.ink-book-cover{width:min(92%,38cqh)}
+ .paired.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .paired.four figure>button,.paired.four figure>.ink-book-cover{width:min(88%,20cqh)}
+}
 @container proof (max-width:416px){.proof-dock{flex-wrap:wrap;width:96%}.proof-space .proof-dock button{padding:3px 6px}}
 @media(prefers-reduced-motion:reduce){.proof-turn .bound-volume{transition:none!important}}
 :root[data-motion=reduce] .proof-turn .bound-volume{transition:none!important}

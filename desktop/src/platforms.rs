@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use tauri::{Emitter, Url, WebviewWindow};
 use webview2_com::{
-    take_pwstr, CreateCoreWebView2ControllerCompletedHandler, DownloadStartingEventHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, CreateCoreWebView2ControllerCompletedHandler, DownloadStartingEventHandler,
     Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
     SourceChangedEventHandler, WebResourceRequestedEventHandler,
@@ -13,6 +13,7 @@ use windows::{
     Win32::{
         Foundation::{HWND, RECT},
         System::SystemServices::SS_NOTIFY,
+        UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_H, VK_LEFT, VK_MENU, VK_SHIFT},
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE,
             SWP_SHOWWINDOW, SW_HIDE, WINDOW_STYLE, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
@@ -163,6 +164,44 @@ fn remove(id: u32) {
     }
 }
 
+fn host_shortcut(key: u32, control: bool, shift: bool, alt: bool) -> Option<&'static str> {
+    if key == VK_H.0 as u32 && control && shift && !alt {
+        Some("conceal")
+    } else if key == VK_LEFT.0 as u32 && alt && !control && !shift {
+        Some("return")
+    } else {
+        None
+    }
+}
+
+// 官网子窗口持有焦点时，主文档收不到键盘事件。只接管这两个宿主快捷键，
+// 不把网页输入、地址或修饰键状态传给主文档，也不向官网注入脚本。
+fn listen_shortcuts(window: &WebviewWindow, id: u32, c: &ICoreWebView2Controller) -> WinResult<()> {
+    let out = window.clone();
+    unsafe {
+        c.add_AcceleratorKeyPressed(&AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut key = 0;
+            args.VirtualKey(&mut key)?;
+            if key != VK_H.0 as u32 && key != VK_LEFT.0 as u32 { return Ok(()) }
+            let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+            args.PhysicalKeyStatus(&mut status)?;
+            let Some(action) = host_shortcut(key, GetKeyState(VK_CONTROL.0 as i32) < 0,
+                GetKeyState(VK_SHIFT.0 as i32) < 0, status.IsMenuKeyDown.as_bool() || GetKeyState(VK_MENU.0 as i32) < 0)
+            else { return Ok(()) };
+            args.SetHandled(true)?;
+            if status.IsKeyReleased.as_bool() || status.WasKeyDown.as_bool() { return Ok(()) }
+            // 先遮住独立宿主，不等待异步通知和主页面重排。
+            let active = TABS.with(|tabs| tabs.try_borrow().ok().and_then(|t| t.get(&id).cloned()));
+            if let Some(tab) = active.filter(|t| t.bounds.is_some()) {
+                let _ = ShowWindow(tab.host.0, SW_HIDE);
+                report(&out, id, action, "");
+            }
+            Ok(())
+        })), &mut 0)
+    }
+}
+
 fn initialize(window: &WebviewWindow, env: &ICoreWebView2Environment, id: u32, site: Value,
               c: &ICoreWebView2Controller) -> WinResult<()> {
     let url = format!("https://{}{}", site["host"].as_str().unwrap_or_default(),
@@ -170,6 +209,7 @@ fn initialize(window: &WebviewWindow, env: &ICoreWebView2Environment, id: u32, s
     unsafe {
         c.SetIsVisible(false)?;
         c.cast::<ICoreWebView2Controller4>()?.SetAllowExternalDrop(false)?;
+        listen_shortcuts(window, id, c)?;
         let page = c.CoreWebView2()?;
         let s = page.Settings()?;
         s.SetAreHostObjectsAllowed(false)?;
@@ -405,6 +445,18 @@ pub async fn platform_tab(window: WebviewWindow, id: u32, action: String, platfo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_reserved_chords_leave_the_site() {
+        assert_eq!(host_shortcut(0x48, true, true, false), Some("conceal"));
+        assert_eq!(host_shortcut(0x25, false, false, true), Some("return"));
+        for key in [0x48, 0x25, 0x41] {
+            for mask in 0..8 {
+                if (key, mask) == (0x48, 3) || (key, mask) == (0x25, 4) { continue }
+                assert_eq!(host_shortcut(key, mask & 1 != 0, mask & 2 != 0, mask & 4 != 0), None);
+            }
+        }
+    }
+
     #[test]
     fn background_tabs_trim_memory_and_restore_when_shown() {
         assert_eq!(memory_target(true, false), Some(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW));

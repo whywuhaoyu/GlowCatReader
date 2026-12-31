@@ -272,6 +272,11 @@
   .reader-basics:has(.reader-more-colors) {
     grid-template-areas:"scope size" "themes leading" "colors colors" "fonts light";
   }
+  .reader-compose {
+    grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+    align-items:center; column-gap:var(--option-columns);
+  }
+  .reader-compose .books-segments { width:min(100%,246px); justify-self:end; }
   .reader-option-scope { grid-area:scope; }
   .reader-option-scope .books-segments { grid-column:2; max-width:240px; justify-self:end; }
   .reader-scope-label { display:inline; }
@@ -318,6 +323,8 @@
   .reader-basics { grid-template-areas:"scope" "themes" "size" "leading" "light" "fonts"; }
   .reader-basics:has(.reader-more-colors) { grid-template-areas:"scope" "themes" "colors" "size" "leading" "light" "fonts"; }
   .reader-reset-actions { border-top:var(--option-divider); }
+  .reader-compose { display:block; }
+  .reader-compose .books-segments { width:100%; }
   .reader-more-colors .reader-preset-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
 }
 @media (prefers-reduced-motion:reduce) {

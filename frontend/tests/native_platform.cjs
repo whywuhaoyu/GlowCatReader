@@ -77,7 +77,16 @@ async function run() {
     const search=app.getByRole('combobox',{name:'搜索藏书'})
     await search.waitFor()
     assert(await search.evaluate(el=>el===document.activeElement))
-    await search.fill('雾港')
+    const ime=await app.context().newCDPSession(app)
+    try{
+      await ime.send('Input.imeSetComposition',{text:'wu',selectionStart:2,selectionEnd:2})
+      await search.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{
+        key:'Enter',keyCode:229,isComposing:true,cancelable:true,bubbles:true
+      })))
+      assert(await search.evaluate(el=>el===document.activeElement))
+      await ime.send('Input.insertText',{text:'雾港'})
+      assert.equal(await search.inputValue(),'雾港')
+    }finally{await ime.detach()}
     await app.locator('#found-books [role=option]').filter({hasText:'雾港来信'}).waitFor()
     await app.keyboard.press('Escape')
     await app.waitForFunction(()=>document.activeElement===document.querySelector('.folio-masthead .quick-search'))
@@ -116,10 +125,11 @@ async function run() {
   await checkPageEdge(app,{...night,shadow:true})
   await shadow.uncheck()
   await checkPageEdge(app,night)
-  record('关闭排版并从阅读页返回书房')
+  record('关闭排版并从阅读页返回最近')
   await click('收起排版')
   await app.mouse.move(480,5)
-  await click('返回书房')
+  await click('返回最近')
+  await app.locator('.ink-home .ink-lead').waitFor()
   await click('发现',app.locator('.folio-masthead'))
   const nav = app.getByRole('navigation',{name:'内容发现'})
   await click('发现小说',nav)
@@ -177,7 +187,7 @@ async function run() {
   }
   async function back() {
     record('返回本地界面后官网宿主不再遮挡')
-    await click('返回发现',strip)
+    await click('返回小说发现',strip)
     await pane.waitFor({state:'hidden'})
     await delay(300)
     await probe('shelf')

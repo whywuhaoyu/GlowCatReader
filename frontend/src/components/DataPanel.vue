@@ -104,18 +104,18 @@ defineExpose({busy})
     <div class="archive-tools">
       <div class="archive-current">
         <div>
-          <h3>当前书库</h3>
+          <h3 data-pref="library-location">当前书库</h3>
           <p class="archive-location" :title="root">{{root}}</p>
         </div>
-        <button v-if="desktop" class="link" :disabled="busy" @click="work('正在打开数据目录',()=>native('open_data'))"><FolderOpen aria-hidden="true"/>打开数据目录</button>
+        <button v-if="desktop" data-pref="open-library" class="link" :disabled="busy" @click="work('正在打开数据目录',()=>native('open_data'))"><FolderOpen aria-hidden="true"/>打开数据目录</button>
       </div>
       <div class="archive-create">
         <div>
           <p>保存书籍、作品、托管漫画和已下载的离线页面。平台登录状态和模型密钥不会导出。</p>
-          <label class="row"><input type="checkbox" v-model="linked" :disabled="busy">备份中也包含引用原位置的漫画</label>
-          <small>{{linked?'这次会一并复制漫画原件，备份可能更大。':'只记录这些漫画的位置，原件请另存。'}}</small>
+          <label class="row"><input type="checkbox" data-pref="linked-originals" v-model="linked" :disabled="busy">同时备份引用漫画的原文件</label>
+          <small>{{linked?'已勾选，将复制原件，备份可能较大。':'未勾选，只记录漫画路径，不含原文件。换机前请另存原件。'}}</small>
         </div>
-        <button class="primary" :disabled="busy" @click="work('正在创建备份',backup)"><Archive aria-hidden="true"/>创建备份</button>
+        <button data-pref="backup" class="primary" :disabled="busy" @click="work('正在创建备份',backup)"><Archive aria-hidden="true"/>创建备份</button>
       </div>
     </div>
     <p v-if="busy&&!preview" role="status">{{task}}，请保持窗口打开。</p>
@@ -133,8 +133,8 @@ defineExpose({busy})
           <button :disabled="busy" class="compact" aria-label="刷新备份" title="刷新备份" @click="work('正在读取备份记录',refresh)"><RefreshCw/></button>
         </div>
         <div class="row wrap">
-          <button :disabled="busy||(!desktop&&!path)" @click="inspect('restore')"><Upload aria-hidden="true"/>从文件恢复</button>
-          <button class="link" :disabled="busy||(!desktop&&!path)" @click="inspect('migration')"><Import aria-hidden="true"/>导入分拣包</button>
+          <button :disabled="busy||(!desktop&&!path)" data-pref="restore" @click="inspect('restore')"><Upload aria-hidden="true"/>从文件恢复</button>
+          <button class="link" :disabled="busy||(!desktop&&!path)" data-pref="migration" @click="inspect('migration')"><Import aria-hidden="true"/>导入分拣包</button>
         </div>
       </div>
       <input v-if="!desktop" v-model.trim="path" :disabled="busy" aria-label="备份或分拣包路径" placeholder="输入本机 ZIP 或分拣包的完整路径">

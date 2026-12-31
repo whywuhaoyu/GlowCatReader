@@ -20,14 +20,16 @@
 .first-light .dawn-trace::after{content:"";position:absolute;top:0;bottom:0;left:33%;width:34%;background:var(--ink)}
 .first-light p,.first-light #hint{max-width:40em;margin:0;letter-spacing:.06em;overflow-wrap:anywhere;color:var(--pencil)}
 .first-light #hint:not(:empty){margin-top:1em;color:var(--alert)}
-.first-light footer{display:flex;justify-content:center;gap:12px;margin-top:18px}
+.first-light footer{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:18px}
 .first-light button{font:inherit;cursor:pointer;border:1px solid var(--line);border-radius:4px;background:none;color:inherit;padding:7px 15px}
 .first-light button:first-child,.first-light button:hover{color:var(--paper);background:var(--ink)}
 .first-light button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
-:root:not([data-startup-state]) .first-light footer{display:none}
+:root:not([data-startup-state]) .first-light footer,
+:root:not([data-startup-state=error]) .first-light #retry{display:none}
 [data-startup-state=error] .first-light p{color:var(--alert)}
 [data-startup-state] .first-light .dawn-print{width:min(65vw,75vh,780px)}
 #app:not(:empty):not(:has(.opening-shelf))+.first-light{display:none}
+:root[data-night-start] .first-light{--paper:#112224;--ink:#f5e9ce;--pencil:#c1d0c6;--line:#d9bf8780;--scene:var(--evening);--alert:#ffbcaa;background-image:none}
 @media(prefers-color-scheme:dark){
   .first-light{--paper:#112224;--ink:#f5e9ce;--pencil:#c1d0c6;--line:#d9bf8780;--scene:var(--evening);--alert:#ffbcaa;background-image:none}
 }

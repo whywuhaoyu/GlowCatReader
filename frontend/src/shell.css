@@ -41,12 +41,17 @@ body:has(.book-reader.reader-day) :is(.book-note-preview,.app-tooltip) {
   --ui-accent:#285745;--ui-on-accent:#fff;--ui-hover:#e6e4d7;--chosen:#dce4d5;
   --ui-focus:var(--ui-accent);--folio-rust:#a04530;--folio-paper:#e5e6d6;--folio-scrim:#28251650;
 }
+/* 新文档在 Vue 接管主题前也会先绘制一次，沿用扉页的深色提示。 */
+:root[data-night-start]:not([data-theme]),
 :root[data-theme=dark], .book-reader.reader-night, .book-reader.reader-pdf:has(.pdf-night),
 body:has(.book-reader.reader-night,.reader-pdf .pdf-night) :is(.book-note-preview,.app-tooltip) {
   color-scheme:dark;--nav-bg:#1a201e;--ui-page:#191e1c;--ui-control:#1f2623;--ui-surface:#272f2b;
   --ui-ink:#e2e7e2;--ui-muted:#b1bdb6;--ui-line:#3a4540;--danger:#ffab99;
   --ui-accent:#9ccab6;--ui-on-accent:#172c25;--ui-hover:#2e3934;--chosen:#2b4138;
   --ui-focus:var(--ui-accent);--folio-rust:#efa78e;--folio-paper:#24362e;--folio-scrim:#060c0ab0;
+}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme]){color-scheme:dark;--ui-page:#191e1c}
 }
 html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding:0;overflow:hidden;color:var(--ui-ink);background:var(--ui-page);font:var(--desk-size)/1.55 var(--font-ui);font-synthesis:none}
 #app {display:flex;isolation:isolate}
@@ -76,12 +81,23 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 }
 .ui :is(input,select,textarea){width:100%;outline:none}
 .ui textarea{resize:vertical;line-height:1.8;min-height:5.8em;white-space:pre-wrap}
+.ui select:not(.app-select-native):enabled:hover{color:var(--ui-ink);background-color:var(--ui-hover)}
+.ui select:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
+.ui select option{color:var(--ui-ink);background:var(--ui-control)}
+.ui select option:disabled{color:var(--ui-muted)}
 .ui :is(input,select,textarea):focus {border-color:var(--ui-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--ui-accent) 15%,transparent)}
 .ui input:is([type=checkbox],[type=radio]){width:16px;height:16px;flex:none;accent-color:var(--ui-accent);margin:0}
+.ui input:is([type=range],[type=checkbox],[type=radio]):focus-visible{
+  outline:2px solid var(--ui-focus);outline-offset:2px;box-shadow:none
+}
 .ui label:has(>input:not([type=checkbox],[type=radio])),.ui label:has(>textarea),.ui label:has(>select){display:grid;gap:6px;min-width:0;color:var(--ui-ink);font-size:14px}
 .ui :is(button,a):not(:disabled):hover,button.ui:not(:disabled):hover {background:var(--ui-hover);color:var(--ui-ink);border-color:transparent}
 .ui :is(button,a):focus-visible,button.ui:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
-.ui :is(button,a):disabled,.ui button[disabled]{opacity:.46;cursor:default}
+/* 禁用时降低底色强调，不对文字和图标叠加半透明。 */
+.ui button:disabled{color:var(--ui-muted);cursor:not-allowed;box-shadow:none}
+button.primary:disabled,.ui button.primary:disabled{
+  background:var(--ui-surface);color:var(--ui-muted);border-color:var(--ui-line);border-style:dashed;
+}
 .ui .primary,.ui :is(a,button).primary {
   color:var(--ui-on-accent);background:var(--ui-accent);border:1px solid transparent;font-weight:600;
 }
@@ -142,7 +158,7 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
   .tools-page>:is(.shelf-space,.cm-space,.online-page),
   .writing-studio>.writing-top,.writing-studio .writing-review.is-open,
   .writing-studio .writing-library.is-open{animation:folio-enter var(--folio-tap)}
-  dialog[open]:is(.ui,.shelf-import,.folder-editor,.book-note-preview),.ui.toastline{animation:folio-appear var(--folio-move)}
+  dialog[open]:is(.ui,.shelf-import,.folder-editor,.book-note-preview):not(:where(.privacy-curtain)),.ui.toastline{animation:folio-appear var(--folio-move)}
   .writing-dialog-backdrop>.writing-dialog,.book-finish-dialog[open],.book-operation-popover,
   .books-modal-backdrop[open],.cm-space dialog[open]:not(.ui){animation:folio-enter var(--folio-tap)}
   .ui .primary svg{transition:translate var(--folio-tap)}
@@ -187,4 +203,53 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
 }
 .ink-window .ui .content-prefs .pref-twins label.tick{justify-content:flex-start}
 
+.reader-brief-feedback{flex:none;white-space:nowrap;font:500 13px/1.5 var(--font-ui);color:inherit}
 .quiet-label{flex:none;font:500 13px/1.5 var(--font-ui);color:inherit;letter-spacing:.07em;opacity:.87}
+
+.shelf-selection-frame{
+  pointer-events:none;position:fixed;z-index:88;border:1px solid var(--ui-accent);
+  background:color-mix(in srgb,var(--ui-accent) 13%,transparent)
+}
+
+/* 系统高对比度会移除底色与阴影。封面和色样是用户要辨认的内容，操作文字仍随系统。 */
+@media (forced-colors:active){
+  .theme-frame,.ink-book-cover:not(:has(.cover-hidden)),.sample-volume,.flat-jacket,.bound-volume,
+  :is(.ink-book-cover,.sample-volume,.flat-jacket,.bound-volume) svg:not(.cover-hidden),
+  :is(.ink-book-cover,.sample-volume,.flat-jacket,.bound-volume) foreignObject,
+  .sheet-swatches i,.study-inks i,.source-swatch,.reader-theme-swatch,.cr-papers i,
+  .binding-inks button[aria-label],.press-inks.cloth button,.cr-swatches button,.reader-color-dot{
+    forced-color-adjust:none
+  }
+  :root :is(button,[role=tab],[role=option],[role=menuitemcheckbox]):is(
+    [aria-pressed=true],[aria-selected=true],[aria-checked=true],[aria-current=true],[aria-current=page]
+  ){
+    outline:2px solid Highlight!important;
+    outline-offset:-3px!important
+  }
+  .desk-rail button[aria-current]::before{display:none}
+  .cm-grid[data-view=cover] .cm-card-info{background-color:Canvas}
+  /* 自绘开关依赖背景和阴影，回到系统复选框，保留原有标签点击范围。 */
+  :root input[type=checkbox]{appearance:auto!important;opacity:1}
+  :root input[type=checkbox]::before,:root input[type=checkbox]::after{content:none!important}
+  :root progress{forced-color-adjust:none}
+  :root progress::-webkit-progress-bar{background:GrayText!important}
+  :root progress::-webkit-progress-value{background:Highlight!important}
+  .book-reader input[type=range]::-webkit-slider-runnable-track{
+    forced-color-adjust:none;background:CanvasText!important
+  }
+  .book-reader input[type=range]::-webkit-slider-thumb{
+    forced-color-adjust:none;background:Highlight!important;border-color:Canvas!important
+  }
+  .book-reader input[type=range]:focus-visible{outline:2px solid Highlight!important;outline-offset:1px}
+  :root :is(button,[role=tab],[role=option],[role=menuitemcheckbox],a[href],summary):focus-visible{
+    outline:3px double ButtonText!important;
+    outline-offset:-4px!important
+  }
+  :root :is(button,[role=tab],[role=option],[role=menuitemcheckbox]):focus-visible:is(
+    [aria-pressed=true],[aria-selected=true],[aria-checked=true],[aria-current=true],[aria-current=page]
+  ){
+    outline-color:Highlight!important;
+    text-decoration:underline;
+    text-underline-offset:.14em
+  }
+}

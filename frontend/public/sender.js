@@ -10,12 +10,13 @@ if (invite) history.replaceState(null, '', location.pathname)
 function disconnected() {
   stopped = true
   credential = ''
-  choose.disabled = true
+  byId('picker').hidden = true
+  byId('tip').textContent = '重新开启接收后，请用手机再次扫码。'
   statusLine.textContent = '连接已断开'
   message.textContent = '请检查 Wi-Fi，或在电脑重新开启手机传书。'
   for (const item of queued) item.finish('未发送', true)
   queued = []
-  for (const item of retrying) item.finish('请重新连接后选择文件', true)
+  for (const item of retrying) item.finish('请先在电脑核对，未收到时重新连接发送。', true, false, true)
   retrying.clear()
 }
 
@@ -26,16 +27,25 @@ async function connect(secret) {
   try {
     const response = await fetch('/pair', {method:'POST', headers:{'X-Pair':secret}})
     const data = await response.json()
-    if (!response.ok || !data.key) throw new Error(data.message || '配对未完成。')
+    if (!response.ok || !data?.key) {
+      statusLine.textContent = '待配对'
+      message.textContent = data?.message || '配对未完成，请核对电脑上的配对码。'
+      pair.hidden = false
+      code.focus()
+      code.select()
+      return
+    }
     credential = data.key
     code.value = ''
     byId('picker').hidden = false
     statusLine.textContent = '已连接'
     follow()
-  } catch (error) {
+  } catch {
     statusLine.textContent = '待配对'
-    message.textContent = error instanceof TypeError ? '无法连接电脑，请检查网络和接收窗口。' : error.message
+    message.textContent = '无法连接电脑，请检查网络和接收窗口。'
     pair.hidden = false
+    code.focus()
+    code.select()
   }
 }
 
@@ -51,14 +61,13 @@ async function follow() {
     try {
       const result = await fetch('/check', {method:'POST', headers:{Authorization:'Bearer '+credential},signal:AbortSignal.timeout?.(8000)})
       if (result.status === 403 || result.status === 410) return disconnected()
-      if (result.ok) {
-        failures = 0
-        // 只恢复尚未接收的队列。已经发送但结果未知的文件由用户核对后决定是否重试。
-        if (wasWaiting && !stopped && (await result.json()).busy === false) {
-          waiting = false
-          statusLine.textContent = '已连接'
-          sendNext()
-        }
+      if (!result.ok) throw new Error('无法确认接收状态')
+      failures = 0
+      // 只恢复尚未接收的队列。已经发送但结果未知的文件由用户核对后决定是否重试。
+      if (wasWaiting && !stopped && (await result.json()).busy === false) {
+        waiting = false
+        statusLine.textContent = '已连接'
+        sendNext()
       }
     } catch {
       if (++failures >= 2) return disconnected()
@@ -77,9 +86,11 @@ function addFile(file, comic) {
   article.querySelector('span').textContent = file.name
   state.textContent = '等待发送'
   meta.textContent = (file.size >= 1048576 ? (file.size/1048576).toFixed(1)+' MB' : Math.ceil(file.size/1024)+' KB') + (comic?' · 漫画':' · 书架')
-  const item = {file, comic, action, progress, state, finish(text, failed, retry=false) {
+  const item = {file, comic, action, progress, state, finish(text, failed, retry=false, uncertain=false) {
     progress.hidden = true
-    state.textContent = failed ? '未入架' : '✓ '+text
+    const duplicate = !failed && text === '已在书架，未重复添加'
+    state.textContent = uncertain ? '待核对' : failed ? '未入架' : duplicate ? '已在书架' : '✓ '+text
+    if (duplicate) meta.textContent += ' · 已跳过'
     state.classList.toggle('bad', failed)
     if (failed) meta.textContent = text
     action.hidden = stopped || !retry
@@ -147,7 +158,9 @@ function sendNext() {
       return
     }
     const failed = request.status !== 200
-    item.finish(request.response?.message || '请核对电脑上的接收结果',failed,request.status >= 500)
+    // 507 是电脑接收文件前的容量检查，释放磁盘空间后可以直接重试。
+    const uncertain = (request.status >= 500 && request.status !== 507) || (!failed && !request.response?.message)
+    item.finish(request.response?.message || '请核对电脑上的接收结果',failed || uncertain,request.status >= 500,uncertain)
     if (request.status === 403 || request.status === 410) disconnected()
   }
   request.onabort = () => {
@@ -155,7 +168,7 @@ function sendNext() {
     if (!stopped) waitForComputer()
   }
   request.onerror = request.ontimeout = () => {
-    item.finish('传输中断，请先核对电脑上的接收结果',true,true)
+    item.finish('传输中断。先在电脑上核对，未收到时再重试。',true,true,true)
     if (!stopped) waitForComputer()
   }
   request.onloadend = () => {active = false;sendNext()}

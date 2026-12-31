@@ -31,7 +31,7 @@ export type Study=ReturnType<typeof roomDetails>&{
 }
 // 共享的只是陈列和材质。当前书、排序、书架名称、平面视图和手动摆放仍各自保存。
 function roomLook({selected,sort,physical,poses,remember,name,...look}:Study){return {...look,palette:look.palette}}
-type StudySettings={novel:Study;comic:Study;extend?:boolean;last:Family;shared:ReturnType<typeof roomLook>|null}
+export type StudySettings={novel:Study;comic:Study;extend?:boolean;last:Family;shared:ReturnType<typeof roomLook>|null}
 export const roomStyles:readonly Direction[]=['A','B','A','A','A','A','A']
 export const roomIdeas=['双排封面','书柜与题录','向光双层','月下展台','格架与函套','阶梯展台','木箱与平铺']
 export function roomMatch(room:number){
@@ -42,15 +42,12 @@ const defaults=():Study=>({...roomDetails(),poses:false,style:'A',room:0,physica
   decorate:true,trace:true,remember:true,selected:'',sort:'',name:''})
 const initial=():StudySettings=>({novel:defaults(),comic:defaults(),last:'novel',shared:roomLook(defaults())})
 export const study=ref(initial())
-export function studyFor(family:Family):Study{
-  const source=study.value[family]
-  return study.value.shared?{...source,...study.value.shared}:source
+export function studyFor(family:Family,state:StudySettings=study.value):Study{
+  const source=state[family]
+  return state.shared?{...source,...state.shared}:source
 }
-export function shareStudy(link:boolean,family:Family){
-  const state=study.value
-  state.last=family
-  state.shared=link?roomLook(state[family]):null
-  persist()
+export function shareStudy(state:StudySettings,link:boolean,family:Family):StudySettings{
+  return {...state,last:family,shared:link?roomLook(state[family]):null}
 }
 export const studyImmersive=ref(false)
 export const studyIssue=ref('')
@@ -109,35 +106,49 @@ export function hydrateStudy(fresh:boolean){
     }
   }catch{studyIssue.value='书房设置无法读取，已保留原记录，本次调整仅在当前窗口生效。'}
 }
-function persist(){
-  if(studyIssue.value){preferenceWarning.value=studyIssue.value;return}
-  try{saveLibraryPreference(key,{...study.value,shared:study.value.shared&&{...study.value.shared},novel:{...study.value.novel},comic:{...study.value.comic}})}
-  catch{preferenceWarning.value='书房选择没有保存，请检查本机可用空间。'}
+function persist(state=study.value){
+  if(studyIssue.value){preferenceWarning.value=studyIssue.value;return false}
+  try{
+    saveLibraryPreference(key,{...state,shared:state.shared&&{...state.shared},novel:{...state.novel},comic:{...state.comic}})
+    return true
+  }catch{preferenceWarning.value='书房选择没有保存，请检查本机可用空间。';return false}
 }
-export function updateStudy(family:Family,patch:Partial<Study>,choose=false){
-  const state=study.value,prior=studyFor(family)
+// 组合预览和快捷切换遵循相同的互斥规则。手动姿态、书名和选书始终归各自书架。
+export function reviseStudy(state:StudySettings,family:Family,patch:Partial<Study>,choose=false):StudySettings{
+  const prior=studyFor(family,state)
+  const result={...state}
   if(choose){
-    state.last=family
-    // 第一次选书房默认联动。手动选择过软件主题后，只在明确挑选整窗配色时重新联动。
-    if((patch.room!==undefined&&state.extend===undefined)||(patch.room===undefined&&'palette' in patch))state.extend=true
-  }else if(Object.keys(patch).every(k=>prior[k as keyof Study]===patch[k as keyof Study]))return
-  // 主书展台有自己的固定陈列，切换时同步更新两个选择器和视图菜单。
+    result.last=family
+    if((patch.room!==undefined&&state.extend===undefined)||(patch.room===undefined&&'palette' in patch))result.extend=true
+  }
   if(patch.style==='C')patch={...patch,layout:'auto'}
   else if(prior.style==='C'&&patch.layout&&patch.layout!=='auto'&&!patch.style)patch={...patch,style:'A'}
-  const arrange=patch.room!==undefined||patch.layout!==undefined
-  const next={...prior,...(arrange?{poses:false}:{}),...patch}
+  const next={...prior,...patch}
+  // 主动换陈列才让出当前书架的手动姿态。换房与另一侧的共享选择不能停用摆放。
+  if(patch.poses===undefined&&patch.room===undefined&&(patch.layout!==undefined||patch.style==='C'))next.poses=false
   if(state.shared){
     const {physical,selected,sort,remember,poses,name}=next
-    state[family]={...state[family],physical,selected,sort,remember,poses,name}
-    if(Object.keys(patch).some(k=>Object.hasOwn(state.shared!,k)||k==='palette'))state.shared=roomLook(next)
-    if(arrange)state[family==='novel'?'comic':'novel'].poses=false
-  }else state[family]=next
-  if(!next.physical)studyImmersive.value=false
-  persist()
+    result[family]={...state[family],physical,selected,sort,remember,poses,name}
+    result.shared=roomLook(next)
+  }else result[family]=next
+  return result
+}
+export function commitStudy(next:StudySettings){
+  if(!persist(next))return false
+  study.value=next
+  return true
+}
+export function updateStudy(family:Family,patch:Partial<Study>,choose=false){
+  const prior=studyFor(family)
+  if(!choose&&Object.keys(patch).every(k=>prior[k as keyof Study]===patch[k as keyof Study]))return true
+  const next=reviseStudy(study.value,family,patch,choose)
+  if(!next[family].physical)studyImmersive.value=false
+  // 无法写入时仍保留当前窗口的浏览能力，并沿用偏好同步的错误提示。
+  study.value=next
+  return persist(next)
 }
 export function extendStudy(value:boolean,family:Family=study.value.last){
-  study.value.last=family
-  study.value.extend=value
+  study.value={...study.value,last:family,extend:value}
   persist()
 }
 export function useStudyPalette(tab:Ref<string>,reading:Ref<boolean>){
@@ -171,12 +182,50 @@ export function startTrail(filter:Trail['filter'],top=0):Trail{
 }
 
 /** 仅保存稳定 ID。搜索和临时筛选中的光标不改动未筛选时的位置。 */
-export function useRoomWorkspace(family:Family,available:Ref<boolean>,narrowed:Ref<boolean>,
+export function useRoomWorkspace(family:Family,available:Ref<boolean>,selecting:Ref<boolean>,narrowed:Ref<boolean>,
     items:Ref<readonly {id:string}[]>,gallery:Ref<HTMLElement|undefined>,mount?:(id:string)=>Promise<void>,trail?:Ref<Trail|undefined>){
   const current=computed(()=>study.value[family])
   const physical=computed(()=>available.value&&(current.value.physical||!!trail?.value))
-  const selected=ref(current.value.selected),roomPane=ref<{preview:()=>void;focusBook:()=>void}>()
-  const studyBar=ref<{focus:()=>void}>()
+  const selected=ref(current.value.selected),roomPane=ref<{preview:()=>void;focusBook:()=>void;batchBar?:HTMLElement}>()
+  const organizeButton=ref<HTMLButtonElement>()
+  const studyBar=ref<{focus:()=>void;finishBrowse:()=>void;organizeButton?:HTMLButtonElement;folderButton?:HTMLButtonElement;moreTrigger?:HTMLButtonElement;importButton?:HTMLButtonElement}>()
+  // 方向键可继续逐册移动。按 Tab 从当前作品进入批量操作，Shift+Tab 回到同一册。
+  let returnTo:WeakRef<HTMLElement>|undefined
+  function batchTab(e:KeyboardEvent){
+    const el=e.target,pane=gallery.value
+    if(e.key!=='Tab'||e.altKey||e.metaKey||e.ctrlKey||!pane||!(el instanceof HTMLElement))return false
+    const first=pane.closest('.books-space')?.querySelector<HTMLButtonElement>('.shelf-batch button:enabled')
+    if(!first)return false
+    let target:HTMLElement|undefined
+    if(e.shiftKey&&el===first){
+      const origin=returnTo?.deref()
+      if(origin&&pane.contains(origin)&&!origin.matches(':disabled'))target=origin
+      returnTo=undefined
+    }else if(!e.shiftKey&&pane.contains(el)&&el.matches('.books-cover,.books-card-select input,.cm-cover,tr[data-book]')){
+      returnTo=new WeakRef(el)
+      target=first
+    }
+    if(!target)return false
+    target.focus({preventScroll:true})
+    if(document.activeElement!==target)return false
+    e.preventDefault()
+    return true
+  }
+  // 收起批量操作时只接住随之消失的焦点，避免把用户从输入框拉走。
+  watch(selecting,async active=>{
+    if(!active)returnTo=undefined
+    const source=document.activeElement
+    if(!source||!(source===organizeButton.value||source===studyBar.value?.organizeButton||source.closest('.shelf-batch')))return
+    await nextTick()
+    if(document.activeElement!==document.body||document.querySelector('dialog[open],:popover-open'))return
+    if(!active&&physical.value&&roomPane.value&&items.value.length){
+      roomPane.value.focusBook()
+      return
+    }
+    const target=studyBar.value?.organizeButton||organizeButton.value
+    const button=target?.disabled?studyBar.value?.folderButton:target
+    button?.focus({preventScroll:true})
+  })
   const has=(id:string)=>id&&items.value.some(b=>b.id===id)
   function choose(id:string){
     if(!has(id)||!available.value||trail?.value)return
@@ -197,7 +246,17 @@ export function useRoomWorkspace(family:Family,available:Ref<boolean>,narrowed:R
     if(!now&&old&&enabled){
       await nextTick()
       if(physical.value)roomPane.value?.focusBook()
-      else if(gallery.value){gallery.value.scrollTop=old.top;gallery.value.querySelector<HTMLElement>('[data-book],[data-comic]')?.focus({preventScroll:true})}
+      else if(gallery.value){
+        const list=gallery.value,container=list.closest<HTMLElement>('.cm-main')??list
+        container.scrollTop=old.top
+        await nextTick()
+        const id=layoutAnchor(list)||items.value[0]?.id
+        if(id){
+          const row=await reveal(id)
+          const control=row?.matches('tr')?row:row?.querySelector<HTMLElement>('.books-cover,.cm-cover')
+          control?.focus({preventScroll:true})
+        }
+      }
     }
   })
   watch(()=>current.value.physical,async enabled=>{
@@ -223,5 +282,5 @@ export function useRoomWorkspace(family:Family,available:Ref<boolean>,narrowed:R
     if(!limited&&current.value.selected)selected.value=current.value.selected
   })
   onBeforeUnmount(()=>{studyImmersive.value=false})
-  return {physical,selected,choose,roomPane,studyBar,reveal}
+  return {physical,selected,choose,roomPane,studyBar,organizeButton,batchTab,reveal}
 }

@@ -1,8 +1,8 @@
-/** 装帧只记系列、套色与单书选择。书名、封面图片和原书均沿用书库自己的记录。 */
+/** 按书库保存分类型默认方案与单本选择。图片和原书始终沿用书库自己的记录。 */
 import {shallowRef} from 'vue'
 import type {Comic} from './comic_pages'
 import type {Book} from './book_types'
-import type {VisibleWork} from './privacy'
+import {canShow,coverMode,workRating,type Family,type VisibleWork} from './privacy'
 import {seriesFor} from './catalogue'
 import {flushPreferences,saveLibraryPreference} from './preferences_sync'
 
@@ -10,7 +10,7 @@ export type CoverBook = VisibleWork & Pick<Book,'title'|'author'|'source_name'|'
   Partial<Pick<Book,'id'|'sha256'|'cover_sha256'>> & {
     format: Book['format']|'漫画'|'手稿'
     tags?:string | string[]
-    category?:string
+    category?:string;removed?:boolean;trashed?:number
   }
 
 export const seriesNames = {
@@ -84,14 +84,28 @@ export type CoverChoice = {
 export type CoverTemplate={name:string;choice:CoverChoice}
 export type WorkshopBook=CoverBook&{id:string;cover_previous?:boolean;has_custom?:boolean;has_cover_page?:boolean;
   cover_source?:'page'|'original'|'custom';cover_revision?:string}
-type CoverDesign = {favorites:Series[];books:Record<string,CoverChoice>;templates?:CoverTemplate[];
+type Defaults=Partial<Record<Family,CoverChoice[]>>
+type CoverDesign = {favorites:Series[];defaults?:Defaults;defaultUndo?:Defaults;books:Record<string,CoverChoice>;templates?:CoverTemplate[];
   recent?:CoverChoice[];previous?:Record<string,CoverChoice|null>;batchIds?:string[]}
 const key='inkdesk.cover.design'
 const defaultDesign=():CoverDesign=>({favorites:[],books:{}})
 export const coverDesign=shallowRef<CoverDesign>(defaultDesign())
+// 本机写入后等待书库同步时，工坊仍需用提交前的装帧计算保护范围和对比图。
+let pendingDesign:CoverDesign|undefined
+function publishDesign(){
+  if(!pendingDesign)return
+  const saved=pendingDesign
+  pendingDesign=undefined
+  coverDesign.value=saved
+}
 export const coverProblem=shallowRef('')
+// 仅在当前书库会话中暂存设置草稿，不含作品、图片或题字。
+export const coverDrafts:Partial<Record<Family,{pool:CoverChoice[];active:CoverChoice;multiple:boolean;restore:boolean}>>={}
 
 export function hydrateCoverDesign(){
+  pendingDesign=undefined
+  delete coverDrafts.novel
+  delete coverDrafts.comic
   coverProblem.value=''
   coverDesign.value=defaultDesign()
   try{
@@ -100,6 +114,7 @@ export function hydrateCoverDesign(){
     const item=JSON.parse(raw)
     if(!Array.isArray(item?.favorites)||!item.favorites.every((series:unknown)=>allSeries.includes(series as Series))||
       !item.books||typeof item.books!=='object'||Array.isArray(item.books)||!Object.values(item.books).every(validChoice)||
+      !validDefaults(item.defaults)||!validDefaults(item.defaultUndo)||
       item.templates!==undefined&&!validTemplates(item.templates)||
       item.previous!==undefined&&(!item.previous||typeof item.previous!=='object'||Array.isArray(item.previous)||
         !Object.values(item.previous).every(c=>c===null||validChoice(c)))||
@@ -128,6 +143,11 @@ export function validChoice(value:unknown):value is CoverChoice{
     [c.paper,c.ink].every(color=>color===undefined||typeof color==='string'&&/^#[a-f0-9]{6}$/i.test(color))&&
     (c.insteadOf===undefined||typeof c.insteadOf==='string'&&/^(?:[0-9a-f]{64}|comic:(?:original|[\da-f-]{36}))$/.test(c.insteadOf))
 }
+function validDefaults(value:unknown){
+  return value===undefined||!!value&&typeof value==='object'&&!Array.isArray(value)&&
+    Object.entries(value).every(([family,list])=>(family==='novel'||family==='comic')&&Array.isArray(list)&&
+      list.every(c=>validChoice(c)&&(c.series||c.edition)&&Object.keys(c).length===Object.keys(styleOnly(c)).length))
+}
 function validTemplates(list:unknown):list is CoverTemplate[]{
   return Array.isArray(list)&&list.length<=60&&list.every(row=>typeof row?.name==='string'&&row.name.trim()&&
     row.name.length<=36&&validChoice(row.choice))&&new Set(list.map(t=>t.name)).size===list.length
@@ -139,8 +159,11 @@ export function coverKey(book:CoverBook){
 }
 export function asComicCover(comic:Comic,available=true):WorkshopBook{
   const revision=comic.cover_revision||'original'
-  return {...comic,format:'漫画',cover_url:available?'/api/comics/cover/'+encodeURIComponent(comic.id)+'?v='+encodeURIComponent(revision+'-'+comic.updated_at):null,
-    cover_sha256:'comic:'+revision}
+  // 暂时不能取图与确实没有封面分开判断。离线、链接失效和加载失败都不改变原图身份。
+  const noPage=comic.count===0&&!comic.downloads&&!comic.archived_downloads&&!comic.has_custom&&
+    !comic.has_cover_page&&(!comic.cover_source||comic.cover_source==='original')
+  return {...comic,format:'漫画',cover_url:available&&!noPage?'/api/comics/cover/'+encodeURIComponent(comic.id)+'?v='+encodeURIComponent(revision+'-'+comic.updated_at):null,
+    cover_sha256:noPage?null:'comic:'+revision}
 }
 export function styleOnly(input:CoverChoice):CoverChoice{
   const {locked,insteadOf,volume,imprint,memo,belt,spine,photo,focusX,focusY,zoom,exposure,...style}=input
@@ -152,17 +175,49 @@ export function hasDesign(book:CoverBook){
 export function savedChoice(book:CoverBook):CoverChoice{
   return hasDesign(book)?coverDesign.value.books[coverKey(book)]:{}
 }
+/** 一处判定负责影响说明、保存前复核和实际渲染。受保护作品连计数也不进入预览。 */
+export function defaultScope(book:CoverBook){
+  const family=book.format==='漫画'?'comic':'novel'
+  if(book.removed||book.trashed||book.format==='手稿'||!canShow(book,family,'recent')||
+    !canShow(book,family,'library')||workRating(book,family)==='adult'||coverMode(book,family)!=='show')return 'private'
+  if(savedChoice(book).locked)return 'locked'
+  if(hasDesign(book))return 'personal'
+  if(book.format==='web'||book.source_id&&family==='novel')return 'online'
+  if(book.cover_url||book.cover_sha256)return 'picture'
+  return 'eligible'
+}
+export function defaultChoices(family:Family):CoverChoice[]{
+  return coverDesign.value.defaults?.[family]??coverDesign.value.favorites.map(series=>({series}))
+}
+export function defaultFor(book:CoverBook,pool:CoverChoice[]):CoverChoice{
+  // 沿用旧版混选的系列种子，旧书、相邻卷和旧 favorites 迁入后保持原有分配。
+  if(!pool.length)return {series:bindingFor(book,{},[]).series}
+  return pool.length===1?pool[0]:pool[seriesSeedFor(book)%pool.length]
+}
+export function effectiveChoice(book:CoverBook):CoverChoice{
+  if(hasDesign(book))return savedChoice(book)
+  const pool=coverDesign.value.defaults?.[book.format==='漫画'?'comic':'novel']
+  return pool&&defaultScope(book)==='eligible'?defaultFor(book,pool):{}
+}
 export function usePicture(book:CoverBook,choice:CoverChoice){
   return !!book.cover_url&&(!book.cover_sha256||choice.insteadOf!==book.cover_sha256)
 }
 export function changedCover(book:CoverBook){
   return !!book.cover_sha256&&!!savedChoice(book).insteadOf&&savedChoice(book).insteadOf!==book.cover_sha256
 }
-type Change={favorites:Series[]}|{templates:CoverTemplate[]}|{items:WorkshopBook[];choice?:(book:WorkshopBook)=>CoverChoice;undo?:boolean;batch?:boolean;image?:boolean}
+type Change={family:Family;defaults:CoverChoice[]}|{templates:CoverTemplate[]}|{items:WorkshopBook[];choice?:(book:WorkshopBook)=>CoverChoice;undo?:boolean;batch?:boolean;image?:boolean}
 export async function commitCovers(change:Change){
   if(coverProblem.value)throw new Error(coverProblem.value)
+  // 连续写入要承接上一笔已经落到本机的结果。
+  publishDesign()
   const next={...coverDesign.value}
-  if('favorites' in change)next.favorites=[...new Set(change.favorites)]
+  if('defaults' in change){
+    const family=change.family,defaults:CoverChoice[]=JSON.parse(JSON.stringify(change.defaults))
+    if(!validDefaults({[family]:defaults}))throw Error('默认装帧中含有无效版式或单本专属内容，请重新选择。')
+    // 不改写旧 favorites。另一种作品、旧版单本只调套色的选款以及图片故障回退仍使用旧规则。
+    next.defaultUndo={...next.defaultUndo,[family]:defaultChoices(family)}
+    next.defaults={...next.defaults,[family]:defaults}
+  }
   else if('templates' in change){
     if(!validTemplates(change.templates))throw Error('模板名称重复、样式无效或超过了 60 个模板。')
     next.templates=change.templates
@@ -197,9 +252,13 @@ export async function commitCovers(change:Change){
   }
   try{saveLibraryPreference(key,next)}
   catch{throw new Error('没有保存装帧。请检查本机空间，或减少本次选择的作品数量。')}
-  coverDesign.value=next
+  pendingDesign=next
   try{await flushPreferences();return true}
   catch{return false}
+  finally{
+    // 同步失败也保留本机结果。切库或已有下一笔写入时，不用迟到的结果覆盖它。
+    if(pendingDesign===next)publishDesign()
+  }
 }
 
 /** 原图有可能与先前被装帧遮住的图片相同。手工选图成功后，也要保护它免受旧批次撤销影响。 */
@@ -273,20 +332,29 @@ function topicSeries(book:CoverBook,title:string):Series[]{
   return ordinary
 }
 // 本地 TXT 常以“站点@《书名》（范围）精校版 作者：…”命名。封面和陈列大标题使用题名，原始记录仍用于检索、题录和选款。
+const namedText=/^(?:(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+(?:\/[^\s@＠《]*)?[@＠\s]+\s*)?《([^《》]+)》\s*(?:[（(]\s*(?:第\s*)?\d+\s*[-_—至~～]\s*\d+\s*章?\s*[）)]\s*)?(?:(?:精校|校对|完结|全本)版?\s*)?(?:作者\s*[:：]\s*(.+))?$/iu
 export function printedTitle(book:CoverBook,fallback=book.title){
   if(book.format!=='txt')return fallback
   const label=book.title.trim()
-  const title=label.match(/^(?:[\w-]+(?:\.[\w-]+)+[@＠]\s*)?《([^《》]+)》\s*(?:[（(]\s*\d+\s*[-_—至~～]\s*\d+\s*[）)]\s*)?(?:(?:精校|校对|完结|全本)版?\s*)?(?:作者\s*[:：].+)?$/u)
-  return title?.[1].trim()||label
+  return label.match(namedText)?.[1].trim()||label
+}
+export function printedAuthor(book:CoverBook){
+  const credit=book.author?.trim()
+  if(credit&&!/^(?:作者未详|作者未知|未知作者)$/u.test(credit))return credit
+  return book.format==='txt'?book.title.trim().match(namedText)?.[2]?.trim()||'':''
 }
 
-export function bindingFor(book:CoverBook,choice:CoverChoice=savedChoice(book),mix=coverDesign.value.favorites){
-  const title=book.title.trim().replace(/^《(.+)》$/u,'$1')
-  const family=seriesFor(book)
+function seriesSeedFor(book:CoverBook,family=seriesFor(book)){
   const imprint=[book.author?.trim(),book.format,book.source_name||book.source_id].filter(Boolean).join('|')
   const edition=book.format==='web'||book.format==='漫画'?'':book.sha256||''
+  return coverSeed(family.numbered?'':edition,coverSeed(imprint,coverSeed(family.name)))
+}
+export function bindingFor(book:CoverBook,choice:CoverChoice=effectiveChoice(book),mix:Series[]=coverDesign.value.favorites){
+  const title=book.title.trim().replace(/^《(.+)》$/u,'$1')
+  const family=seriesFor(book)
+  const edition=book.format==='web'||book.format==='漫画'?'':book.sha256||''
   // 丛书按题名和署名选款，单册再按版本选款。同一套内的卷号依次轮换套色。
-  const seriesSeed=coverSeed(family.numbered?'':edition,coverSeed(imprint,coverSeed(family.name)))
+  const seriesSeed=seriesSeedFor(book,family)
   const variant=choice.variant||0
   const original=coverSeed([title,edition,0].join('|'),seriesSeed)
   const seed=variant?coverSeed([title,edition,variant].join('|'),seriesSeed):original

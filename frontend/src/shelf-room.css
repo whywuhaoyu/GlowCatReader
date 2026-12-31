@@ -1,9 +1,9 @@
 /* 七个空间共用书体尺寸与交互。进深、纹理方向和光照各用房间自身的规则。 */
 .ink-window .study-room{container:studio / inline-size;display:grid;min-width:0;min-height:0;flex:1;position:relative;
  grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;overflow:hidden;background:var(--ui-page);color:var(--ui-ink)}
-.ink-window .study-room button{font:inherit;border:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+.ink-window .study-room button:not(:where(.room-batch-dock *)){font:inherit;border:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;
   padding:6px 9px;min-width:0;min-height:0;line-height:1.45;background:transparent;border-radius:4px;color:inherit;cursor:pointer}
-.ink-window .study-room button:disabled{cursor:default}
+.ink-window .study-room button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .ink-window .study-room button:enabled:hover{color:var(--ui-accent);background:var(--ui-hover)}
 .ink-window .study-room button.room-read{background:var(--ui-accent);color:var(--ui-on-accent);padding:7px 16px;font-weight:600;white-space:nowrap}
 .ink-window .study-room button.room-read:enabled:hover{background:var(--ui-accent);color:var(--ui-on-accent);filter:brightness(1.08)}
@@ -198,13 +198,21 @@
 .room-scene.lay6 :is(.bin-volume,.laid-volume) :is(.bf,.edge),.room-scene .resting-volume :is(.bf,.edge){pointer-events:auto}
 .room-scene.lay6 :is(.bin-volume,.laid-volume) :is(.bf,.edge)>*{pointer-events:none}
 .room-scene .selection-tab{
- --tab:clamp(14px,1.52cqw,21px);position:absolute;left:50%;top:-9px;transform:translateX(-50%);z-index:50;
- width:var(--tab);height:calc(var(--tab)*1.32);pointer-events:none;filter:drop-shadow(1px 2px 2px #1b070877)
+ --tab:clamp(10px,1.2cqw,15px);position:absolute;left:50%;top:-7px;transform:translateX(-50%);z-index:50;
+ width:var(--tab);height:calc(var(--tab)*1.6);pointer-events:none;filter:drop-shadow(1px 2px 2px #1b070857)
 }
-.selection-tab:before,.selection-tab:after{content:"";position:absolute}
+/* 当前书用织带定位，勾选只出现在整理模式。 */
+.selection-tab:before{content:"";position:absolute}
 .selection-tab:before{inset:0;background:linear-gradient(90deg,#64211e,#bb4d3b 18%,#983324 72%,#661f15);border-top:2px solid #f6d3a2;clip-path:polygon(0 0,100% 0,100% 100%,50% 79%,0 100%)}
-.selection-tab:after{top:26%;left:25%;width:50%;height:25%;border:solid #fff6d6;border-width:0 0 2px 2px;transform:rotate(-45deg)}
 .room-book.stacked .selection-tab{left:82%}
+.room-scene .upright-spine .selection-tab{top:calc(4px - var(--tab)*1.6);transition:translate .16s ease-out}
+.room-scene .upright-spine:is(:hover,:focus-visible) .selection-tab{translate:0 -7px}
+.room-scene .upright-spine .room-check{margin-top:-10px}
+/* 键盘沿书脊逐册移动时，让书底和焦点框贴合层板，深浅木纹上都能看清边界。 */
+.ink-window .study-room .room-scene button.room-book.upright-spine:not([role=checkbox]):focus-visible{
+  outline-offset:1px;box-shadow:0 0 0 4px var(--ui-page)
+}
+.study-room .room-scene .room-book.upright-spine:focus-visible :is(.bound-volume,.selection-tab){translate:none}
 .room-scene.lay6 :is(.laid-volume,.bin-volume) .selection-tab{
  left:calc(50% + var(--tab-x));top:calc(50% + var(--tab-y) - var(--tab)*.87)
 }
@@ -216,7 +224,7 @@
 .room-scene.space1.lay1[data-wood=auto] .plank{background-position:0,center 28%}
 .room-scene.space1.lay1[data-wood=auto] .plank ~ .plank{background-position:0,center 85%}
 .room-scene.space1.lay1:before{background:linear-gradient(90deg,#29140644,#341d1233),var(--wood)}
-.room-scene.lay1.dense:after{background:linear-gradient(109deg,#ffce9317,transparent 40%,#19090238),repeating-linear-gradient(180deg,#100803ca 0,#28160974 12%,#2d180e44 27%,#100803bc 32%),repeating-linear-gradient(90deg,#0005 0 1px,#fff1 2px,transparent 3px 164px)}
+.room-scene.lay1:where(:has(>.plank ~ .plank ~ .plank)):after{background:linear-gradient(109deg,#ffce9317,transparent 40%,#19090238),repeating-linear-gradient(180deg,#100803ca 0,#28160974 12%,#2d180e44 27%,#100803bc 32%),repeating-linear-gradient(90deg,#0005 0 1px,#fff1 2px,transparent 3px 164px)}
 .room-scene.space3:not(.lay3){background:#122438}
 .room-scene.space3:not(.lay3)::after{background:linear-gradient(#0a162a18,#0a162a55)}
 .room-scene.space3:not(.lay3) .plank{background:linear-gradient(#234057cc,#0e152ae6),var(--wood)}
@@ -240,7 +248,8 @@
 .room-scene.lay1 .room-book.resting-volume:after{bottom:calc(-1.6 * var(--shadow));height:calc(2 * var(--shadow));transform:rotate(1deg)}
 .room-scene.lay1 .resting-volume .edge.bottom{background:repeating-linear-gradient(#f3e5c8,#d7c3a1 1px,#f7f0dc 2.5px);filter:brightness(.83)}
 .room-scene.lay1 .resting-volume .bf.front:after{background:linear-gradient(175deg,#140b0361,transparent 48%,#fff0c02b);box-shadow:inset 0 1px 3px #ffeece80}
-.room-scene.lay1 .room-book.here:not(.resting-volume){perspective:1380px}
+/* 正对读者的书脊不再对当前一册额外施加透视，避免文字被整层缩放。 */
+.room-scene.lay1 .room-book.here:not(.resting-volume,.upright-spine){perspective:1380px}
 .room-scene.lay1 .room-book.here .front{box-shadow:10px 8px 16px #120a065e,1px 5px 5px #08040166}
 .room-scene.lay1 .room-book .front:after{background-image:linear-gradient(90deg,#0d080946,#fff1 4%,transparent 9%,transparent 96%,#10090c2e),linear-gradient(108deg,#f6dbab08,transparent 65%,#26180e13);box-shadow:inset 0 0 27px #190e0d29,inset 0 1px #fffae5b0,inset 0 -2px 3px #0e06063d}
 .room-scene.lay1 .room-book:not(.here) .front{filter:saturate(.9) brightness(.96)}
@@ -254,7 +263,7 @@
 .room-scene.lay1 .plank:before{height:2.4cqh;background:linear-gradient(#080405c7,#10080275 37%,#cf91591f),var(--wood)}
 .room-scene.lay1 .plank:after{inset:0;clip-path:polygon(1.8% 58%,98.2% 58%,100% 100%,0 100%);box-shadow:inset 0 -5px 6px #1609048a;background:#2913055c}
 .room-scene.lay1:after{box-shadow:inset 12px 16px 44px 27px #100804d6,inset -9px -15px 42px 20px #140b05bc}
-.room-scene.lay1.space1:not(:has(.plank ~ .plank,.walnut-case)):after{
+.room-scene.lay1:not(.space2,.space3):has(>.plank):not(:has(.plank ~ .plank)):after{
   background:linear-gradient(111deg,#ffce9315,transparent 48%,#1c0e063b),
     linear-gradient(#130702db,#190d0670 27%,#25130d52 52%,#160a07ab 83%,#0d0604eb 87%,#28150b92),
     repeating-linear-gradient(90deg,#0005 0 1px,#fff1 2px,transparent 3px 142px)
@@ -434,7 +443,8 @@
     display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;white-space:normal;overflow:hidden;overflow-wrap:anywhere}
   .room-record.aside .room-location{display:flex;align-items:baseline;gap:12px;font-size:var(--desk-small)}
   .room-record.aside .room-location .room-amount{max-width:44%}
-  .room-record.aside .room-location .room-chapter{color:var(--ui-ink)}
+  .room-record.aside .room-byline{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .room-record.aside .room-location .room-chapter{flex:1;min-width:0;color:var(--ui-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .room-record.aside .room-progress{height:2px}
   .room-record.aside .room-desc{display:-webkit-box;flex:none;-webkit-line-clamp:7;-webkit-box-orient:vertical;line-height:1.8;
     font-family:var(--ink-serif);font-size:var(--desk-book);overflow:hidden;margin:4px 0 6px}
@@ -444,6 +454,15 @@
   .room-record.aside .room-actions{flex-direction:row;flex-wrap:wrap;gap:10px;margin-top:3px}
   .room-record.aside .room-actions button{min-height:var(--control-height)}
   .room-record.aside .room-stepper{order:8;justify-content:center;margin-top:auto;padding-top:14px}
+  @media(max-height:790px){
+    .room-record.aside{gap:10px}
+    .room-record.aside .room-desc{-webkit-line-clamp:4}
+  }
+  @media(max-height:680px){
+    .room-record.aside{gap:8px;padding-block:14px}
+    .room-record.aside .room-desc{-webkit-line-clamp:2}
+    .room-record.aside .room-stepper{padding-top:4px}
+  }
 }
 @container studio (max-width:880px){
  .room-record .room-byline{display:none}
@@ -462,6 +481,48 @@
  .room-record .room-actions{gap:0}
  .room-record .room-actions button,.ink-window .study-room .room-turner button{padding:5px}
  .ink-window .study-room button.room-title{max-width:40%}
+}
+/* 整理直接使用浏览中的书房。题录仅保留尺寸，底边或右栏承载同一组批量操作。 */
+.room-record[inert]{visibility:hidden}
+.room-batch-dock{grid-area:2/1/3/-1;display:flex;align-items:center;min-height:46px;min-width:0;border-top:1px solid var(--ui-line)}
+.ink-window .study-room .room-batch-dock .shelf-batch{
+  width:100%;gap:5px;border:0;padding:4px 10px
+}
+.ink-window .study-room .room-batch-dock .shelf-batch>button{padding-inline:7px}
+.ink-window .study-room .room-batch-dock .batch-end{margin-inline-start:auto}
+.ink-window .shelf-space:has(.room-batch-dock .books-batch-toolbar) .shelf-notice{bottom:74px}
+@container studio (max-width:995px){
+ .ink-window .study-room .room-batch-dock .shelf-batch{padding-inline:8px;gap:4px}
+ .ink-window .study-room .room-batch-dock .shelf-batch>button{padding-inline:5px}
+ .ink-window .study-room .room-batch-dock .shelf-batch .batch-remove span{display:none}
+ .ink-window .study-room .room-batch-dock .shelf-mixed-hint{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+}
+@container studio (min-width:920px){
+ .room-batch-dock.aside{grid-area:1/2;align-items:flex-start;min-height:0;overflow:auto;border:0;border-left:1px solid var(--ui-line);padding:18px 6px}
+ .ink-window .study-room .room-batch-dock.aside .shelf-batch{flex-direction:column;align-items:stretch;gap:8px;overflow:visible}
+ .ink-window .room-batch-dock.aside strong{padding:0 0 8px;font-size:var(--desk-size)}
+ .room-batch-dock.aside .batch-end{position:absolute;inset:13px 12px auto auto}
+ .room-batch-dock.aside{position:relative}
+}
+.room-book .room-check{
+  display:grid;place-items:center;position:absolute;z-index:5;pointer-events:auto;
+  width:clamp(16px,70%,21px);aspect-ratio:1;transform:translate(-50%,-50%);
+  border-radius:50%;border:2px solid var(--ui-page);box-shadow:0 0 0 1px var(--ui-muted),0 0 0 2px #ffffffbd,0 1px 5px #100d0b40;
+  background:var(--ui-page);color:var(--ui-accent)
+}
+.room-book .room-check svg{width:90%;height:90%;stroke-width:3}
+.room-book[aria-checked=true] .room-check{background:var(--ui-accent);color:var(--ui-on-accent)}
+/* filter 会把 preserve-3d 的所有面压扁，尤其会使正侧立的书脊消失。标记独立于书体。 */
+.room-scene button.room-book[role=checkbox]:is(:hover,:focus-visible) .bound-volume{translate:none}
+.room-book.stacked .room-check{width:17px}
+.room-book[aria-checked=true] .room-check{box-shadow:0 0 0 1px var(--ui-accent),0 0 0 2px #ffffffbd,0 2px 6px #0005}
+.ink-window .study-room .room-scene button.room-book[aria-disabled=true]{cursor:not-allowed}
+.ink-window .study-room .room-scene button.room-book[role=checkbox]:focus-visible{outline:none}
+.room-book[role=checkbox]:focus-visible .room-check{outline:2px solid var(--ui-accent);outline-offset:4px;box-shadow:0 0 0 5px var(--ui-page),0 0 0 7px #fff9}
+.room-book[role=checkbox][aria-disabled=true]:focus-visible .bound-volume :is(.front,.spine){outline:2px solid var(--ui-accent)}
+@media(forced-colors:active){
+ .room-book .room-check{border-color:ButtonText}
+ .room-book[aria-checked=true] .room-check{background:Highlight;color:HighlightText;forced-color-adjust:none}
 }
 @media(forced-colors:active){.room-book .bound-volume{forced-color-adjust:none}.room-book.here{outline:2px solid Highlight}}
 

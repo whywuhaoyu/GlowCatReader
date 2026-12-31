@@ -2,6 +2,8 @@
 import {reactive,shallowRef} from 'vue'
 import {preferenceWarning,saveLibraryPreference} from './preferences_sync'
 import {bookSeries} from './book_series'
+import {emptyPlacement,planPlacement,type Placement,type PlacementChange} from './placement'
+export type {Pose} from './placement'
 import type {Family} from './privacy'
 import type {Book} from './book_types'
 import type {Comic} from './comic_pages'
@@ -30,15 +32,13 @@ export const ruleNames={
 }
 export type Rule={test:keyof typeof ruleNames;value:string;exclude:boolean}
 export type Collection={id:string;name:string;note:string;items:string[];rules:Rule[];any:boolean}
-export type Pose='front'|'spine'|'stack'
-type Placement={manual:boolean;order:string[];fixed:string[];pose:Record<string,Pose>}
 type CollectionChange={key:string;stamp:string;added:boolean}
 type Library={changes?:CollectionChange[];profiles:Record<string,Profile>;lists:Collection[];novel:Placement;comic:Placement}
 export const pages=['藏书卡','系列与版本','收藏与清单','智能书架','手动摆放','我的典藏','只带三本书','藏书检查'] as const
 export type PageName=typeof pages[number]
-export const studio=shallowRef<{family:Family;id:string;page:PageName}>()
-export function showStudio(family:Family,id='',page:PageName='藏书卡'){studio.value={family,id,page}}
-const empty=():Placement=>({manual:false,order:[],fixed:[],pose:{}})
+export const studio=shallowRef<{family:Family;id:string;page:PageName;sequence?:string[]}>()
+export function showStudio(family:Family,id='',page:PageName='藏书卡',sequence?:string[]){studio.value={family,id,page,sequence}}
+const empty=emptyPlacement
 const initial=():Library=>({profiles:{},lists:[],novel:empty(),comic:empty()})
 export const catalogue=shallowRef<Library>(initial())
 export const currentList=reactive({novel:'',comic:''})
@@ -160,13 +160,16 @@ export function arranged<T extends Work>(works:T[],family:Family,skip:boolean){
  const index=new Map(p.order.map((id,i)=>[id,i]))
  return works.slice().sort((a,b)=>(index.get(workKey(a))??Infinity)-(index.get(workKey(b))??Infinity))
 }
+function replaceLayout(family:Family,next:Placement){
+ const before=catalogue.value[family]
+ if(JSON.stringify(before)===JSON.stringify(next))return true
+ if(!save({[family]:next}))return false
+ previous[family]=before
+ return true
+}
 export function automaticSort(family:Family){
  const p=catalogue.value[family]
- if(activeList(family)&&!activeList(family)?.rules.length)currentList[family]=''
- if(!p.manual)return true
- if(!save({[family]:{...p,manual:false}}))return false
- previous[family]=p
- return true
+ return !p.manual||replaceLayout(family,{...p,manual:false})
 }
 export function canUndo(family:Family){return !!previous[family]}
 export function undoLayout(family:Family){
@@ -175,26 +178,8 @@ export function undoLayout(family:Family){
  delete previous[family]
  return true
 }
-export function placeWorks(family:Family,works:Work[],ids:string[],change:{pose?:Pose;at?:number;fixed?:boolean;auto?:boolean}){
- const p=catalogue.value[family],selected=new Set(ids)
- let order=[...new Set([...p.order,...works.map(workKey)])]
- if(change.at!==undefined){
-  // 固定槽位与被隐私策略隐藏的条目保留原位，用户输入的序号只相对可见作品。
-  const shown=new Set(works.map(workKey)),pins=new Set(p.fixed)
-  const movable=order.filter(k=>shown.has(k)&&!pins.has(k)),picked=movable.filter(k=>selected.has(k))
-  const rest=movable.filter(k=>!selected.has(k))
-  const visible=order.filter(k=>shown.has(k))
-  const at=visible.slice(0,Math.max(0,change.at-1)).filter(k=>!pins.has(k)).length
-  rest.splice(at,0,...picked)
-  let i=0
-  order=order.map(k=>shown.has(k)&&!pins.has(k)?rest[i++]:k)
- }
- const pose={...p.pose}
- if(change.pose)for(const id of ids)pose[id]=change.pose
- const fixed=change.fixed===undefined?p.fixed:change.fixed?[...new Set([...p.fixed,...ids])]:p.fixed.filter(id=>!selected.has(id))
- const next=change.auto?empty():{manual:true,order,fixed,pose}
- if(JSON.stringify(p)===JSON.stringify(next))return true
- if(!save({[family]:next}))return false
- previous[family]=p
- return true
+export function placeWorks(family:Family,works:Work[],ids:string[],change:PlacementChange){
+ const plan=planPlacement(catalogue.value[family],works.map(workKey),ids,change)
+ if(plan.reason)return plan.reason
+ return replaceLayout(family,plan.next)?'':'本次整理未保存，请检查书库偏好和存储空间。'
 }

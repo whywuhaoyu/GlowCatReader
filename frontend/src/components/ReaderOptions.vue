@@ -71,13 +71,32 @@ function showDisclosure(event:Event){
   const element=event.target
   if(element instanceof HTMLDetailsElement&&element.open)reveal(element)
 }
+// 用常用项之间的空隙容纳首屏末行，放不下的完整行留在下一屏。只在面板重排时量取，不拦截滚动。
+function fitOptionRows(host:HTMLElement){
+  const main=basics.value
+  if(!main)return
+  main.style.removeProperty('row-gap')
+  const edge=host.getBoundingClientRect().bottom-host.scrollTop
+  const style=getComputedStyle(main)
+  const gaps=style.gridTemplateRows.split(' ').length-1
+  if(gaps<1)return
+  const gap=parseFloat(style.rowGap)
+  for(const row of Array.from(host.querySelectorAll<HTMLElement>('.reader-compose,.reader-font-choice > .app-select,.reader-width-choice,.reader-mode-option,.reader-option-more > details:not([open]),.reader-option-more > .book-check'))){
+    const rect=row.getBoundingClientRect()
+    if(!rect.height||rect.top>=edge||rect.bottom<=edge-3)continue
+    const compact=gap-(rect.bottom-edge+5)/gaps
+    main.style.rowGap=(compact>=8?compact:gap+(edge-rect.top+1)/gaps)+'px'
+    break
+  }
+}
 // 从侧栏切到底栏时保持刚才操作的字段可见，避免重新布局后只剩预览样张。
 watch(body,(host,_,cleanup)=>{
   if(!host)return
-  let width=host.clientWidth,height=host.clientHeight
+  let width=0,height=0
   const observer=new ResizeObserver(()=>{
     if(width===host.clientWidth&&height===host.clientHeight)return
     width=host.clientWidth;height=host.clientHeight
+    fitOptionRows(host)
     const active=document.activeElement
     if(!(active instanceof HTMLElement)||!host.contains(active))return
     const rect=active.getBoundingClientRect(),view=host.getBoundingClientRect()

@@ -106,6 +106,11 @@ class WritingWorkflow(unittest.TestCase):
         self.assertTrue(all('error' in i for i in self.get(self.chapter + '/revisions/page')['items']))
         self.assertEqual(self.get(self.project)['chapters'][0]['body'], '2')
 
+    def test_catalog_counts_nonblank_code_points_like_the_editor(self):
+        self.send(self.chapter, expected_revision=0, title='访碑', body='甲 𠮷\n乙\t🌕\u3000')
+        chapter = self.get(PROJECTS + '?catalog=true')[0]['chapters'][0]
+        self.assertEqual(chapter['words'], 4)
+
     def test_summary_and_save_do_not_return_other_chapters(self):
         with self.store.transaction(self.generation) as db:
             key = self.project.rsplit('/', 1)[1]

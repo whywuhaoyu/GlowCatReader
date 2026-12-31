@@ -3,17 +3,19 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
 import {ArrowRight, Check, CircleAlert, RefreshCw, Smartphone, X} from 'lucide-vue-next'
 import qrcode from 'qrcode-generator'
 import {api} from '../api'
+import AppSelect from './AppSelect.vue'
 import {privacy} from '../privacy'
 
 type Received={name:string;status:string;id:string;comic:boolean;message:string}
 type State={active:boolean;paired:boolean;remaining:number;current?:{name:string;received:number;size:number};history:Received[]}
 type Started=State&{url:string;invite:string;code:string}
 const props=defineProps<{generation:string}>()
-const emit=defineEmits<{close:[books:string[],comics:string[],target?:'shelf'|'comics']}>()
+const emit=defineEmits<{settings:[];close:[books:string[],comics:string[],target?:'shelf'|'comics']}>()
 const sheet=ref<HTMLDialogElement>(),addresses=ref<string[]>([]),address=ref('')
 const state=ref<State>(),url=ref(''),code=ref(''),qr=ref(''),busy=ref(false),error=ref(''),stopPrompt=ref(false)
 const contact=ref(false),started=ref(false)
-let timer=0,disposed=false
+let timer=0,disposed=false,pollId=0
+const networks=computed(()=>addresses.value.map(ip=>({value:ip,label:ip})))
 const history=computed(()=>state.value?.history.slice().reverse()||[])
 const ids=(comic:boolean)=>history.value.filter(x=>x.comic===comic&&x.status==='added').map(x=>x.id)
 const books=computed(()=>ids(false)),comics=computed(()=>ids(true))
@@ -32,18 +34,27 @@ async function refresh(){
   busy.value=true;error.value=''
   try{
     addresses.value=(await api<{addresses:string[]}>('/phone/interfaces')).addresses
-    address.value=addresses.value[0]||''
-  }catch(e){error.value=(e as Error).message}
+    if(!addresses.value.includes(address.value))address.value=addresses.value[0]||''
+  }catch{
+    // 地址查询失败后不能继续按上次的地址开启监听。
+    addresses.value=[]
+    address.value=''
+    error.value='未能刷新电脑地址，请检查网络后重试。'
+  }
   finally{busy.value=false}
 }
 async function poll(){
   if(disposed||!started.value||busy.value)return
+  const id=++pollId
   try{
     const status=await api<State>('/phone/status',{})
-    if(disposed||busy.value)return
+    if(disposed||busy.value||id!==pollId)return
     update(status)
     contact.value=false
-  }catch{contact.value=true}
+  }catch{
+    if(disposed||busy.value||id!==pollId)return
+    contact.value=true
+  }
   if(started.value&&!disposed&&!busy.value)timer=window.setTimeout(poll,state.value?.current?450:1200)
 }
 async function start(){
@@ -94,6 +105,7 @@ defineExpose({requestExit})
 async function close(target?:'shelf'|'comics',force=false){
   if(busy.value)return
   busy.value=true
+  ++pollId
   window.clearTimeout(timer)
   try{
     if(started.value&&!force){
@@ -155,16 +167,15 @@ onBeforeUnmount(()=>{
       <div class="transfer-pictogram"><Smartphone/></div>
       <div>
         <h3>{{privacy.localOnly?'已开启仅本地阅读':'用手机浏览器扫码选书'}}</h3>
-        <p v-if="privacy.localOnly">如需接收，请先在「偏好设置」的内容与隐私中关闭仅本地阅读。你仍可从电脑拖入文件。</p>
+        <p v-if="privacy.localOnly">如需接收，请到「设置 → 来源与网络」关闭「仅本地阅读」。也可以直接从电脑拖入文件。</p>
         <template v-else>
           <p>图书自动加入书架，CBZ、ZIP 漫画自动加入漫画架。PDF 可在手机上选择去向。</p>
-          <label v-if="addresses.length" class="network-select">电脑地址
-            <select v-model="address" :disabled="busy" aria-label="接收网络">
-              <option v-for="ip in addresses" :key="ip" :value="ip">{{ip}}</option>
-            </select>
+          <div v-if="addresses.length" class="network-select">
+            <span>电脑地址</span>
+            <AppSelect v-model="address" :options="networks" :disabled="busy" label="接收网络"/>
             <button class="icon" title="刷新地址" aria-label="刷新地址" :disabled="busy" @click="refresh"><RefreshCw/></button>
-          </label>
-          <p v-else>{{busy?'正在查找可用网络…':'未找到局域网地址。请连接 Wi-Fi 或网线后刷新。'}}</p>
+          </div>
+          <p v-else-if="!error">{{busy?'正在查找可用网络…':'未找到局域网地址。请连接 Wi-Fi 或网线后刷新。'}}</p>
           <small v-if="addresses.length>1" class="network-tip">有多个地址时，优先选与手机 Wi-Fi 地址同一网段的那一个。</small>
           <small>局域网明文传输，仅在可信网络开启。一次连接一部手机，15 分钟后或关闭时停止接收。</small>
         </template>
@@ -223,7 +234,8 @@ onBeforeUnmount(()=>{
     </footer>
     <footer v-else>
       <button :disabled="busy" @click="close()">{{privacy.localOnly?'知道了':'取消'}}</button>
-      <button v-if="!privacy.localOnly" class="primary" :disabled="busy" @click="address?start():refresh()">
+      <button v-if="privacy.localOnly" class="primary" :disabled="busy" @click="emit('settings')">前往来源与网络</button>
+      <button v-else class="primary" :disabled="busy" @click="address?start():refresh()">
         {{address?'开启接收':'刷新网络'}}
       </button>
     </footer>
@@ -233,11 +245,11 @@ onBeforeUnmount(()=>{
 <style scoped>
 dialog.transfer-sheet{width:min(568px,calc(100vw - 40px));padding:0;max-height:calc(100dvh - 32px);overflow:auto;border:1px solid var(--ui-line);border-radius:7px;background:var(--ui-control);color:var(--ui-ink);box-shadow:0 20px 64px #11291e28}
 .transfer-sheet::backdrop{background:var(--folio-scrim)}
-header,footer,.network-select,.transfer-links,ul li,.phone-progress{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer,.transfer-links,ul li,.phone-progress{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header{padding:22px 24px 0}
 h2,h3,p{margin:0}
-h2{font:600 22px/1.5 'Songti SC',SimSun,serif}
-h3{font-size:16px;font-weight:600}
+h2{font:600 calc(22px * var(--font-scale,1))/1.5 'Songti SC',SimSun,serif}
+h3{font-size:calc(16px * var(--font-scale,1));font-weight:600}
 header span,p,small{color:var(--ui-muted);line-height:1.75}
 header button{margin-left:auto}
 section{padding:24px}
@@ -246,9 +258,11 @@ section{padding:24px}
 .transfer-pictogram{display:grid;place-items:center;aspect-ratio:1;background:var(--chosen);border-radius:6px;color:var(--ui-accent)}
 .transfer-pictogram svg,.phone-wait>svg{width:32px;height:32px;stroke-width:1.5}
 .transfer-start p,.phone-wait p{margin:6px 0}
-.network-select{margin:14px 0;gap:8px}
+.network-select{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin:14px 0;font-variant-numeric:tabular-nums}
 .network-tip{display:block;margin:-6px 0 10px}
-.network-select select{height:34px;padding:0 10px;background:var(--ui-page);color:var(--ui-ink);border:1px solid var(--ui-line);border-radius:4px}
+.network-select :deep(.app-select-trigger),.network-select button.icon{height:var(--network-height);min-height:var(--network-height)}
+.network-select{--network-height:calc(36px * var(--font-scale,1))}
+.network-select button.icon{width:var(--network-height);min-width:var(--network-height);padding:0}
 .code-paper{display:grid;place-items:center;aspect-ratio:1;background:white;border:1px solid #ccd6cf;border-radius:5px;overflow:hidden}
 .code-paper img{width:100%;image-rendering:pixelated}
 ol,ul{list-style:none;counter-reset:steps;margin:0;padding:0}
@@ -256,8 +270,8 @@ ol li{counter-increment:steps;display:flex;align-items:center;gap:10px;margin-bo
 ol li::before{content:counter(steps);font-size:13px;line-height:24px;text-align:center;width:24px;flex:none;border-radius:4px;color:var(--ui-accent);background:var(--ui-surface)}
 details{border-top:1px solid var(--ui-line);padding:13px 0 6px}
 summary{cursor:pointer;color:var(--ui-accent)}
-details b,code{user-select:all;font-size:15px}
-small{display:block;font-size:13px}
+details b,code{user-select:all;font-size:var(--desk-size);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+small{display:block;font-size:var(--desk-small)}
 .phone-wait{text-align:center;padding:22px 0}
 .phone-wait>svg,ul svg,.transfer-links button{color:var(--ui-accent)}
 ul .receive-error,ul .receive-error~small{color:var(--danger)}
@@ -268,7 +282,7 @@ ul li span,.phone-progress span{flex:1;min-width:120px;overflow-wrap:anywhere}
 progress{width:100%;accent-color:var(--ui-accent);height:6px}
 .transfer-links{margin-top:14px}
 footer{padding:14px 24px;justify-content:flex-end;background:var(--ui-page);border-top:1px solid var(--ui-line)}
-footer span{margin-right:auto;font-size:13px;font-variant-numeric:tabular-nums}
+footer span{margin-right:auto;font-size:var(--desk-small);font-variant-numeric:tabular-nums}
 .online::before{content:'';display:inline-block;width:8px;height:8px;background:var(--ui-accent);border-radius:50%;margin-right:8px}
 p[role=alert]{padding:0 24px 12px;color:var(--danger)}
 @media(max-width:550px){.transfer-start,.transfer-scan{grid-template-columns:1fr}.code-paper{width:184px;justify-self:center}.transfer-pictogram{display:none}}

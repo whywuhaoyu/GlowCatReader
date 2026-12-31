@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {editionArt,editionFor} from '../edition_art'
-import {savedChoice,usePicture,type CoverBook,type CoverChoice} from '../cover_design'
+import {effectiveChoice,usePicture,type CoverBook,type CoverChoice} from '../cover_design'
 import {coverMode} from '../privacy'
 import Cover from './Cover.vue'
 const props=defineProps<{book:CoverBook;height:number;turn?:number;tilt?:number;roll?:number;width?:number;ratio?:number;
   lite?:boolean;spineOnly?:boolean;preview?:CoverChoice;ribbon?:boolean}>()
 const show=computed(()=>coverMode(props.book,props.book.format==='漫画'?'comic':'novel')==='show')
-const choice=computed(()=>props.preview??savedChoice(props.book))
+const choice=computed(()=>props.preview??effectiveChoice(props.book))
 const binding=computed(()=>editionFor(props.book,show.value?choice.value:{}))
 const color=ref('')
 const picture=computed(()=>show.value&&(usePicture(props.book,choice.value)||choice.value.photo)?props.book.cover_url:null)
@@ -45,7 +45,7 @@ const geometry=computed(()=>{
 })
 </script>
 <template>
-  <span aria-hidden="true" class="bound-volume" :class="['c'+binding.c,{lite}]" :data-material="choice.material" :style="geometry">
+  <span aria-hidden="true" class="bound-volume" :class="['c'+binding.c,{lite}]" :data-material="show?choice.material:undefined" :style="geometry">
     <i v-if="!spineOnly" class="bf front" @load.capture="sample"><Cover v-if="show" :book="book" :preview="preview"/><span v-else class="bound-private"/></i>
     <i v-if="!lite" class="bf spine" v-html="spine"/>
     <template v-if="!spineOnly&&!lite">
@@ -58,7 +58,8 @@ const geometry=computed(()=>{
 .bound-private{display:block;width:100%;height:100%;background:linear-gradient(90deg,#323f42,#526368 5%,#435254 6%,#455356 97%,#354447)}
 .bound-volume{position:absolute;pointer-events:none;left:50%;top:50%;width:var(--w);height:var(--h);display:block;transform-style:preserve-3d;transform:translate(-50%,-50%) rotateZ(var(--z)) rotateX(var(--x)) rotateY(var(--y));transform-origin:center}
 .bound-volume i{display:block;position:absolute;font-style:normal}
-.bound-volume .bf{width:100%;height:100%;inset:0;background:var(--cloth);backface-visibility:hidden;border-radius:1px 3px 3px 1px;overflow:hidden;box-shadow:inset 1px 0 #fffb,0 .35px .95px #160d0b66}
+/* 将布纹混合限定在本面。有立体书签时也不与后面的整块书架混色。 */
+.bound-volume .bf{isolation:isolate;width:100%;height:100%;inset:0;background:var(--cloth);backface-visibility:hidden;border-radius:1px 3px 3px 1px;overflow:hidden;box-shadow:inset 1px 0 #fffb,0 .35px .95px #160d0b66}
 .bound-volume .bf>svg{width:100%;height:100%;display:block}
 .bound-volume .bf:before,.bound-volume .bf:after,.bound-volume .edge:before{content:"";position:absolute;inset:0;pointer-events:none}
 .bound-volume .bf:before{
@@ -93,8 +94,11 @@ const geometry=computed(()=>{
 .bound-volume .ribbon{left:14%;top:98.5%;width:3.35%;height:8%;background:linear-gradient(90deg,#5b191d,#983439 39%,#681921);transform:translateZ(.8px) rotateZ(6deg);clip-path:polygon(0 0,100% 0,100% 100%,50% 76%,0 100%)}
 .bound-volume.lite .front{transform:none;box-shadow:-1px 1px #0002,2px 3px 4px #48361c29,5px 10px 13px #45361726}
 .bound-volume.lite .ribbon{top:99%;height:6%}
-.bound-volume .spine svg text{transform-box:fill-box;transform-origin:center;scale:var(--sx) 1}
-.bound-volume .spine svg g text{scale:1}
+/* 书衣展开和立体书使用同一横向补偿。混排文字整体旋转后，局部 y 轴才是书脊宽度。 */
+:is(.bound-volume .spine,.proof-spine) svg text{transform-box:fill-box;transform-origin:center}
+:is(.bound-volume .spine,.proof-spine) svg>text{scale:min(var(--sx),var(--spine-limit,1.5)) 1}
+:is(.bound-volume.c2,.proof-spread[data-edition="2"],.bound-volume.c5,.proof-spread[data-edition="5"]){--spine-limit:1.30}
+:is(.bound-volume .spine,.proof-spine) svg .rotated-run>text{scale:1 var(--sx)}
 .bound-volume .bf.front .ink-book-cover{display:block;width:100%;height:100%;aspect-ratio:auto;border-radius:inherit;box-shadow:none}
 .bound-volume .bf.front .ink-book-cover::after,.bound-volume .bf.front .ink-book-cover::before{display:none}
 .bound-volume .bf.front::before{z-index:1;pointer-events:none}

@@ -9,7 +9,10 @@
   background:var(--ui-page);
 }
 .book-reader.reader-pdf .book-reader-toolbar .book-reader-identity { flex:0 1 auto; gap:9px; }
+/* 返回操作保持完整宽度，书名和副标题使用余下空间。 */
+.book-reader.reader-pdf .book-reader-identity > .book-tool { flex:none; }
 .book-reader.reader-pdf .book-reader-identity > strong {
+  min-width:0;
   flex:0 1 auto;
   max-width:min(34vw,500px);
   font:650 calc(17px * var(--font-scale,1))/1.5 var(--ink-serif);
@@ -280,12 +283,22 @@
 .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-window-tools { margin-left:0; }
 .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-reader-identity {
   flex:1 1 200px;min-width:0;
+  container:pdf-identity / inline-size;
+}
+@container pdf-identity (max-width:440px) {
+  .book-reader.reader-pdf .book-reader-identity > .book-tool:first-child span { display:none; }
+}
+@container pdf-identity (max-width:310px) {
+  .book-reader.reader-pdf .book-reader-identity > .review-continue span { display:none; }
 }
 .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-reader-identity > .books-muted,
 .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-travel span { display:none; }
 .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .book-quick-nav { margin-inline-start:auto; }
 @media(max-width:1560px) {
-  .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) :is(.book-quick-nav,.book-window-tools,.book-reader-identity) .book-tool span,
+  .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) :is(.book-quick-nav,.book-window-tools) .book-tool span { display:none; }
+}
+/* 大字号回顾时给书名留出辨认空间，再展开 PDF 文字工具。 */
+@media(max-width:1680px) {
   .book-reader.reader-pdf .book-reader-toolbar:has(.book-pdf-dock .pdf-toolbar) .pdf-view-tools button span { display:none; }
   .book-reader.reader-pdf .book-pdf-dock .pdf-thumb-toggle span { display:none; }
 }

@@ -18,12 +18,23 @@ const last=computed(()=>index.value===order.value.length-1)
 const sample=ref<string[]>([]),busy=ref(false),failed=ref(false)
 let request:AbortController|undefined
 
+const chooseStart=ref(false),startButton=ref<HTMLButtonElement>(),cancelStart=ref<HTMLButtonElement>()
+function confirmStart(){
+  if(!started.value){read(true);return}
+  chooseStart.value=true
+  void nextTick(()=>cancelStart.value?.focus())
+}
+function keepSample(){
+  chooseStart.value=false
+  void nextTick(()=>startButton.value?.focus())
+}
 const ranges=ref(false),guessing=ref(false),guess=ref(''),answer=ref(''),laterSaved=ref(false)
 const filter=ref(''),exclusions=ref<string[]>([]),categories=ref<string[]>([])
 const allowed=computed(()=>props.books.filter(b=>mayExcerpt(b)&&(b.format==='txt'||b.format==='epub')&&b.chapter_count))
 const groups=computed(()=>[...new Map(allowed.value.filter(b=>b.category_id).map(b=>[b.category_id!,b.category||'未命名分类'])).entries()])
 const shownBooks=computed(()=>allowed.value.filter(b=>(b.title+' '+b.author).toLowerCase().includes(filter.value.trim().toLowerCase())).slice(0,100))
 function adjust(){
+  chooseStart.value=false
   ranges.value=true;filter.value='';exclusions.value=[...desk.value.skip];categories.value=[...desk.value.categories]
 }
 function apply(){
@@ -65,8 +76,12 @@ function move(step:1|-1){
   else if(order.value[index.value+step])show(index.value+step)
 }
 function keys(e:KeyboardEvent){
-  if(ranges.value||e.target instanceof HTMLInputElement)return
-  if(e.altKey||e.ctrlKey||e.shiftKey||e.metaKey||e.isComposing||e.repeat)return
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||ranges.value||e.target instanceof HTMLInputElement)return
+  if(chooseStart.value){
+    if(e.key==='Escape'){e.preventDefault();keepSample()}
+    return
+  }
+  if(e.altKey||e.ctrlKey||e.shiftKey||e.metaKey||e.repeat)return
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
     e.preventDefault()
     move(e.key==='ArrowLeft'?-1:1)
@@ -107,6 +122,7 @@ function opening(book:Book,chapter:ChapterContent,from=0){
 }
 const chapterIndex=ref(0),offset=ref(0),nextOffset=ref(0),noMore=ref(false)
 async function show(position:number,again=false){
+  chooseStart.value=false
   request?.abort()
   index.value=position
   if(!again){
@@ -146,11 +162,11 @@ function exit(){
   sheet.value?.close()
   emit('close')
 }
-function read(here=false){
+function read(here=false,review=false){
   const book=current.value
   if(!shown.value||!book||!eligible(book))return
   exit()
-  emit('read',book.id,here?{page:chapterIndex.value+1,offset:offset.value}:undefined)
+  emit('read',book.id,here?{page:chapterIndex.value+1,offset:offset.value,mode:review?'review':undefined}:undefined)
 }
 function reveal(){
   shown.value=true
@@ -227,7 +243,7 @@ onBeforeUnmount(()=>request?.abort())
               <button>看看答案</button>
             </form>
             <button v-if="shown" class="plain" @click="later" :disabled="laterSaved">{{laterSaved?'已加入待读':'加入待读'}}</button>
-            <button v-if="shown" class="plain" @click="read(true)">从这里开始阅读</button>
+            <button v-if="shown" ref="startButton" class="plain" :aria-expanded="started?chooseStart:undefined" @click="confirmStart">从这里开始阅读</button>
             <small role="status">{{answer}}</small>
           </div>
         </template>
@@ -237,11 +253,17 @@ onBeforeUnmount(()=>request?.abort())
         <button @click="exclusions=[];categories=[]">全部恢复</button>
         <button class="primary" @click="apply">保存并重抽</button>
       </footer>
+      <footer v-else-if="chooseStart" class="blind-start">
+        <small role="status">临时回顾会保留上次位置。更新进度后，下次将从这次读到的位置继续。</small>
+        <button ref="cancelStart" class="plain" @click="keepSample">取消</button>
+        <button class="plain" @click="read(true)">从这里更新进度</button>
+        <button class="primary" @click="read(true,true)">临时回顾</button>
+      </footer>
       <footer v-else>
-        <small>{{shown&&started?'打开后从上次的位置继续':'仅在本机试读，不记进度'}}</small>
+        <small>{{shown&&started?'继续阅读将打开上次的位置':'仅在本机试读，不记进度'}}</small>
         <template v-if="current">
           <template v-if="order.length>1">
-            <button class="plain" :aria-disabled="!index" title="上一本　←" @click="move(-1)">上一本</button>
+            <button class="plain" :aria-disabled="!index" :tabindex="index?undefined:-1" title="上一本　←" @click="move(-1)">上一本</button>
             <button class="plain" :title="last?'本轮已看完，重新抽取　→':'换一本　→'" @click="move(1)"><RefreshCw/>{{last?'再来一轮':'换一本'}}</button>
           </template>
           <button class="primary" :aria-disabled="busy" @click="!busy&&(shown?read():reveal())">{{!shown?'揭晓书名':started?'继续阅读':'打开原书'}}</button>
@@ -288,9 +310,10 @@ h2 svg{width:19px;height:19px}
 .letter-message button{margin-top:1em}
 footer{border-top:1px solid var(--ui-line);flex-wrap:wrap;justify-content:flex-end}
 footer small{font-size:calc(13px * var(--font-scale));margin-right:auto;color:var(--ui-muted)}
+.blind-start small{width:100%;color:var(--ui-ink)}
 footer button{min-height:35px;padding:6px 11px;gap:7px}
 footer .primary{padding-inline:17px}
-footer button[aria-disabled=true]{opacity:.55;cursor:default}
+footer button[aria-disabled=true]{color:var(--ui-muted);cursor:not-allowed}
 @media(max-width:625px){footer small{width:100%}footer{gap:4px;padding:10px}footer button,.blind-reading footer .primary{padding-inline:8px}}
 @media(max-height:500px){header,footer{padding-block:6px}.letter-message{margin-top:6px}}
 </style>

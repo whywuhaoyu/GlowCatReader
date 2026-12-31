@@ -205,6 +205,71 @@ class BackupScopeTests(unittest.TestCase):
         self.assertEqual(api.post('/comics/export', linked=True).status_code, 400)
         self.assertEqual(len(api.get('/backups')), 3)
 
+    def test_transfer_rejects_damaged_or_oversized_backup_then_reads_new_store(self):
+        api = self.api
+        book = api.book()
+        api.send(book + '/state', base_revision=0, chapter=3, offset=1,
+                 duration_seconds=3, session_id=uid(), request_id=uid())
+        category = api.send('/books/categories', name='散文')
+        api.send(book + '/update', title='渡口', author='林海', category_id=category['id'], status='reading')
+        cover = api.root / '山色.png'
+        cover.write_bytes(test_online.OnlineTests.png('teal'))
+        api.send(book + '/cover', path=str(cover))
+        prefs = {'inkdesk.shelf.markers': {book.split('/')[-1]: ['pin', 'later']}}
+        api.send('/preferences', items=prefs)
+        projects = '/workbench/writing/projects'
+        work = api.send(projects, title='旅途', request_id=uid())
+        project = projects + '/' + work['id']
+        api.send(project + '/chapters', request_id=uid(), expected_revision=work['revision'],
+                 title='回声', body='远处的汽笛声。')
+        folder = api.root / '沿途'
+        folder.mkdir()
+        (folder / '1.png').write_bytes(test_online.OnlineTests.png('green'))
+        scan = api.send('/comics/import/preview', paths=[str(folder)])
+        api.send('/comics/import/confirm', token=scan['token'], mode='link', items=scan['items'])
+        saved = api.send('/comics/export', linked=True)
+        # 新目录只接收备份。原引用和原始封面不再可用。
+        folder.rename(api.root / '原位置已变更')
+        cover.rename(api.root / '已移动的封面.png')
+        other = test_recovery.RecoveryTests()
+        self.addCleanup(other.doCleanups)
+        other.setUp()
+        generation = other.generation
+        path = other.root / '迁入.zip'
+        path.write_bytes(Path(saved['path']).read_bytes()[:128])
+        def preview():
+            return other.client.post('/api/restore/preview', json={'path': str(path)})
+
+        self.assertEqual(preview().status_code, 400)
+        path.write_bytes(Path(saved['path']).read_bytes())
+        with patch('inkdesk.backup.shutil.disk_usage') as usage:
+            usage.return_value.free = 8
+            refused = preview()
+            self.assertEqual(refused.status_code, 400)
+            self.assertIn('空间不足', refused.text)
+        self.assertEqual(other.get('/bootstrap')['generation'], generation)
+        self.assertFalse(other.get('/books')['items'])
+        report = preview().json()
+        self.assertEqual(report['comic_copied_chapters'], 1)
+        self.assertEqual(other.get('/bootstrap')['generation'], generation)
+        result = other.send('/restore/commit', path=str(path), fingerprint=report['fingerprint'])
+        self.assertNotEqual(result['generation'], generation)
+        self.assertEqual(other.get('/bootstrap')['generation'], result['generation'])
+        self.assertEqual(other.get(book)['state']['chapter'], 3)
+        self.assertEqual(other.get(book)['category'], '散文')
+        self.assertIn('第4章', other.get(book + '/chapters/3')['text'])
+        self.assertEqual(other.client.get('/api' + book + '/cover').content,
+                         (api.root / '已移动的封面.png').read_bytes())
+        self.assertEqual(other.get(project)['chapters'][0]['body'], '远处的汽笛声。')
+        self.assertEqual(other.get('/preferences')['items']['inkdesk.shelf.markers'],
+                         prefs['inkdesk.shelf.markers'])
+        comics = other.get('/comics')['items']
+        self.assertEqual(len(comics), 1)
+        chapter = other.get('/comics/detail/' + comics[0]['id'])['chapters'][0]['id']
+        image = other.client.get('/api/comics/chapters/' + chapter + '/pages/0')
+        self.assertEqual(image.content, (api.root / '原位置已变更/1.png').read_bytes())
+        self.assertEqual(api.get('/bootstrap')['generation'], api.generation)
+
     def test_old_middle_and_latest_receipts_replay_after_restore(self):
         api = self.api
         path = api.book()

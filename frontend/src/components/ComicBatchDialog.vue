@@ -16,7 +16,7 @@ const emit=defineEmits<{close:[];create:[];save:[ids:string[],value:string|boole
 const dialog=ref<HTMLDialogElement>()
 const search=ref<HTMLInputElement>()
 const cancel=ref<HTMLButtonElement>()
-const labels={category:'移至分类',group_name:'移至分组',status:'修改阅读状态',trashed:'移入回收站'}
+const labels={category:'移动到分类',group_name:'移至分组',status:'修改阅读状态',trashed:'移入回收站'}
 const heading=computed(()=>labels[props.field])
 const folder=computed(()=>props.field==='category'?'分类':props.field==='group_name'?'分组':'')
 const query=ref('')

@@ -1,7 +1,7 @@
 import {computed,reactive,ref,shallowRef,watch,type ComputedRef} from 'vue'
 import {workKey,workRecent,workProgress,profile,familyOf,type Work} from './catalogue'
 import {canShow,coverMode} from './privacy'
-import {savedChoice,usePicture} from './cover_design'
+import {effectiveChoice,usePicture} from './cover_design'
 import {editionFor} from './edition_art'
 import {deskCover} from './desk'
 import {searchText} from './search_text'
@@ -15,20 +15,25 @@ function shade(r:number,g:number,b:number){
  return {light:l<135?'深':'浅',color:hi<44?'墨黑':d<19||d/hi<.11?l<95?'墨黑':'灰白':h<14||h>346?'红':h<42?'橙':h<68?'黄':
   h<161?'绿':h<193?'青':h<251?'蓝':h<296?'紫':'粉'}
 }
-async function sample(w:Work,signal:AbortSignal){
+// 只按当前实际可见的封面复用取色，换图、改装帧和切换隐私立即淘汰旧样本。
+function sampleSource(w:Work){
  const kind=familyOf(w)
- if(!canShow(w,kind,'search')||coverMode(w,kind)!=='show')return
- const book=deskCover(w)
- if(!usePicture(book,savedChoice(book))){
-  // 没有本地预览的远程图片不参与推测。
-  if('format' in w?w.source_id||w.format==='web':w.source==='network'||w.mixed_source)return
-  const hex=editionFor(book).bg
-  if(!/^#[0-9a-f]{6}$/i.test(hex))return
-  const n=parseInt(hex.slice(1),16)
+ if(!canShow(w,kind,'search')||coverMode(w,kind)!=='show')return ''
+ const book=deskCover(w),style=effectiveChoice(book)
+ if(usePicture(book,style)||style.photo&&style.insteadOf===book.cover_sha256){
+  return book.cover_url?.startsWith('/api/')?book.cover_url:''
+ }
+ if('format' in w?w.source_id||w.format==='web':w.source==='network'||w.mixed_source)return ''
+ return editionFor(book,style).bg
+}
+async function sample(source:string,signal:AbortSignal){
+ if(!source)return
+ if(source.startsWith('#')){
+  if(!/^#[0-9a-f]{6}$/i.test(source))return
+  const n=parseInt(source.slice(1),16)
   return shade(n>>16,(n>>8)&255,n&255)
  }
- if(!book.cover_url?.startsWith('/api/'))return
- const response=await fetch(book.cover_url,{signal})
+ const response=await fetch(source,{signal})
  if(!response.ok)return
  const img=await createImageBitmap(await response.blob(),{resizeWidth:18,resizeHeight:24,resizeQuality:'medium'})
  const canvas=document.createElement('canvas');canvas.width=18;canvas.height=24
@@ -61,31 +66,40 @@ export function useImpression(works:ComputedRef<Work[]>){
     (!f.added||w.created_at?.startsWith(f.added))&&(!f.read||workRecent(w)?.startsWith(f.read))&&(!f.note||'format' in w&&!!w.note_count)
   })
  })
- watch(()=>filter.color||filter.light?base.value:undefined,(items,_,cleanup)=>{
+ const indexed=computed(()=>filter.color||filter.light?base.value.map(w=>{
+  const source=sampleSource(w)
+  const key=JSON.stringify([workKey(w),source,'cover_sha256' in w?w.cover_sha256:undefined])
+  return {w,key,source}
+ }):undefined)
+ watch(indexed,(items,_,cleanup)=>{
   running.value=false;missed.value=0
-  if(!items)return
+  if(!items){swatches.value=new Map();return}
   const ctrl=new AbortController()
   cleanup(()=>ctrl.abort())
   running.value=true
-  const current=new Map(swatches.value)
+  const current=new Map<string,ReturnType<typeof shade>>()
+  for(const {key} of items){
+   const old=swatches.value.get(key)
+   if(old)current.set(key,old)
+  }
+  swatches.value=new Map(current)
   void (async()=>{
    for(let i=0;i<items.length&&!ctrl.signal.aborted;i+=8){
-    await Promise.all(items.slice(i,i+8).map(async w=>{
-     const id=workKey(w)
-     if(current.has(id))return
-     try{const v=await sample(w,ctrl.signal);if(v)current.set(id,v)}catch{/* 隐藏或损坏的封面不猜色 */}
+    await Promise.all(items.slice(i,i+8).map(async ({key,source})=>{
+     if(current.has(key))return
+     try{const v=await sample(source,ctrl.signal);if(v)current.set(key,v)}catch{/* 隐藏或损坏的封面不猜色 */}
     }))
     if(i%80===0)await new Promise(resolve=>window.setTimeout(resolve,5))
    }
    if(ctrl.signal.aborted)return
-   missed.value=items.filter(w=>!current.has(workKey(w))).length
+   missed.value=items.filter(({key})=>!current.has(key)).length
    swatches.value=current
    running.value=false
   })()
  })
- const filtered=computed(()=>!filter.color&&!filter.light?base.value:base.value.filter(w=>{
-  const sample=swatches.value.get(workKey(w))
+ const filtered=computed(()=>indexed.value?.filter(({key})=>{
+  const sample=swatches.value.get(key)
   return sample&&(!filter.light||filter.light===sample.light)&&(!filter.color||filter.color===sample.color)
- }))
+ }).map(({w})=>w)??base.value)
  return {filter,filtered,active,running,missed,reset}
 }

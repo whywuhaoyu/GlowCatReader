@@ -166,7 +166,7 @@ onBeforeUnmount(()=>{active=false;observer?.disconnect()})
 .comic-storage label input[type=checkbox]{appearance:auto;width:15px;height:15px;accent-color:var(--ui-ink);margin:0;padding:0}
 .comic-storage button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:auto;width:fit-content;min-height:32px;padding:6px 10px;color:var(--ui-ink);background:var(--ui-control);border:1px solid var(--ui-line);border-radius:4px;font:inherit;cursor:pointer;white-space:normal}
 .comic-storage button:hover:not(:disabled){background:var(--ui-hover)}
-.comic-storage button:disabled{opacity:.5;cursor:default}
+.comic-storage button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .comic-storage button svg{width:15px;height:15px}
 .cs-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:13px 0;padding-block:4px}
 .cs-metrics span{padding:2px 15px;border-left:1px solid var(--ui-line);color:var(--ui-muted);font-size:13px}

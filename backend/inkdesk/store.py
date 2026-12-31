@@ -1,5 +1,6 @@
 """SQLite 与数据代次。每次操作短连接，恢复时不留下旧数据库连接。"""
 import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,16 @@ def uid():
 
 def dumps(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
+
+
+def download_storage_error(error):
+    # 不输出数据库、缓存目录或系统异常原文，网络、解析错误仍由来源模块解释。
+    if (isinstance(error, OSError) and error.errno == errno.ENOSPC or
+            isinstance(error, sqlite3.Error) and getattr(error, 'sqlite_errorcode', None) == sqlite3.SQLITE_FULL):
+        return '本机存储空间不足，请释放空间后重试。'
+    if isinstance(error, sqlite3.OperationalError):
+        return '暂时无法读写书库，请检查存储空间和访问权限后重试。'
+    return ''
 
 
 def atomic_json(path, value):
@@ -63,6 +74,7 @@ class Store:
         self.maintenance = False
         # 仅约束后台取新任务。桌面端核实当前书库隐私前为 None，仅本地时为 False。
         self.background_online: bool | None = True
+        self._pending_download_errors = set()
         pointer = self.root / 'current.json'
         libraries = self.root / 'stores'
         for name in ('logs', 'runtime', 'backups'):
@@ -135,6 +147,33 @@ class Store:
                 raise
             finally:
                 connection.close()
+
+    def record_download_error(self, queue, generation, stop, update):
+        # 下载失败后，磁盘仍满时连失败状态也可能写不进去。只补写原任务的结果，
+        # 不重新请求来源。等待期间放开库锁，任务撤销、换库和关机均可正常进行。
+        key = (queue, threading.get_ident())
+        try:
+            while True:
+                try:
+                    with self.transaction(generation) as db:
+                        update(db)
+                    return
+                except sqlite3.OperationalError:
+                    with self.lock:
+                        self._pending_download_errors.add(key)
+                    if stop.wait(2):
+                        return
+                except ValueError:
+                    # 已进入维护或书库代次变化，不能将旧任务结果带进新库。
+                    return
+        finally:
+            with self.lock:
+                self._pending_download_errors.discard(key)
+
+    def check_download_writes(self, queue):
+        with self.lock:
+            if any(name == queue for name, _ in self._pending_download_errors):
+                raise ValueError('下载结果暂时无法保存，请检查存储空间和访问权限。恢复后会自动核对。')
 
     def _initialize(self):
         with self.lock:

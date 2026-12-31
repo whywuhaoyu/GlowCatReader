@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
-import {catalogue,profile,workKey,workState,type Work} from '../catalogue'
+import {catalogue,profile,saveProfile,workKey,workState,type Work} from '../catalogue'
 import {deskCover} from '../desk'
 import BoundVolume from './BoundVolume.vue'
 
-const props=defineProps<{works:Work[]}>()
+const props=defineProps<{works:Work[];ready:boolean}>()
 const emit=defineEmits<{select:[w?:Work];visit:[w:Work,detail?:boolean]}>()
-const focus=ref(''),limit=ref(12)
+const focus=ref(''),limit=ref(12),removed=ref(''),message=ref('')
+const restorable=computed(()=>props.works.find(w=>workKey(w)===removed.value&&!profile(w).precious))
+function setPrecious(restore=false){
+ const work=restore?restorable.value:current.value
+ if(!props.ready||!work)return
+ if(!saveProfile(work,{...profile(work),precious:restore})){message.value='典藏未更新，请检查本机存储空间后重试。';return}
+ removed.value=restore?'':workKey(work)
+ focus.value=restore?workKey(work):''
+ message.value=restore?'已恢复典藏。':'已从典藏撤下，作品和藏书卡仍保留。'
+}
 const wall=computed(()=>{
  const stamps=new Map<string,string>()
  for(const item of catalogue.value.changes||[])if(item.added&&!stamps.has(item.key))stamps.set(item.key,item.stamp)
@@ -19,6 +28,7 @@ const memories=[['firstRead','初读'],['afterword','读后'],['recommend','想�
 <template>
  <section class="cat-scroll wall">
   <div class="cat-actions"><h3>我的典藏</h3><span>{{wall.length}} 部</span><button @click="emit('select')">去藏书卡挑选</button></div>
+  <div v-if="message" class="cat-actions" role="status"><span>{{message}}</span><button v-if="restorable" :disabled="!ready" @click="setPrecious(true)">撤销撤下</button></div>
   <p v-if="!current">在藏书卡勾选「收入典藏」，就能把特别喜欢的作品陈列在这里。</p>
   <template v-else>
    <div class="cabinet">
@@ -30,7 +40,7 @@ const memories=[['firstRead','初读'],['afterword','读后'],['recommend','想�
    <button v-if="wall.length>limit" @click="limit+=12">再看十二部</button>
    <div class="memories" aria-live="polite">
     <div><h4>{{current.title}}</h4><p>{{[current.author,workState(current)].filter(Boolean).join(' · ')}}</p>
-     <div class="cat-actions"><button class="cat-main" @click="emit('visit',current)">翻开</button><button @click="emit('select',current)">编辑藏书卡</button></div>
+     <div class="cat-actions"><button class="cat-main" @click="emit('visit',current)">翻开</button><button @click="emit('select',current)">编辑藏书卡</button><button :disabled="!ready" @click="setPrecious()">撤下典藏</button></div>
     </div>
     <section>
      <blockquote v-if="record.favoriteLine">{{record.favoriteLine}}</blockquote>

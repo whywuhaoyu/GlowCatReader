@@ -23,6 +23,10 @@ export interface WritingProject {
   revision:number;created_at:string;updated_at:string;chapters:WritingChapter[]
 }
 export type ChapterSummary=Pick<WritingChapter,'id'|'title'|'updated_at'>&{words:number}
+export type WritingLibraryPlace={
+  project:string;chapter?:string;term:string;chapterQuery:string;listTop:number;indexTop:number
+  from:'works'|'chapter'|'resume'|'list'|'index'
+}
 export type ProjectSummary=Pick<WritingProject,'id'|'title'|'goal'|'setting'|'updated_at'|'revision'>&{chapter_count:number;chapters?:ChapterSummary[]}
 export interface ChapterSaved {
   project_id:string;revision:number;updated_at:string;saved_revision:number;chapter:WritingChapter

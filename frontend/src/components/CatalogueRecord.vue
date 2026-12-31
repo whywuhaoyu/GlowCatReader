@@ -5,6 +5,7 @@ import {fields,profile,saveProfile,workFormat,workKey,workProgress,workState,typ
 import {bookSeries} from '../book_series'
 import {desk,toggleFixed} from '../desk'
 import RecentCover from './RecentCover.vue'
+import AppSelect from './AppSelect.vue'
 const props=defineProps<{work:Work;works:Work[];series:boolean;ready:boolean}>()
 const emit=defineEmits<{dirty:[v:boolean];visit:[w:Work,detail?:boolean];select:[w:Work];list:[w:Work]}>()
 const info=ref<Profile>({...profile(props.work)}),message=ref('')
@@ -17,6 +18,9 @@ const keepsake=['firstRead','recommend','again'] as const
 const reflection=['favoriteLine','afterword'] as const
 const orders={reading:'推荐顺序',printed:'出版顺序',custom:'自定顺序'} as const
 const by=ref<keyof typeof orders>('reading')
+const orderOptions=Object.entries(orders).map(([value,label])=>({value:value as keyof typeof orders,label}))
+const choices=(values:string[])=>['',...values].map(value=>({value,label:value||'未指定'}))
+const kinds=choices(['正传','外传','番外','附录']),follows=choices(['追更中','等待完结','已追平','已完结','暂缓'])
 const guess=computed(()=>bookSeries(props.work.title))
 const matches=(key:'group'|'series')=>info.value[key]?.trim()?props.works.filter(w=>w===props.work||profile(w)[key]===info.value[key]?.trim()):[]
 const draft=(w:Work)=>w===props.work?info.value:profile(w)
@@ -24,9 +28,9 @@ const volumes=computed(()=>matches('series').sort((a,b)=>
  (Number(draft(a)[by.value])||Number(draft(a).volume)||Infinity)-(Number(draft(b)[by.value])||Number(draft(b).volume)||Infinity)))
 const versions=computed(()=>matches('group').sort((a,b)=>Number(!!draft(b).preferred)-Number(!!draft(a).preferred)))
 const missing=computed(()=>{
- const known=volumes.value.filter(w=>!draft(w).kind||draft(w).kind==='正传').map(w=>Number(draft(w).volume)).filter(n=>n>0)
+ const known=volumes.value.filter(w=>!draft(w).kind||draft(w).kind==='正传').map(w=>Number(draft(w).volume)).filter(n=>n>0).sort((a,b)=>a-b)
  const gaps:number[]=[]
- for(let i=1;i<known.length;i++)if(known[i]>known[i-1]+1)gaps.push(known[i-1]+1)
+ for(let i=1;i<known.length&&gaps.length<4;i++)for(let n=known[i-1]+1;n<known[i]&&gaps.length<4;n++)gaps.push(n)
  return gaps.slice(0,4).join('、')
 })
 const names=(k:'group'|'series')=>[...new Set(props.works.map(w=>profile(w)[k]).filter(Boolean))]
@@ -58,7 +62,7 @@ function setPin(){message.value=toggleFixed(props.work)?'已更新书桌':'书�
     <div class="cat-actions">
      <button type="button" @click="emit('visit',work,true)">作品详情</button>
      <button type="button" @click="setPin">{{pinned?'取消固定':'固定在书桌'}}</button>
-     <button type="button" @click="emit('list',work)">加入清单</button>
+     <button type="button" @click="emit('list',work)">选择清单</button>
     </div>
    </div>
   </header>
@@ -90,15 +94,15 @@ function setPin(){message.value=toggleFixed(props.work)?'已更新书桌':'书�
     <datalist id="cat-series"><option v-for="v in seriesNames" :key="v" :value="v"/></datalist>
     <label>卷号<input v-model.number="info.volume" type="number" min="1" max="9999"></label>
     <label>分册名称<input v-model="info.part" maxlength="100" placeholder="如上册、下册"></label>
-    <label>分册类型<select v-model="info.kind"><option value="">未指定</option><option v-for="v in ['正传','外传','番外','附录']" :key="v">{{v}}</option></select></label>
+    <div>分册类型<AppSelect :model-value="info.kind||''" label="分册类型" :options="kinds" @update:model-value="v=>info.kind=v"/></div>
     <label v-for="(name,k) in orders" :key="k">{{name}}<input v-model.number="info[k]" type="number" min="1" max="9999"></label>
-    <label>追更状态<select v-model="info.follow"><option value="">未指定</option><option v-for="v in ['追更中','等待完结','已追平','已完结','暂缓']" :key="v">{{v}}</option></select></label>
+    <div>追更状态<AppSelect :model-value="info.follow||''" label="追更状态" :options="follows" @update:model-value="v=>info.follow=v"/></div>
    </div>
    <label><input v-model="info.main" type="checkbox">作为主作品，以本册封面展示系列</label>
    <details v-if="volumes.length" open>
     <summary>{{info.series}}　{{volumes.length}} 部 · 整体进度 {{progress}}%</summary>
     <div class="cat-actions">
-     <select aria-label="分册排序" v-model="by"><option v-for="(name,k) in orders" :key="k" :value="k">{{name}}</option></select>
+     <AppSelect v-model="by" label="分册排序" :options="orderOptions"/>
      <button v-if="next" type="button" @click="emit('visit',next)">接着读 · {{next.title}}</button>
     </div>
     <p v-if="missing">可能缺少第 {{missing}} 卷，请核对卷号与顺序。</p>

@@ -236,7 +236,11 @@ async function verify(){
     }
     const discard=page.getByRole('dialog',{name:'核对未完成的导入'})
     const changePrefs=async(privacy,theme='light')=>{
-      await api('/preferences',{generation,items:{'inkdesk.privacy':privacy,'inkdesk.theme':theme}})
+      const study=await page.evaluate(()=>JSON.parse(localStorage.getItem('inkdesk.study.v1')||'{}'))
+      // 选择管理页独立主题，避免默认跟随书房覆盖深色、暖纸测试。
+      study.extend=false
+      if(!Object.hasOwn(study,'shared'))study.shared=null
+      await api('/preferences',{generation,items:{'inkdesk.privacy':privacy,'inkdesk.theme':theme,'inkdesk.study.v1':study}})
       await page.reload()
       await click('来源中心',page.locator('.folio-masthead'))
       await page.locator('.center-top').waitFor()
@@ -343,13 +347,13 @@ async function verify(){
     await counts(1,0)
     assert.equal(await app.getByText('不显示的名称').count(),0)
     await rows.first().getByRole('checkbox').check()
-    assert(await button('仅本地模式',app).isDisabled())
+    assert(await button('仅本地阅读',app).isDisabled())
     assert.equal(calls.slice(pos).filter(p=>p.endsWith('/rules/preview')).length,1)
     assert.equal(calls.slice(pos).filter(p=>p.endsWith('/rules/try')).length,0)
     await leave()
     assert.deepEqual((await state()).groups[0].members,combo)
     assert.equal((await comicList()).length,2)
-    console.log('漫画规则类型、图录、重启后混合组合、分级拒绝、深色主题和仅本地模式通过')
+    console.log('漫画规则类型、图录、重启后混合组合、分级拒绝、深色主题和仅本地阅读通过')
 
     await changePrefs({localOnly:false,showAdult:false})
     await start()

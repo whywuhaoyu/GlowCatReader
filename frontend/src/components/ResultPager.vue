@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight} from 'lucide-vue-next'
-const props=defineProps<{total:number;page:number;size:number;more?:boolean;canLoad?:boolean;label?:string;fixed?:boolean}>()
-const emit=defineEmits<{page:[number];size:[number];load:[]}>()
+const props=defineProps<{total:number;page:number;size:number;more?:boolean;label?:string;fixed?:boolean}>()
+const emit=defineEmits<{page:[number];size:[number]}>()
 const jump=ref('')
 const pages=computed(()=>Math.max(1,Math.ceil(props.total/props.size)))
 const current=computed(()=>Math.max(1,Math.min(pages.value,props.page)))
@@ -30,13 +30,13 @@ function go(n:number){
       <button aria-label="首页" title="已取得内容的第一页" :disabled="current===1" @click="go(1)"><ChevronsLeft/></button>
       <button aria-label="上一页" :disabled="current===1" @click="go(current-1)"><ChevronLeft/></button>
       <button v-for="n in numbers" :key="n" class="pager-digit" :aria-label="'第 '+n+' 页'" :aria-current="current===n?'page':undefined" @click="go(n)">{{n}}</button>
-      <span class="pager-position">{{current}}{{more?'':' / '+pages}}</span>
-      <button aria-label="下一页" :title="current===pages&&canLoad?'继续查询所选来源':'下一页'" :disabled="current===pages&&!canLoad" @click="current<pages?go(current+1):emit('load')"><ChevronRight/></button>
+      <span class="pager-position">{{current}} / {{pages}}</span>
+      <button aria-label="下一页" title="翻到已载入的下一页" :disabled="current===pages" @click="go(current+1)"><ChevronRight/></button>
       <button v-if="!more" aria-label="末页" :disabled="current===pages" @click="go(pages)"><ChevronsRight/></button>
     </div>
-    <span v-if="!more" class="pager-total">共 {{pages}} 页</span>
+    <span class="pager-total">{{more?'已载入':'共'}} {{pages}} 页</span>
     <form v-if="pages>1" @submit.prevent="go(Number(jump))">
-      <input type="number" min="1" :max="pages" step="1" :placeholder="String(current)" v-model="jump" required aria-label="跳转页码">
+      <input type="number" min="1" :max="pages" step="1" :placeholder="String(current)" v-model="jump" required aria-label="跳转页码" :title="'可跳转到已载入的第 1 至 '+pages+' 页'">
       <button type="submit" class="link">跳转</button>
     </form>
   </nav>
@@ -51,9 +51,9 @@ function go(n:number){
 .result-pager .pager-count{margin-right:auto;color:var(--ui-ink);white-space:nowrap}
 .pager-count span{margin-left:6px;color:var(--ui-muted)}
 .pager-numbers,.result-pager form{display:flex;align-items:center;gap:2px}
-.result-pager .pager-numbers button,.result-pager form button{padding:4px;min-width:30px;height:32px;background:transparent;border-color:transparent;color:var(--ui-ink)}
+.result-pager .pager-numbers button,.result-pager form button{padding:4px;min-width:32px;height:32px;background:transparent;border-color:transparent;color:var(--ui-ink)}
 .result-pager .pager-numbers button[aria-current=page]{background:var(--chosen);color:var(--ui-accent);font-weight:700}
-.result-pager button:disabled{opacity:.35}
+.result-pager button:disabled{color:var(--ui-muted);cursor:not-allowed}
 .result-pager svg{width:17px;height:17px}
 .result-pager select,.result-pager input{padding:4px 7px;width:auto;height:32px;border:1px solid var(--ui-line);color:var(--ui-ink);background-color:transparent}
 .result-pager input[type=number]{text-align:center;width:3.8em;appearance:textfield}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref,shallowRef} from 'vue'
+import {computed,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {checkFiles} from '../library_health'
 import {profile,saveProfile,workFormat,workKey,type Work} from '../catalogue'
 const props=defineProps<{works:Work[];ready:boolean;generation:string}>()
@@ -9,6 +9,14 @@ const finished=ref(false)
 const checked=shallowRef(new Map<string,string[]>())
 let request:AbortController|undefined
 onBeforeUnmount(()=>request?.abort())
+watch([()=>props.generation,()=>props.works],()=>{
+ request?.abort()
+ checked.value=new Map()
+ finished.value=false
+ progress.value=''
+ limit.value=80
+})
+watch(showIgnored,()=>limit.value=80)
 const issues=computed(()=>{
  const seen=new Map<string,number>()
  function labels(w:Work){
@@ -42,9 +50,10 @@ const issues=computed(()=>{
 function ignore(w:Work,flag:string){
  const p=profile(w),list=p.ignore||[]
  if(!saveProfile(w,{...p,ignore:list.includes(flag)?list.filter(k=>k!==flag):[...list,flag]}))progress.value='暂时不能保存忽略记录。'
+ else progress.value=list.includes(flag)?'已恢复提醒。':'已忽略这一项，可在「查看已忽略」中恢复提醒。'
 }
 async function inspect(){
- if(busy.value)return
+ if(busy.value||!props.ready)return
  const control=new AbortController(),signal=control.signal
  request=control;busy.value=true
  const total=props.works.length
@@ -54,7 +63,7 @@ async function inspect(){
   if(signal.aborted){progress.value='检查已取消，保留上次结果。';return}
   checked.value=found;finished.value=true
   progress.value='检查结束 · '+found.size+' 部已核对'+(failed?'，'+failed+' 部未完成':'')
- }finally{busy.value=false}
+ }catch{progress.value=signal.aborted?'检查已取消，保留上次结果。':'检查未完成，保留上次结果。请检查本机文件后重试。'}finally{busy.value=false}
 }
 </script>
 <template>
@@ -62,16 +71,17 @@ async function inspect(){
   <h3>藏书检查</h3>
   <p>先核对书目信息。进一步检查会在本机读取原件、封面、离线正文和漫画页，不会下载章节、改写文件或移除作品。</p>
   <div class="cat-actions">
-   <button v-if="!busy" :disabled="!ready" class="cat-main" @click="inspect">检查本地文件与目录</button>
+   <button v-if="!busy" :disabled="!ready||!works.length" class="cat-main" @click="inspect">检查本地文件与目录</button>
    <button v-else @click="request?.abort()">取消检查</button>
    <label><input type="checkbox" v-model="showIgnored">查看已忽略</label>
    <span role="status">{{progress}}</span>
   </div>
-  <p v-if="!issues.length">{{showIgnored?'没有已忽略的项目。':ready?'当前检查范围内未发现问题。':'部分书目尚未载入。'}}</p>
+  <p v-if="ready&&!works.length">当前没有可检查的作品。</p>
+  <p v-else-if="!issues.length">{{showIgnored?'没有已忽略的项目。':ready?'当前检查范围内未发现问题。':'部分书目尚未载入。'}}</p>
   <div v-for="{w,flag,ignored} in issues.slice(0,limit)" :key="workKey(w)+flag" class="cat-line">
    <span :title="w.title">{{w.title}}<small>{{workFormat(w)}} · {{flag}}</small></span>
    <button @click="emit('select',w)">藏书卡</button><button @click="emit('visit',w,true)">查看详情</button>
-   <button @click="ignore(w,flag)">{{ignored?'恢复提醒':'忽略'}}</button>
+   <button :disabled="!ready" @click="ignore(w,flag)">{{ignored?'恢复提醒':'忽略'}}</button>
   </div>
   <button v-if="issues.length>limit" @click="limit+=80">继续查看 · 还有 {{issues.length-limit}} 项</button>
  </section>
