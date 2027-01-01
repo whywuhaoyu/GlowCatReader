@@ -58,18 +58,22 @@ def register_routes(app, workbench):
     @app.post('/api/workbench/assistant/key', response_model=m.AssistantConfig)
     def assistant_key_save(request: m.AssistantKeyWrite):
         with workbench.bridge.lock, workbench.store.transaction(request.generation) as db:
-            workbench.bridge.credentials.write(request.key.get_secret_value())
             config = workbench.store.meta(db, 'reading_assistant_config') or {}
+            request.check_revision(config)
+            workbench.bridge.credentials.write(request.key.get_secret_value())
+            config.pop('key_pending', None)
             config['revision'] = uid()
             workbench.store.set_meta(db, 'reading_assistant_config', config)
             workbench.store.set_meta(db, 'reading_assistant_consent', '')
         return workbench.bridge.config()
 
     @app.post('/api/workbench/assistant/key/delete', response_model=m.AssistantConfig)
-    def assistant_key_delete(request: Write):
+    def assistant_key_delete(request: m.AssistantRevision):
         with workbench.bridge.lock, workbench.store.transaction(request.generation) as db:
-            workbench.bridge.credentials.delete()
             config = workbench.store.meta(db, 'reading_assistant_config') or {}
+            request.check_revision(config)
+            workbench.bridge.credentials.delete()
+            config.pop('key_pending', None)
             config['revision'] = uid()
             workbench.store.set_meta(db, 'reading_assistant_config', config)
             workbench.store.set_meta(db, 'reading_assistant_consent', '')

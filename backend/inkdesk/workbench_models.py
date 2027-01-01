@@ -293,16 +293,26 @@ class AssistantConfig(Contract):
     base_url: str = ''
     model: str = ''
     has_key: bool = False
+    key_detached: bool = False
     revision: str = ''
 
 
-class AssistantConfigWrite(Write):
+class AssistantRevision(Write):
+    revision: str | None = Field(default=None, max_length=64)
+
+    def check_revision(self, config):
+        if self.revision is not None and self.revision != config.get('revision', ''):
+            raise ValueError('模型配置已变化。请重新打开设置，核对接口后再保存。')
+
+
+class AssistantConfigWrite(AssistantRevision):
+    reuse_key: bool = False
     provider: Literal['local', 'external']
     base_url: str = Field(default='', max_length=2048)
     model: str = Field(default='', max_length=200)
 
 
-class AssistantKeyWrite(Write):
+class AssistantKeyWrite(AssistantRevision):
     key: SecretStr
 
 

@@ -276,7 +276,7 @@ async function run() {
         await pageField.fill('2')
         await pageField.press('Enter')
         await settledPage(2, 125)
-        await button('返回原阅读位置').click()
+        await button('回到查阅前').click()
         await settledPage(1, 125)
         assert(Math.abs(await ratio() - 0.42) < 0.01, '直接输入页码的回跳必须同时恢复比例和页内位置')
         await pdfButton('适合宽度').click()
@@ -832,17 +832,64 @@ async function run() {
       assert.equal(await heading.getAttribute('aria-label'), before)
       assert.equal(await button('重试切章').count(), 0)
       assert.equal(await previous.count(), 0)
-      await button('从头重读').click()
-      await page.getByText('已从头重读，原位置保存在阅读记录中。', {exact: true}).waitFor()
+      // 先收到重读记录，后收到进度写入结果。后一条完成前不能提示成功或把用户带到不可点击的页眉。
+      const done=page.getByText('已从头重读，原位置保存在阅读记录中。', {exact:true})
+      const reader=page.locator('.book-reader')
+      const statePath='**/api/books/'+firstBook.id+'/state'
+      let release
+      const pending=new Promise(resolve=>{release=resolve})
+      const holdStart=async route=>{
+        if(route.request().postDataJSON()?.chapter===0)await pending
+        await route.continue()
+      }
+      await page.route(statePath,holdStart)
+      try{
+        const writing=page.waitForRequest(req=>req.url().endsWith('/books/'+firstBook.id+'/state')&&req.postDataJSON()?.chapter===0)
+        await button('从头重读').click()
+        await writing
+        assert(await reader.evaluate(el=>el.inert))
+        assert(!await done.isVisible())
+        await page.getByText('正在核对阅读位置…',{exact:true}).waitFor()
+      }finally{release()}
+      await done.waitFor()
+      await page.unroute(statePath,holdStart)
+      assert(await reader.evaluate(el=>!el.inert&&el.contains(document.activeElement)),'重读完成后正文应已可操作并接回焦点')
       assert.equal(await failed.count(), 0)
       assert.notEqual(await heading.getAttribute('aria-label'), before)
       await history()
       await previous.first().waitFor()
+      assert.equal(await page.locator('.book-travel button').first().getAttribute('aria-label'),'回到重读前')
       assert.equal(await previous.count(), 1)
       await previous.click()
       await page.waitForFunction(title => document.querySelector('.book-chapter h1')?.getAttribute('aria-label') === title, before)
+      assert(!await done.isVisible(),'回到原章时不再显示开篇的提示')
+      // 新一轮已经登记，写开篇失败时只补交同一条进度，不能重复计次。
+      const writes=[]
+      const delayWrite=async route=>{
+        const data=route.request().postDataJSON()
+        if(data?.chapter===0){
+          writes.push(data.request_id)
+          if(writes.length===1)return route.fulfill({status:503,json:{detail:'测试进度写入失败'}})
+        }
+        await route.continue()
+      }
+      await page.route(statePath,delayWrite)
+      await history()
+      await button('从头重读').click()
+      await failed.filter({hasText:'测试进度写入失败'}).waitFor()
+      assert(!await done.isVisible())
+      await button('重试保存进度').click()
+      await page.getByText('阅读进度已保存',{exact:true}).waitFor()
+      await page.unroute(statePath,delayWrite)
+      assert(writes.length>=2&&writes[0]&&writes[0]===writes[1])
+      assert.equal(await failed.count(),0)
+      await history()
+      await previous.nth(1).waitFor()
+      assert.equal(await previous.count(),2)
+      await previous.first().click()
+      await page.waitForFunction(title => document.querySelector('.book-chapter h1')?.getAttribute('aria-label') === title, before)
       await back()
-      console.log('重读失败后重试、旧错误清除和原位置恢复通过')
+      console.log('开篇读取、延迟写入、重试保存不重复计次和重读前位置恢复通过')
     }
     if (!only || only === 'compare') {
       const text = ['第一章 夜航', '  🌙 河畔的暮色。', '沿着细窄的纤道继续向前。'.repeat(106), '山在水那边。'].join('\r\n')

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,defineAsyncComponent,nextTick,onBeforeMount,onUnmounted,ref,shallowRef,watch,watchEffect} from 'vue'
+import {cycleDialogFocus} from './shelf_layout'
 import {BookOpen,ShieldCheck,X} from 'lucide-vue-next'
 import {ApiError,api,native} from './api'
 import {hydrateStudy,useStudyPalette,studyImmersive} from './study'
@@ -344,7 +345,7 @@ async function restoreHome(excerptReady=false){
   returnControl=undefined
   savedHomeTop=0
 }
-let restoreNotice='',unconfirmedGeneration=''
+let restoreNotice='',restoreFromGeneration=''
 const privacyIssue=ref<PrivacyIssue>(),confirmReset=ref(false)
 async function resetAndReload(){
   if(!privacyIssue.value||!confirmReset.value)return
@@ -372,7 +373,7 @@ async function initialize(){
   }
   if(typeof info.generation!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(info.generation))
     throw new Error('无法核实当前书库，请重新加载。')
-  const switched=!!restoreNotice&&unconfirmedGeneration!==info.generation
+  const switched=!!restoreNotice&&!!restoreFromGeneration&&restoreFromGeneration!==info.generation
   if(generation.value&&generation.value!==info.generation){
     quietReading.value=false
     // 暂存输入只在原资料库中复用，避免旧库的作品、预览和引用出现在另一书库。
@@ -408,8 +409,8 @@ async function initialize(){
   load()
   if(restoreNotice){
     tab.value='recent'
-    notice.value=switched?restoreNotice:'未检测到书库切换。原书库仍在使用，请核对后再恢复。'
-    restoreNotice=unconfirmedGeneration=''
+    notice.value=(!restoreFromGeneration||switched)?restoreNotice:'未检测到书库切换。原书库仍在使用，请核对后再恢复。'
+    restoreNotice=restoreFromGeneration=''
   }
   if(warning)notice.value+=warning
   if(!switched)recordVersion()
@@ -580,8 +581,8 @@ function closeModels(){
     void assistant.value?.refreshStatus()
   })
 }
-function afterRestore(message:string,uncertain=false){
-  unconfirmedGeneration=uncertain?generation.value:''
+function afterRestore(message:string,verifySwitch=false){
+  restoreFromGeneration=verifySwitch?generation.value:''
   pausePreferenceSync()
   ready.value=false
   restoreNotice=message
@@ -675,7 +676,8 @@ function privacyShortcut(e:KeyboardEvent){
 function conceal(fromSite=false){
   void clearPlatforms()
   // 沉浸模式或弹窗里不切页面、不卸载草稿。最上层实色遮挡，解除后仍是原来的阅读位置。
-  if(immersive.value||document.querySelector('dialog[open],[aria-modal=true]')){
+  const sensitiveSettings=currentTab.value==='settings'&&(settings.value==='data'||settings.value==='models')
+  if(immersive.value||sensitiveSettings||document.querySelector('dialog[open],[aria-modal=true]')){
     curtain.value?.showModal()
     curtainOpen.value=!!curtain.value?.open
     return
@@ -745,7 +747,7 @@ onUnmounted(()=>{
 
 <template>
   <AppTooltip/>
-  <dialog ref="curtain" class="ui privacy-curtain" aria-label="内容已隐藏" @close="curtainOpen=!!curtain?.open" @cancel.prevent @keydown.stop>
+  <dialog ref="curtain" class="ui privacy-curtain" aria-label="内容已隐藏" @close="curtainOpen=!!curtain?.open" @cancel.prevent @keydown.stop @keydown.tab="cycleDialogFocus">
     <section>
       <ShieldCheck aria-hidden="true"/>
       <h2 tabindex="-1" autofocus>内容已隐藏</h2>
@@ -868,7 +870,7 @@ onUnmounted(()=>{
     </form>
   </dialog>
   <dialog class="ui model-window" ref="modelDialog" aria-labelledby="model-heading" :aria-modal="modelOpen||undefined"
-    @cancel.prevent="closeModels" @keydown.stop>
+    @cancel.prevent="closeModels" @keydown.stop @keydown.tab="cycleDialogFocus">
     <section class="sheet">
       <header class="sheet-top">
         <h2 id="model-heading">阅读与写作助手</h2>
@@ -880,7 +882,7 @@ onUnmounted(()=>{
       </div>
     </section>
   </dialog>
-  <dialog ref="closePreferenceDialog" class="ui" aria-label="偏好尚未同步">
+  <dialog ref="closePreferenceDialog" class="ui" aria-label="偏好尚未同步" @keydown.tab="cycleDialogFocus">
     <section class="sheet">
       <header class="sheet-top"><h2>偏好尚未同步</h2></header>
       <p class="sheet-body">{{preferenceWarning}}仍要退出吗？</p>

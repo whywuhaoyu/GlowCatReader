@@ -79,6 +79,8 @@ html,body,#app {width:100%;height:100%;min-width:0;min-height:0;margin:0;padding
   display:inline-flex;align-items:center;justify-content:center;text-decoration:none;gap:7px;
   cursor:pointer;white-space:nowrap;height:auto;width:auto;font-weight:500;flex-shrink:0;
 }
+/* 反色切换时同时插值前景和背景，中途文字会融进底色。保留边框反馈。 */
+.ui:is(.preferences,.model-window) :is(button,a,input,select,textarea){transition-property:border-color}
 .ui :is(input,select,textarea){width:100%;outline:none}
 .ui textarea{resize:vertical;line-height:1.8;min-height:5.8em;white-space:pre-wrap}
 .ui select:not(.app-select-native):enabled:hover{color:var(--ui-ink);background-color:var(--ui-hover)}
@@ -167,11 +169,11 @@ button.primary:disabled,.ui button.primary:disabled{
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 
 .ui.new-work{background:transparent;color:var(--ui-ink);border:0;padding:0;width:min(528px,calc(100vw - 56px));border-radius:12px;box-shadow:0 18px 70px #0002}
-.ui.model-window{border:0;background:transparent;color:var(--ui-ink);padding:0;width:min(660px,calc(100vw - 48px));max-height:none;overflow:visible}
-.ui.model-window .sheet{width:100%;max-height:calc(100dvh - 42px)}
+.ui.model-window{border:0;background:transparent;color:var(--ui-ink);padding:0;width:min(976px,calc(100vw - 48px));max-height:none;overflow:visible}
+.ui.model-window .sheet{width:100%;height:min(622px,calc(100dvh - 42px));max-height:calc(100dvh - 42px)}
 .ui.model-window .sheet>.sheet-top{padding:12px 22px}
-.ui.model-window .sheet>.sheet-body{padding:0 22px;overscroll-behavior:contain}
-.ui.model-window h2{font-size:17px}
+.ui.model-window .sheet>.sheet-body{flex:1;padding:0 22px;overscroll-behavior:contain;scrollbar-gutter:stable;scroll-padding-bottom:76px}
+.ui.model-window .sheet-top h2{font:600 var(--desk-subtitle)/1.5 var(--ink-serif)}
 .ui.model-window .model-notice{padding:10px 0;overflow-wrap:anywhere}
 .ui.new-work::backdrop,.ui.model-window::backdrop{background:var(--folio-scrim)}
 .ui.new-work label>span{display:flex;align-items:center;justify-content:space-between}
@@ -216,6 +218,7 @@ button.primary:disabled,.ui button.primary:disabled{
   .theme-frame,.ink-book-cover:not(:has(.cover-hidden)),.sample-volume,.flat-jacket,.bound-volume,
   :is(.ink-book-cover,.sample-volume,.flat-jacket,.bound-volume) svg:not(.cover-hidden),
   :is(.ink-book-cover,.sample-volume,.flat-jacket,.bound-volume) foreignObject,
+  .room-thumb,.study-proof .room-scene,.binding-room .room-scene,.proof-palette button>span,
   .sheet-swatches i,.study-inks i,.source-swatch,.reader-theme-swatch,.cr-papers i,
   .binding-inks button[aria-label],.press-inks.cloth button,.cr-swatches button,.reader-color-dot{
     forced-color-adjust:none

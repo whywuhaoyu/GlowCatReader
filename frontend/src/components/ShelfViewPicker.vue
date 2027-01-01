@@ -75,7 +75,7 @@ function spacing(value:Study['spacing']){updateStudy(family.value,{spacing:value
         <button v-if="real" class="full-room" @click="close();studyImmersive=true"><Maximize2/>沉浸浏览 <kbd>Esc 退出</kbd></button>
       </template>
     </div>
-    <div v-if="!ordinary" :id="uid+'-r'" popover="auto" ref="space" class="study-pop study-room-picker" @toggle="shown" @keydown.esc.stop.prevent="close(true)">
+    <div v-if="!ordinary" :id="uid+'-r'" popover="auto" ref="space" class="study-pop study-room-picker" aria-label="快速切换书房" @toggle="shown" @keydown.esc.stop.prevent="close(true)">
       <StudyChoices :family="family" @settings="close(true);emit('settings')"/>
     </div>
   </div>
@@ -96,7 +96,11 @@ function spacing(value:Study['spacing']){updateStudy(family.value,{spacing:value
   background:var(--ui-control);color:var(--ui-ink);box-shadow:0 12px 48px #111c1c30,0 2px 8px #111c1c0d;
   text-align:left;font:400 var(--desk-size)/1.5 var(--font-ui);white-space:normal;box-sizing:border-box
 }
-.study-picker .study-room-picker{width:clamp(308px,22em,368px);padding:12px 16px}
+.study-picker .study-room-picker{
+  width:min(68em,var(--room-span,calc(100vw - 20px)));padding:9px 16px 12px;
+  box-shadow:0 8px 26px #111c1c24,0 1px 3px #111c1c0d
+}
+@media(max-width:1000px),(max-height:700px){.study-picker .study-room-picker{padding:6px 10px 9px}}
 .study-picker .study-modes{width:384px}
 .study-modes h3{display:flex;align-items:center;justify-content:space-between;font:600 var(--desk-subtitle)/1.5 var(--ink-serif);margin:0 0 8px;color:var(--ui-ink)}
 .study-modes p,.study-modes h3 small{margin:0 0 4px;font:400 var(--desk-small)/1.5 var(--font-ui);color:var(--ui-muted)}

@@ -162,10 +162,11 @@ class AssistantEngine:
         with self.store.read() as db:
             value = self.store.meta(db, 'reading_assistant_config') or {}
         provider = value.get('provider', 'local')
-        has_key = bool(self.credentials.read()) if (provider == 'external' and os.name == 'nt') else False
+        stored = provider == 'external' and os.name == 'nt' and bool(self.credentials.read())
+        detached = stored and bool(value.get('key_pending'))
         return {'provider': provider, 'base_url': value.get('base_url', ''),
                 'model': value.get('model', ''), 'revision': value.get('revision', ''),
-                'has_key': has_key}
+                'has_key': stored and not detached, 'key_detached': detached}
 
     def save_config(self, request):
         provider, base, model = request.provider, request.base_url.strip().rstrip('/'), request.model.strip()
@@ -175,10 +176,22 @@ class AssistantEngine:
                 raise ValueError('请输入有效的在线模型接口地址。')
             if parsed.scheme == 'http' and parsed.hostname not in ('localhost', '127.0.0.1', '::1'):
                 raise ValueError('非本机在线模型接口请使用 HTTPS。')
+            if any(c.isspace() or c in '\\?#' for c in base) or parsed.path.lower().endswith('/chat/completions'):
+                raise ValueError('请填写接口的基础地址，不含查询参数和 /chat/completions。')
             if not model:
                 raise ValueError('请输入在线模型名称。')
         with self.lock, self.store.transaction(request.generation) as db:
-            self.store.set_meta(db, 'reading_assistant_config', {'provider': provider, 'base_url': base, 'model': model, 'revision': str(uuid4())})
+            before = self.store.meta(db, 'reading_assistant_config') or {}
+            request.check_revision(before)
+            # 地址与凭据分开写入。第二步中断时，原密钥仍在本机，但新地址不能使用它。
+            pending = bool(before.get('key_pending')) or before.get('base_url', '') != base
+            if provider == 'external' and request.reuse_key:
+                if os.name != 'nt' or not self.credentials.read():
+                    raise ValueError('未找到可沿用的密钥，请重新填写。')
+                pending = False
+            self.store.set_meta(db, 'reading_assistant_config', {
+                'provider': provider, 'base_url': base, 'model': model,
+                'revision': str(uuid4()), 'key_pending': pending})
             self.store.set_meta(db, 'reading_assistant_consent', '')
         return self.config()
 
@@ -198,10 +211,13 @@ class AssistantEngine:
                     'multi_turn': True, 'knowledge_qa': True}
         configured = bool(config['base_url'] and config['model'] and config['has_key'])
         token = self.consent_token(config)
+        message = '在线模型已配置。' if configured else '请先配置在线模型和密钥。'
+        if config['key_detached']:
+            message = '接口地址已更改，请核实已存密钥或填写新密钥。'
         with self.store.transaction() as db:
             consent = self.store.meta(db, 'reading_assistant_consent')
         return {'phase': 'ready' if self.enabled and configured else 'offline',
-                'message': '在线模型已配置。' if configured else '请先配置在线模型和密钥。',
+                'message': message,
                 'owned': False, 'model': {'name': config['model'], 'location': 'external', 'configured': configured},
                 'consent_required': configured and consent != token, 'consent_key': token,
                 'instance_id': 'inkdesk-online:' + token, 'multi_turn': True, 'knowledge_qa': True}

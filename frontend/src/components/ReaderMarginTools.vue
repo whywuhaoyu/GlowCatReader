@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, Bookmark, CornerUpLeft, CaseSensitive, Ellipsis, Highlighter, List, Pin, Ruler, Search } from 'lucide-vue-next'
 
-defineProps<{online:boolean; title:string; backLabel:string; reviewing:boolean; canReturn:boolean; searchReturn:boolean; returnTitle:string; busy:boolean; marked:boolean; guideMode:'off'|'follow'|'fixed'}>()
+defineProps<{online:boolean; title:string; backLabel:string; reviewing:boolean; canReturn:boolean; returnLabel:string; returnTitle:string; busy:boolean; marked:boolean; guideMode:'off'|'follow'|'fixed'}>()
 defineEmits<{back:[]; return:[]; browse:[panel:'toc'|'bookmarks'|'notes'|'search']; settings:[]; tools:[]; guide:[fixed:boolean]}>()
 </script>
 
@@ -11,9 +11,9 @@ defineEmits<{back:[]; return:[]; browse:[panel:'toc'|'bookmarks'|'notes'|'search
       <ArrowLeft/><span v-if="reviewing">{{backLabel}}</span><b>{{title.startsWith('《')?title:'《'+title+'》'}}</b>
     </button>
     <nav class="book-margin-tools" aria-label="页边工具">
-      <button v-if="canReturn" class="book-margin-return" :aria-label="searchReturn?'回到查找前':'回到查阅前的位置'"
+      <button v-if="canReturn" class="book-margin-return" :aria-label="returnLabel"
         :title="returnTitle"
-        :disabled="busy" @click="$emit('return')"><CornerUpLeft/><span>{{searchReturn?'回到查找前':'回到查阅前'}}</span></button>
+        :disabled="busy" @click="$emit('return')"><CornerUpLeft/><span>{{returnLabel}}</span></button>
       <button aria-label="打开目录" title="目录、书签、摘录与笔记" @click="$emit('browse','toc')"><List/><span>目录</span></button>
       <button aria-label="书中搜索" title="搜索正文（Ctrl + F）" @click="$emit('browse','search')"><Search/><span>搜索</span></button>
       <button aria-label="查看书签" :title="marked?'查看书签 · 当前位置已加书签':'查看或添加书签'"

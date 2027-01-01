@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "光猫阅读本机接口",
-    "version": "0.2.9"
+    "version": "0.2.10"
   },
   "paths": {
     "/api/health": {
@@ -1910,7 +1910,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/inkdesk__material_models__Write"
+                "$ref": "#/components/schemas/AssistantRevision"
               }
             }
           },
@@ -9889,6 +9889,11 @@
             "title": "Has Key",
             "default": false
           },
+          "key_detached": {
+            "type": "boolean",
+            "title": "Key Detached",
+            "default": false
+          },
           "revision": {
             "type": "string",
             "title": "Revision",
@@ -9908,6 +9913,23 @@
             "type": "string",
             "minLength": 1,
             "title": "Generation"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "reuse_key": {
+            "type": "boolean",
+            "title": "Reuse Key",
+            "default": false
           },
           "provider": {
             "type": "string",
@@ -9945,6 +9967,18 @@
             "minLength": 1,
             "title": "Generation"
           },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
           "key": {
             "type": "string",
             "format": "password",
@@ -9959,6 +9993,33 @@
           "key"
         ],
         "title": "AssistantKeyWrite"
+      },
+      "AssistantRevision": {
+        "properties": {
+          "generation": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Generation"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generation"
+        ],
+        "title": "AssistantRevision"
       },
       "AssistantStatus": {
         "properties": {

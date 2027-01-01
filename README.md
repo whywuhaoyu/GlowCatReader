@@ -8,7 +8,7 @@
 
 **[下载安装版][setup]** · **[下载便携版][zip]** · Windows x64
 
-[安装与升级](#安装与升级) · [使用说明](docs/使用说明.md) · [v0.2.9 更新说明](docs/releases/v0.2.9.md)
+[安装与升级](#安装与升级) · [使用说明](docs/使用说明.md) · [v0.2.10 更新说明](docs/releases/v0.2.10.md)
 
 </div>
 
@@ -17,6 +17,8 @@
 有时忘了书名，倒记得「左上角那本，绿封面，画着一座灯塔」。光猫的书架可以自己摆，那本书下次还在老地方。
 
 **第一次打开，书架是空的。** 图里用的是[虚构的样书和手稿](BUILD.md#手动打开示例书库)。导入的书、笔记和文稿都保存在本机，离线就能读写，无需注册。
+
+**v0.2.10**　「书房」面板现在会跟着书架上的按钮打开。想换个字号，先[读一段样文](#把一页书调到读着舒服)。想查某次更新，到「设置 → 关于光猫阅读」按版本和关键词一起找。
 
 ## 放进第一本书
 
@@ -43,6 +45,16 @@
 
 只记得半句话，也可以按 **Ctrl + K** 跨书搜正文或笔记。在「摘录与笔记」里，还能把整本书已保存的摘录导出为 Markdown。[找回书签和笔记](docs/使用说明.md#从书架找回书签和笔记)
 
+## 把一页书调到读着舒服
+
+打开「设置 → 小说阅读」，先用「字号实样」读右边那段《海岸手记》。读完一行，眼睛总找不到下一行的开头，就把行距拉开一点。再点「版心缩览」，看看整页是不是太满。
+
+![小说阅读设置。左边调整字体、字号和行距，右边按实际大小排出《海岸手记》的一段正文](docs/assets/v0210/reading.png)
+
+只想改手上这一本，在阅读器里点「排版 → 仅本书」。下次改默认排版，它还会保留自己的样子。
+
+漫画也有[单独的样张](docs/assets/v0210/comic.png)。挑一本从右往左翻的漫画，先看左右两页的顺序。读条漫，就切到「纵向连续」，看看画面在窗口里占多宽。
+
 ## 书放在哪儿，封面用哪一张
 
 书架顶部有七间「书房」可选。海岸书房把封面铺开，胡桃木私人藏书馆在书柜旁留了一栏放简介。喜欢只看一排书脊，就在「视图」里选「实体书脊」。用方向键选中一本，按空格抽出来，按 Enter 开读。
@@ -55,7 +67,7 @@
 
 八类装帧既能给单本用，也能批量选。只想给几本古籍换线装，就在「整理书架」里勾选它们，打开「封面工坊」。光猫会跳过已有图片、单独选过款、锁定或受隐私保护的书。
 
-想让以后导入的无封面书也用上同一款，在「偏好设置」里搜「线装」。小说和漫画可分别设默认装帧。应用前，先看清现有藏书里哪些也会跟着换。
+想让以后导入的无封面书也用上同一款，在「设置」里按 **Ctrl + F** 搜「线装」。小说和漫画可以分别设默认装帧。点「在书架中预览」，挨本翻一遍，看看长书名挤不挤。点「应用默认装帧」前，留意哪些旧书也会跟着换。
 
 ## 写到一半，明天再接着写
 
@@ -76,7 +88,7 @@
 <details>
 <summary>哪些来源能搜、能直接读、能离线看？</summary>
 
-v0.2.9 收录 85 个作品来源。以下是 2026 年 12 月 26 日的核对结果，具体书目、访问条件和授权以原站为准。
+v0.2.10 收录 85 个作品来源。以下是 2026 年 12 月 26 日的核对结果，具体书目、访问条件和授权以原站为准。
 
 | 作品来源 | 检索范围 | 离线阅读 |
 | --- | --- | --- |
@@ -101,21 +113,21 @@ v0.2.9 收录 85 个作品来源。以下是 2026 年 12 月 26 日的核对结�
 | [安装版 EXE][setup] | 运行安装程序，之后从开始菜单打开「光猫阅读」 | 选原安装目录更新，已有的 `inkdesk.env` 会保留 |
 | [便携版 ZIP][zip] | 完整解压，保留 `backend` 和 `third-party`，运行 `GlowCatReader.exe` | 解压到新目录。若自定义过数据路径，首次启动前复制旧版的 `inkdesk.env` |
 
-**升级前**，保存稿件，在「设置 → 数据与备份」创建备份，再退出旧版。 漫画如果选了「原位置引用」，请另存原件，或勾选「同时备份引用漫画的原文件」。
+**升级前**，保存稿件，在「设置 → 数据与备份」创建备份，再退出旧版。漫画如果选了「原位置引用」，请另存原件，或勾选「同时备份引用漫画的原文件」。
 
 安装版和便携版默认共用本机书库，请避免同时打开同一份数据。升级后如果书架变空，先到「设置 → 数据与备份 → 打开数据目录」核对路径。默认目录沿用了旧名 `%LOCALAPPDATA%\InkDesk`。**恢复备份会切换整套书库，无法合并后来新增的进度和稿件。** [备份范围](docs/离线备份.md) · [换机与恢复](docs/迁移与恢复.md)
 
 <details>
 <summary>核对下载文件和程序版本</summary>
 
-从 [v0.2.9 发布页][release] 下载 [SHA256SUMS.txt][checksums]，在下载目录打开 PowerShell，运行对应的一行，逐位比对同名文件的 SHA-256。
+从 [v0.2.10 发布页][release] 下载 [SHA256SUMS.txt][checksums]，在下载目录打开 PowerShell，运行对应的一行，逐位比对同名文件的 SHA-256。
 
 ```powershell
-Get-FileHash .\GlowCatReader-v0.2.9-windows-x64-setup.exe -Algorithm SHA256
-Get-FileHash .\GlowCatReader-v0.2.9-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\GlowCatReader-v0.2.10-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\GlowCatReader-v0.2.10-windows-x64.zip -Algorithm SHA256
 ```
 
-各程序文件的摘要见[发行清单][manifest]。安装后可在「设置 → 关于光猫阅读」查看版本号和更新记录。
+各程序文件的摘要见[发行清单][manifest]。在「设置 → 关于光猫阅读」可以查看当前版本和[离线更新记录](docs/assets/v0210/history.png)。想知道哪次更新改了装帧，试着搜 `0.2.7 装帧`。
 
 </details>
 
@@ -129,8 +141,8 @@ Get-FileHash .\GlowCatReader-v0.2.9-windows-x64.zip -Algorithm SHA256
 
 原创代码和随附的原创示例采用 [MIT 许可](LICENSE)，保留来自 StudyDesk 的版权声明。依赖、字体和演示素材见[第三方声明](docs/third-party/README.md)。
 
-[release]: https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.9
-[setup]: https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.9/GlowCatReader-v0.2.9-windows-x64-setup.exe
-[zip]: https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.9/GlowCatReader-v0.2.9-windows-x64.zip
-[checksums]: https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.9/GlowCatReader-v0.2.9-SHA256SUMS.txt
-[manifest]: https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.9/GlowCatReader-v0.2.9-manifest.json
+[release]: https://github.com/whywuhaoyu/GlowCatReader/releases/tag/v0.2.10
+[setup]: https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.10/GlowCatReader-v0.2.10-windows-x64-setup.exe
+[zip]: https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.10/GlowCatReader-v0.2.10-windows-x64.zip
+[checksums]: https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.10/GlowCatReader-v0.2.10-SHA256SUMS.txt
+[manifest]: https://github.com/whywuhaoyu/GlowCatReader/releases/download/v0.2.10/GlowCatReader-v0.2.10-manifest.json

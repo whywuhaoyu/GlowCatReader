@@ -23,6 +23,10 @@ export const arrangements={auto:'随书房',spine:'实体书脊',front:'正面�
 export type Arrangement=keyof typeof arrangements
 export type Direction='A'|'B'|'C'
 export const woodNames={auto:'随书房',nut:'胡桃木',oak:'白橡木',elm:'榆木',pine:'松木',stone:'浅色石材'}
+export const studyStyles=[{value:'A',label:'底部题录'},{value:'B',label:'右侧题录'},{value:'C',label:'主书展台'}] as const
+export const studyEdges=[{value:'plain',label:'原样'},{value:'thin',label:'薄边'},{value:'brass',label:'黄铜细线'}] as const
+export const studyLight=[{value:-1,label:'冷调'},{value:0,label:'自然'},{value:1,label:'暖调'}]
+export const studyFronts=[-1,0,25,50,75,100].map(value=>({value,label:value===-1?'随书房':value+'%'}))
 export const roomDetails=()=>({wood:'auto' as keyof typeof woodNames,edge:'plain' as 'plain'|'brass'|'thin',light:100,warmth:0,lean:100,fronts:-1,plaque:true})
 export type Study=ReturnType<typeof roomDetails>&{
   poses:boolean;

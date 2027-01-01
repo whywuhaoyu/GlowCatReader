@@ -273,12 +273,16 @@ export function useShelfLayout(section:'shelf'|'comics'){
 }
 
 export function cycleDialogFocus(e:KeyboardEvent){
-  if(e.defaultPrevented)return
+  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return
   const dialog=e.currentTarget as HTMLDialogElement
-  const items=Array.from(dialog.querySelectorAll<HTMLElement>('button:enabled,input:enabled'))
-    .filter(n=>n.tabIndex>=0&&n.getClientRects().length)
+  const active=document.activeElement
+  if(active?.closest('dialog')!==dialog)return
+  // WebView2 在弹窗首尾会多停一拍。样架的按钮仍有尺寸，但 inert 区域不能接收焦点。
+  const items=Array.from(dialog.querySelectorAll<HTMLElement>('button:enabled,input:enabled,textarea:enabled,select:enabled,summary,a[href],[tabindex]'))
+    .filter(n=>n.tabIndex>=0&&!n.matches(':disabled')&&!n.closest('[inert]')&&n.closest('dialog')===dialog
+      &&n.getClientRects().length&&getComputedStyle(n).visibility==='visible')
   const first=items[0],last=items[items.length-1]
-  if(!first||(e.shiftKey?first:last)!==document.activeElement)return
+  if(!first||(e.shiftKey?first:last)!==active&&!active.matches('[autofocus][tabindex="-1"]'))return
   e.preventDefault()
   const target=e.shiftKey?last:first
   target.focus()
@@ -287,24 +291,61 @@ export function cycleDialogFocus(e:KeyboardEvent){
 /** 原生 popover 进入顶层后用客户区坐标定位，字号、布局和窗口变化时重新避让。 */
 export function useShelfPopup(){
  let panel:HTMLElement|undefined,trigger:HTMLElement|undefined
- let observing:ResizeObserver|undefined
+ let observing:ResizeObserver|undefined,changes:MutationObserver|undefined
+ let shelf:HTMLElement|undefined,scene:HTMLElement|undefined
+ // 快捷栏的锚点始终是按钮。仅在挡住书时临时缩览整座书架，保留分页、书位和底部题录。
+ function fitShelf(){
+  if(!shelf||!panel?.matches(':popover-open'))return
+  const next=shelf.querySelector<HTMLElement>('.study-room > .room-scene')??undefined
+  if(scene!==next){
+   if(scene){
+    observing?.unobserve(scene)
+    scene.style.removeProperty('--room-overview')
+   }
+   scene=next
+   if(scene)observing?.observe(scene)
+  }
+  if(!scene)return
+  const area=scene.getBoundingClientRect()
+  if(!area.height)return
+  const available=area.bottom-panel.getBoundingClientRect().bottom-12
+  let upper=area.bottom
+  // 木箱与平放书的命中框只覆盖露出的部分，另量书体，避免压住斜向书口。
+  const volumes=scene.querySelectorAll<HTMLElement>(
+   ':scope > .room-book,:scope > :is(.bin-volume,.laid-volume,.resting-volume) :is(.bf,.edge.top)'
+  )
+  volumes.forEach(el=>{
+   const box=el.getBoundingClientRect()
+   if(box.height>0)upper=Math.min(upper,box.top)
+  })
+  // 上次缩览可能依然有效，先还原到未缩放的逻辑高度，避免重复缩小。
+  const occupied=(area.bottom-upper)*scene.offsetHeight/area.height
+  const scale=occupied>available&&occupied>0?Math.min(1,Math.max(.45,available/occupied)):1
+  if(scale<1)scene.style.setProperty('--room-overview',scale.toFixed(5))
+  else scene.style.removeProperty('--room-overview')
+ }
  function position(){
   if(!panel||!trigger||!panel.matches(':popover-open'))return
   const rect=trigger.getBoundingClientRect()
   const below=innerHeight-rect.bottom-16,above=rect.top-16
   const up=below<220&&above>below
   panel.style.maxHeight=Math.max(0,up?above:below)+'px'
-  const width=panel.offsetWidth
-  let left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width))
-  const book=trigger.closest('.study-browser')?.querySelector('.room-book.here')?.getBoundingClientRect()
-  if(book&&panel.classList.contains('study-room-picker')&&left<book.right+8&&left+width>book.left-8){
-   left=book.left>innerWidth-book.right?8:innerWidth-width-8
+  if(panel.classList.contains('study-room-picker')){
+   const start=trigger.closest('.study-bar')?.getBoundingClientRect().left??0
+   panel.style.setProperty('--room-span',Math.max(420,Math.floor(rect.right-start-12))+'px')
   }
-  panel.style.left=Math.max(8,left)+'px'
+  const width=panel.offsetWidth
+  // 菜单跟随入口。选书和切换房间都会让书的位置变化，不能拿书封当定位基准。
+  const left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width))
+  panel.style.left=left+'px'
   panel.style.top=Math.max(8,up?rect.top-panel.offsetHeight-8:rect.bottom+8)+'px'
+  fitShelf()
  }
  function release(){
   observing?.disconnect()
+  changes?.disconnect()
+  scene?.style.removeProperty('--room-overview')
+  shelf=scene=undefined
   window.removeEventListener('resize',position)
   panel=trigger=undefined
  }
@@ -318,6 +359,15 @@ export function useShelfPopup(){
   if(!trigger)return
   observing=new ResizeObserver(position)
   observing.observe(trigger);observing.observe(panel)
+  const toolbar=trigger.closest('.study-bar')
+  if(toolbar)observing.observe(toolbar)
+  if(panel.classList.contains('study-room-picker')){
+   shelf=trigger.closest<HTMLElement>('.shelf-browser,.cm-main')??undefined
+   if(shelf){
+    changes=new MutationObserver(fitShelf)
+    changes.observe(shelf,{childList:true,subtree:true,attributes:true,attributeFilter:['class']})
+   }
+  }
   window.addEventListener('resize',position)
   position()
   if(trigger.matches(':focus-visible')){

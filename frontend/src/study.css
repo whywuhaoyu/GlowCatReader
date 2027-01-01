@@ -113,7 +113,19 @@
  text-align:left;border:none;color:inherit;background:transparent;white-space:nowrap;border-radius:4px
 }
 .ink-window .study-small-menu button:enabled:hover,.ink-window .study-small-menu button[aria-pressed=true]{color:var(--ui-accent);background:var(--ui-hover)}
-.ink-window .study-small-menu button[aria-pressed=true]{justify-content:space-between}
+.ink-window .study-small-menu>button{justify-content:flex-start}
+.ink-window .study-small-menu>button>svg:last-child:not(:first-child){margin-inline-start:auto}
+.ink-window .study-small-menu>button[aria-pressed=true]{justify-content:space-between}
+.ink-window .study-small-menu.study-order:popover-open{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;width:min(22em,calc(100vw - 16px))
+}
+.ink-window .study-order>:is(small,hr),.ink-window .study-order>hr~button,
+.ink-window .study-order>button:not([aria-pressed]){grid-column:1/-1}
+.ink-window .study-order>button{min-width:0;padding:7px 12px}
+.ink-window .study-order>button[aria-pressed=true]{font-weight:600}
+.ink-window .study-order>button:not([aria-pressed]):has(svg){
+ justify-content:space-between;border-top:1px solid var(--ui-line);margin-top:4px;border-radius:0
+}
 .ink-window .study-small-menu>label>.app-select{width:10.5em;margin-left:auto}
 .study-small-menu>small{display:block;color:var(--ui-muted);font-size:var(--desk-small);padding:6px 12px}
 .study-small-menu>button>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -199,8 +211,26 @@
   padding-right:5px;border-top-right-radius:0;border-bottom-right-radius:0
 }
 .ink-window .study-browser .study-bar .study-import .study-import-toggle{
-  width:28px;min-width:28px;padding:0;border-top-left-radius:0;border-bottom-left-radius:0;
-  box-shadow:inset 1px 0 var(--ui-line)
+  width:28px;min-width:28px;padding:0;border-top-left-radius:0;border-bottom-left-radius:0
+}
+.ink-window .study-browser .study-bar .study-import:not(.batch-import) .study-import-toggle:enabled{
+  background-image:linear-gradient(var(--ui-line),var(--ui-line));background-repeat:no-repeat;
+  background-size:1px 46%;background-position:left center
+}
+.ink-window .study-browser .study-bar .study-import:not(.batch-import) .study-tool:enabled:first-child{
+  border-start-end-radius:0;border-end-end-radius:0
+}
+.ink-window .study-browser .study-bar .study-import:not(.batch-import) .study-import-toggle:enabled{
+  border-start-start-radius:0;border-end-start-radius:0
+}
+.ink-window .study-browser .study-bar .study-tool:has(+.study-small-menu:popover-open),
+.ink-window .study-browser .study-picker:has(.study-modes:popover-open) .study-toggle:first-child,
+.ink-window .study-browser .study-picker:has(.study-room-picker:popover-open) .study-toggle:nth-child(2){
+  color:var(--ui-accent);background:var(--chosen)
+}
+.ink-window .study-browser .study-picker:has(.study-modes:popover-open) .study-toggle:first-child svg:last-child,
+.ink-window .study-browser .study-picker:has(.study-room-picker:popover-open) .study-toggle:nth-child(2) svg:last-child{
+  transform:rotate(180deg)
 }
 .ink-window .study-browser .study-bar .study-import .study-import-toggle>svg{display:block;width:14px;height:14px}
 .ink-window .study-browser .study-bar .study-import:has(:popover-open) button.study-tool:enabled{

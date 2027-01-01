@@ -12,6 +12,7 @@
   width:var(--fw);height:var(--fh);transition:translate .2s ease-out;translate:var(--shift) 0;touch-action:none
 }
 .room-scene{grid-area:1/1;--texture:url('./grain-nut.jpg');user-select:none;touch-action:none}
+.room-scene{transform-origin:center bottom;scale:var(--room-overview,none)}
 .room-scene.space2,.room-scene.space0{--texture:url('./grain-oak.jpg')}
 .room-scene.space4{--texture:url('./grain-elm.jpg')}
 .room-scene.space5{--texture:url('./grain-stone.jpg')}

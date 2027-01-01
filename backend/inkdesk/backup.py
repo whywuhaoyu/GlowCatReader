@@ -460,6 +460,13 @@ class Backups:
                     from .comic_network import restore_network
                     with closing(sqlite3.connect(self.store.database.as_uri() + '?mode=ro', uri=True)) as previous_db:
                         unconfirmed = restore_local(db, previous_db)
+                        # 库内配置可以恢复，本机密钥不会随库切换。只沿用此前已确认的同一地址。
+                        restored = self.store.meta(db, 'reading_assistant_config') or {}
+                        previous = self.store.meta(previous_db, 'reading_assistant_config') or {}
+                        if restored and (previous.get('key_pending') or
+                                         restored.get('base_url') != previous.get('base_url')):
+                            restored['key_pending'] = True
+                            self.store.set_meta(db, 'reading_assistant_config', restored)
                     restore_network(db)
                     online_schema.restore(db)
                     db.commit()

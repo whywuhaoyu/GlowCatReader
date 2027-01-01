@@ -921,6 +921,7 @@ async function load(choice?:'saved'|'pending'){
   const attempt=++openSequence
   const active=()=>!disposed&&attempt===openSequence
   loading.value=true;positionReady=false;error.value='';roundAlert.value='';initialPdfPlace=undefined;pdfReadable.value=false
+  roundSaveError.value=''
   const decision=conflict.value
   conflict.value=null;book.value=null;content.value=null
   failedNavigation.value=null;viewAnchor=null;currentImage.value=undefined;hasImagePosition=false;pendingImageScroll=undefined
@@ -1026,6 +1027,7 @@ async function loadChapter(index:number,offset=0,fraction?:number,savePrevious=f
     if(disposed||request!==sequence)return false
     if(failedNavigation.value?.message===error.value)error.value=''
     roundAlert.value=''
+    if(notice.value===rereadNotice)notice.value=''
     failedNavigation.value=null
     selection.value=null
     highlights?.delete('book-location')
@@ -1521,6 +1523,7 @@ async function flush(checkClosing=true){
       const saved=await sendPosition(current.payload)
       if(pendingWrite===current)pendingWrite=null
       savedRevision=current.revision
+      roundSaveError.value=''
       if(book.value){
         const p=current.payload
         const historical=online&&book.value.chapters[p.chapter]?.missing
@@ -1572,10 +1575,11 @@ async function goTo(index:number,offset=0,fraction?:number,place:ChapterLanding=
   saveTimer=setTimeout(()=>{void flush(false).catch(e=>{error.value=fail(e)})},900)
   return true
 }
-type Lookup=ViewAnchor&{lookup?:boolean;chapter:number;chapter_id?:string;scroll:number;anchor?:Passage;pdf?:ReaderPosition}
+type Lookup=ViewAnchor&{lookup?:boolean;beforeReread?:boolean;chapter:number;chapter_id?:string;scroll:number;anchor?:Passage;pdf?:ReaderPosition}
 type Journey={id:string;action:'reread'|'review'|'place';stamp:string;location:Partial<BookPosition>&{chapter_id?:string;completed?:boolean}}
 // 重读失败有自己的生命周期，重试不能顺带清掉进度、字体或笔记的错误。
-const roundAlert=ref('')
+const roundAlert=ref(''),roundSaveError=ref('')
+const rereadNotice='已从头重读，原位置保存在阅读记录中。'
 const timeline=ref<Journey[]>([]),journeyError=ref(''),sessionTab=ref<'places'|'time'>('places')
 const temporaryPlace=ref<Lookup>()
 const journeyPath='/books/'+encodeURIComponent(props.bookId)+'/journey'
@@ -1602,11 +1606,21 @@ async function jumpPlace(place:Lookup){
  if(!positionReady||chapterLoading.value||moving.value||starting.value)return
  await revisit(true,place)
 }
+async function retryRoundSave(){
+ if(!roundSaveError.value||saving.value||starting.value||conflict.value)return
+ try{
+   await flush(false)
+   if(disposed||conflict.value||pendingWrite||roundSaveError.value)return
+   notice.value='阅读进度已保存'
+   if(!panelOpen.value)scroll.value?.focus({preventScroll:true})
+ }catch(e){roundSaveError.value=fail(e)}
+}
 let uncertainRound:{key:string;id:string}|undefined
 async function beginRound(action:'reread'|'review',opening?:BookPosition){
  if(starting.value||quiet||reviewing.value||!book.value||chapterLoading.value||conflict.value||unconfirmed.value||
    !opening&&(!positionReady||currentChapter.value?.missing||!canReadChapter.value))return
  starting.value=true
+ if(notice.value===rereadNotice)notice.value=''
  roundAlert.value=''
  journeyError.value=''
  try{
@@ -1684,11 +1698,16 @@ async function beginRound(action:'reread'|'review',opening?:BookPosition){
    book.value.status='reading'
    finishDismissed.value=false
    sessionSeconds.value=0
-   rememberPlace(origin)
-   dismissPanel('left')
-   notice.value='已从头重读，原位置保存在阅读记录中。'
+   rememberPlace({...origin,beforeReread:true})
    positionRevision++
-   await flush(false)
+   // 先等新位置写入。提前收起侧栏会把焦点移入仍被锁定的正文，成功提示也会早于可操作的时刻。
+   try{
+     await flush(false)
+     notice.value=rereadNotice
+   }catch(e){
+     // 重读已经登记。留在开篇，用原请求重试进度。书桌入口也无需重新开书和恢复一次。
+     roundSaveError.value=fail(e)
+   }finally{dismissPanel('left')}
   }
   void loadJourney()
   return true
@@ -1729,7 +1748,8 @@ function placeTitle(text:string,dest?:Lookup){
   const label=dest.pdf?'第 '+dest.pdf.page+' 页':index!==undefined&&book.value?.chapters[index]?.title
   return label?text+' · '+label:text
 }
-const backTitle=computed(()=>placeTitle('返回上一处（Alt + ←）',previousPlaces.value.at(-1)))
+const backText=computed(()=>previousPlaces.value.at(-1)?.beforeReread?'回到重读前':searchOrigin.value?'上一处':'回到查阅前')
+const backTitle=computed(()=>placeTitle(backText.value+'（Alt + ←）',previousPlaces.value.at(-1)))
 async function returnToPlace(dest:Lookup){
   const index=placeIndex(dest)
   if(index===undefined){notice.value='跳转记录对应的章节已失效。';return false}
@@ -1783,6 +1803,7 @@ async function revisit(back=true,explicit?:Lookup){
     if(dest.pdf){
       if(!await pdf.value?.goTo(dest.pdf.page,undefined,dest.pdf))return
     }else if(!await returnToPlace(dest))return
+    if(dest.pdf&&notice.value===rereadNotice)notice.value=''
     if(insideLookup&&!dest.lookup){
       reviewing.value=false
       insideLookup=false
@@ -2534,7 +2555,7 @@ defineExpose({flush,jump,guardNoteExit})
 </script>
 
 <template>
-<section class="book-reader" :aria-busy="starting" :inert="starting" :class="[{'folio-notes':notesRight,'notes-quiet':notesRight&&!moreNotes,'book-immersive':immersive,'compact-reading-tools':reviewing&&!quiet||offerFinish||reserveFinish,'reader-preview':panelLayout.preview&&right==='settings','reader-assistant-preview':panelLayout.preview&&right==='assistant','reader-note-preview':panelLayout.preview&&notesRight,'reader-night':immersive&&palette.dark,'reader-day':immersive&&!palette.dark,'reader-pdf':isPdf,'tools-open':toolsOpen,'panel-open':panelOpen,'drawer-open':drawerOpen,'reader-flat-paper':!settings.paperShadow,'reader-dimmed':settings.brightness<100},'reader-theme-'+settings.theme]" :style="{...(isPdf?{}:{...themeStyle,...panelStyle}),'--reader-width':settings.width+'px','--top-tools-height':topToolsHeight+'px','--bottom-tools-height':bottomToolsHeight+'px'}" @mouseup="selectionChanged" @pointermove="trackToolEdge" @pointerleave="pointerAtTools=false" @keydown.capture="revealKeyboardTools">
+<section class="book-reader" :aria-busy="starting" :inert="starting" :class="[{'folio-notes':notesRight,'notes-quiet':notesRight&&!moreNotes,'book-immersive':immersive,'compact-reading-tools':reviewing&&!quiet||offerFinish||reserveFinish,'reader-preview':panelLayout.preview&&right==='settings','reader-assistant-preview':panelLayout.preview&&right==='assistant','reader-note-preview':panelLayout.preview&&notesRight,'reader-night':immersive&&palette.dark,'reader-day':immersive&&!palette.dark,'reader-pdf':isPdf,'tools-open':toolsOpen,'panel-open':panelOpen,'drawer-open':drawerOpen,'reader-flat-paper':!settings.paperShadow,'reader-dimmed':settings.brightness<100},'reader-theme-'+settings.theme]" :style="{...(isPdf?{}:{...themeStyle,...panelStyle}),'--reader-width':settings.width+'px','--top-tools-height':topToolsHeight+'px','--bottom-tools-height':bottomToolsHeight+'px'}" @mouseup="selectionChanged" @pointerenter="trackToolEdge" @pointermove="trackToolEdge" @pointerleave="pointerAtTools=false" @keydown.capture="revealKeyboardTools">
   <header ref="topTools" :inert="!toolsOpen" :aria-hidden="!toolsOpen||undefined" class="book-reader-toolbar" data-tauri-drag-region>
     <div class="book-reader-identity">
       <button class="book-tool" :data-tooltip="isPdf?(backLabel||'返回书架'):undefined" :title="isPdf?undefined:backLabel||'返回书架'" :aria-label="backLabel||'返回书架'" @click="goBack"><ArrowLeft/><span>{{backLabel||'返回书架'}}</span></button>
@@ -2555,7 +2576,7 @@ defineExpose({flush,jump,guardNoteExit})
       <template v-else><span class="book-toolbar-separator"></span><strong v-reader-title="book?.title">{{book?.title||(conflict?'核对阅读位置':'阅读书籍')}}</strong><span class="books-muted">{{book?.author}}</span></template>
     </div>
     <nav v-if="book&&!loading&&(previousPlaces.length||nextPlaces.length)" class="book-reader-tools book-travel" aria-label="查阅历史">
-      <button v-if="previousPlaces.length" class="book-tool" :title="backTitle" aria-label="返回原阅读位置" :disabled="moving||chapterLoading" @click="revisit()"><CornerUpLeft/><span>{{searchOrigin?'上一处':'回到查阅前'}}</span></button>
+      <button v-if="previousPlaces.length" class="book-tool" :title="backTitle" :aria-label="backText" :disabled="moving||chapterLoading" @click="revisit()"><CornerUpLeft/><span>{{backText}}</span></button>
       <button v-if="nextPlaces.length" class="book-tool" title="前进（Alt + →）" aria-label="前进" :disabled="moving" @click="revisit(false)"><ChevronRight/></button>
     </nav>
     <div v-if="isPdf" ref="pdfToolTarget" class="book-pdf-dock"/>
@@ -2583,7 +2604,7 @@ defineExpose({flush,jump,guardNoteExit})
   </header>
   <ReaderMarginTools v-if="immersive&&!toolsOpen&&book" :online="online" :reviewing="reviewing" :back-label="backLabel||'返回书架'" :title="book.title" :marked="!!currentBookmark"
     :guide-mode="guideMode" @guide="toggleGuide"
-    :can-return="!!previousPlaces.length" :search-return="!!searchOrigin" :return-title="searchOrigin?searchBackTitle:backTitle" :busy="moving||chapterLoading"
+    :can-return="!!previousPlaces.length" :return-label="searchOrigin?'回到查找前':backText" :return-title="searchOrigin?searchBackTitle:backTitle" :busy="moving||chapterLoading"
     @back="goBack" @return="searchOrigin?returnFromSearch():revisit()" @browse="setLeft" @settings="setRight('settings')" @tools="showReadingTools"/>
   <dialog ref="finishDialog" class="book-finish-dialog" aria-label="确认读完" @cancel.prevent="dismissFinish" @keydown.stop>
     <h2>读完这本书了吗？</h2>
@@ -2597,12 +2618,18 @@ defineExpose({flush,jump,guardNoteExit})
     <button @click="reviewConflict">核对阅读位置</button>
   </div>
   <div v-if="(error||roundAlert)&&(content||loading||!book||isPdf||chapterLoading)" class="books-alert" role="alert"><span>{{error||roundAlert}}</span><button v-if="content&&failedNavigation?.message===error" :disabled="chapterLoading" @click="goTo(failedNavigation.index,failedNavigation.offset,failedNavigation.fraction,failedNavigation.place)">重试切章</button><button class="book-feedback-close" aria-label="关闭错误提示" title="关闭提示" @click="error?error='':roundAlert=''"><X/></button></div>
+  <div v-else-if="roundSaveError&&!conflict" class="books-alert" role="alert">
+    <span>重读前的位置已保留。新进度未能确认。{{roundSaveError}}</span>
+    <button :disabled="saving||starting" @click="retryRoundSave">{{saving?'正在保存…':'重试保存进度'}}</button>
+    <button class="book-feedback-close" aria-label="关闭错误提示" title="关闭提示" @click="roundSaveError=''"><X/></button>
+  </div>
   <div v-if="reselecting" class="book-reader-notice" role="status">心得已保留，重新选取原文后点击“用这段原文”。<button @click="returnToDraft">返回原心得</button></div>
   <div v-if="undoMark" class="book-reader-notice" role="status"><span>已移除书签</span><button :disabled="bookmarkBusy" @click="restoreBookmark">撤销</button><button class="book-feedback-close" aria-label="关闭撤销提示" :disabled="bookmarkBusy" @click="undoMark=undefined"><X/></button></div>
   <div v-if="unconfirmed" class="book-reader-notice book-status-float" role="status">
     <span>原文有变化，无法确认上次位置。原进度已保留。</span>
     <button @click="adoptPosition">从这里继续</button>
   </div>
+  <div v-else-if="starting&&!loading" class="book-reader-notice book-status-float" role="status">正在核对阅读位置…</div>
   <div v-else-if="notice&&(!briefNotice||!toolsOpen)" :class="{'book-brief-status':briefNotice}" class="book-reader-notice book-status-float" role="status"><span>{{notice}}</span><button v-if="!briefNotice" class="book-feedback-close" aria-label="关闭提示" title="关闭提示" @click="notice=''"><X/></button></div>
   <div v-if="loading" class="books-empty book-reader-loading" role="status">正在打开书籍…</div>
   <div v-else-if="conflict&&!book" class="books-empty reading-choice" role="region" aria-label="核对阅读位置">
@@ -2763,8 +2790,8 @@ defineExpose({flush,jump,guardNoteExit})
         </div>
         <div v-else-if="!searchBusy" class="book-side-empty">{{search.trim()?'按回车搜索。':'输入关键词查找正文。'}}</div>
       </template>
-      <button v-if="!isPdf&&previousPlaces.length&&left!=='search'" class="book-nav-return" aria-label="回到查阅前的正文"
-        :title="backTitle" :disabled="moving||chapterLoading" @click="revisit()"><CornerUpLeft/>回到查阅前的正文</button>
+      <button v-if="!isPdf&&previousPlaces.length&&left!=='search'" class="book-nav-return"
+        :title="backTitle" :disabled="moving||chapterLoading" @click="revisit()"><CornerUpLeft/>{{backText}}的正文</button>
     </aside>
     <div v-if="isPdf" class="book-pdf-host">
       <PdfReader ref="pdf" :view-target="pdfViewTarget" :tool-target="pdfToolTarget" :selected="selection" :fullscreen="fullscreen" @toggle-fullscreen="toggleFullscreen" :initial-annotation="initialAnnotation" @lookup="rememberPdf" :book-directory-open="showLeft&&left==='toc'" @toggle-book-directory="setLeft('toc')" :url="'/api/books/'+encodeURIComponent(book.id)+'/file'" :title="book.title" :initial-state="pdfState" @readable="setPdfReadable" @end-visible="endVisible=$event" @state="pdfPosition" @selection="pdfSelection" @reveal-quote="left==='notes'&&dismissPanel('left')" @anchor="rememberQuote"/>

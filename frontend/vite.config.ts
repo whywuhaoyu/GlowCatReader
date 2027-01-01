@@ -23,9 +23,18 @@ function releaseData(){
     const note=read('docs/releases/'+file)
     if(!note.split(/\r?\n/)[0].endsWith('v'+id)&&!note.startsWith('# 闲卷 InkDesk v'+id+' ·'))throw Error('发布说明版本冲突 '+file)
     const date=title.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0]||''
-    const lines=body.filter(s=>s.startsWith('- ')).map(s=>s.slice(2).replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*\x60]/g,''))
-    if(!lines.length)throw Error('缺少变更内容 '+file)
-    return [{version:id,date,lines}]
+    // 直接沿用更新日志的主题与顺序。早期版本只有列表，或先有列表再有主题。
+    const sections:{title:string;lines:string[]}[]=[]
+    let heading='本版更新'
+    for(const line of body){
+      if(line.startsWith('### ')){heading=line.slice(4).trim();continue}
+      if(!line.startsWith('- '))continue
+      const text=line.slice(2).replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*\x60]/g,'')
+      if(sections.at(-1)?.title!==heading)sections.push({title:heading,lines:[]})
+      sections.at(-1)!.lines.push(text)
+    }
+    if(!sections.length)throw Error('缺少变更内容 '+file)
+    return [{version:id,date,sections}]
   }).sort((a,b)=>b.version.localeCompare(a.version,'en',{numeric:true}))
   if(docs.size||!rows.some(row=>row.version===version))throw Error('请核对 CHANGELOG.md 和 docs/releases 的版本覆盖')
   return {version,rows}

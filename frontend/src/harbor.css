@@ -32,13 +32,14 @@
 .ui .field-search .compact{padding:0;border:0;background:none}
 .ui input[role=switch][type=checkbox]{
   cursor:pointer;appearance:none;width:37px;height:22px;padding:2px;border-radius:20px;
-  background:color-mix(in srgb,var(--ui-muted) 50%,var(--ui-control));border:0;display:inline-flex;align-items:center
+  background:color-mix(in srgb,var(--ui-muted) 88%,var(--ui-page));border:0;display:inline-flex;align-items:center;flex:none;margin:0
 }
-.ui input[role=switch][type=checkbox]::after{content:'';width:18px;height:18px;background:#fff;border-radius:50%;transition:transform var(--folio-move)}
+.ui input[role=switch][type=checkbox]::after{content:'';width:18px;height:18px;background:var(--ui-page);border-radius:50%;transition:transform var(--folio-move)}
 .ui input[role=switch][type=checkbox]:checked{background:var(--ui-accent)}
 .ui input[role=switch][type=checkbox]:checked::after{transform:translateX(15px);background:var(--ui-on-accent)}
 .ui input[role=switch][type=checkbox]:focus-visible{outline:2px solid var(--ui-focus);outline-offset:3px}
-.ui input[role=switch][type=checkbox]:disabled{opacity:.45;cursor:default}
+.ui input[role=switch][type=checkbox]:enabled:hover{box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-accent) 16%,transparent)}
+.ui input[role=switch][type=checkbox]:disabled{opacity:.8;cursor:not-allowed;outline:1px dashed var(--ui-muted);outline-offset:2px}
 .ui .harbor-error{color:var(--danger);overflow-wrap:anywhere}
 .ui .harbor-muted{color:var(--ui-muted);font-size:calc(13px * var(--font-scale))}
 .ui .harbor-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}

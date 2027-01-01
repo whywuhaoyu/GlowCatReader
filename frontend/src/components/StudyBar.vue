@@ -62,8 +62,8 @@ defineExpose({focus,finishBrowse,moreTrigger,importButton,folderButton,organizeB
       <span class="pick-keys">方向键换书，空格勾选</span>
       <span class="pick-names">{{selection?'已选 · '+selection:'点按封面选择，按住 Shift 连选'}}</span>
     </span>
-    <button v-if="flatTools" class="study-tool" title="排序" aria-label="排序" :popovertarget="uid+'-sort'"><ArrowUpDown/><span>排序</span></button>
-    <div popover="auto" class="study-small-menu" @toggle="shown" ref="sort" :id="uid+'-sort'" @click="($event.target as Element).closest('button')&&sort?.hidePopover()"><slot name="sort"/></div>
+    <button v-if="flatTools" class="study-tool" aria-label="排序" :popovertarget="uid+'-sort'"><ArrowUpDown/><span>排序</span></button>
+    <div popover="auto" class="study-small-menu study-order" @toggle="shown" ref="sort" :id="uid+'-sort'" @click="($event.target as Element).closest('button')&&sort?.hidePopover()"><slot name="sort"/></div>
     <ShelfViewPicker v-if="flatTools" :ordinary="organizing" @settings="emit('settings')" v-model:view="view" v-model:density="density" :columns="columns" :comic="comic"/>
     <div class="study-import" :class="{'batch-import':organizing}">
       <button ref="importButton" class="study-tool" :aria-label="comic?'导入漫画':'导入书籍'"
@@ -80,7 +80,7 @@ defineExpose({focus,finishBrowse,moreTrigger,importButton,folderButton,organizeB
     </div>
     <button ref="organizeButton" class="study-tool" :class="{'room-pick-done':organizing}" :aria-pressed="!!organizing"
       :aria-label="organizing?'完成整理':comic?'整理漫画':'整理书架'"
-      :title="busy?'正在处理书架操作':organizing?'完成整理':!canImport?'书目尚未就绪，暂不能整理':!canOrganize?'当前没有可整理的作品':'整理'"
+      :title="busy?'正在处理书架操作':organizing?'完成整理':!canImport?'书目尚未就绪，暂不能整理':!canOrganize?'当前没有可整理的作品':undefined"
       :aria-busy="busy" :disabled="busy||!organizing&&!canOrganize" @click="emit('organize')">
       <Check v-if="organizing"/><SlidersHorizontal v-else/><span>{{organizing?'完成整理':'整理'}}</span>
     </button>

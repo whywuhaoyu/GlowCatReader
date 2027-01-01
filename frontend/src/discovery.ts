@@ -7,7 +7,7 @@ import {defaults,readTaste,type Taste} from './interests'
 import {saveLibraryPreference} from './preferences_sync'
 import {friendlyError,type NovelResult} from './online'
 import {defaultScope,entryMap,recordUse,resolveScope,visibleEntries,type DiscoverEntry,type Entry,type Scope} from './source_center'
-import {canShow,quietReading,privacy,privateSearch,workRating,workPolicy,permitted,type VisibleWork,type Family,type Purpose} from './privacy'
+import {canShow,quietReading,privacy,updatePrivacy,privateSearch,workRating,workPolicy,permitted,type VisibleWork,type Family,type Purpose} from './privacy'
 
 export const modes={folio:'封面与详情',large:'大封面',grid:'标准宫格',dense:'紧凑宫格',list:'标准列表',compact:'紧凑列表',covers:'纯封面'}
 export type Mode=keyof typeof modes
@@ -61,8 +61,21 @@ export function saveDisplay(patch:Partial<Display>){
 }
 export function clearHistory(restrictedOnly=false){
   const next=restrictedOnly?history.value.filter(item=>!item.restricted):[]
-  history.value=next
   saveLibraryPreference(historyKey,next)
+  history.value=next
+}
+export async function disableHistory(restrictedOnly:boolean){
+  const before=history.value,settings=privacy.value
+  // 两项偏好同批写入。若本机无法保存开关，恢复原记录。书库同步失败则保留两项待重试。
+  clearHistory(restrictedOnly)
+  try{await updatePrivacy(restrictedOnly?{history:false}:{saveHistory:false})}
+  catch(e){
+    if(privacy.value===settings){
+      saveLibraryPreference(historyKey,before)
+      history.value=before
+    }
+    throw e
+  }
 }
 function pruneHistory(keep:(entry:History)=>boolean){
   const next=history.value.filter(keep)
