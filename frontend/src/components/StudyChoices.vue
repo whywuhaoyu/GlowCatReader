@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,shallowRef} from 'vue'
+import {computed,nextTick,ref,shallowRef} from 'vue'
 import {cycleDialogFocus} from '../shelf_layout'
 import {Check,ChevronDown,Library,RotateCcw,Settings2,Undo2} from 'lucide-vue-next'
 import StudyMiniature from './StudyMiniature.vue'
@@ -17,6 +17,7 @@ const props=defineProps<{family:Family;settings?:boolean}>()
 const emit=defineEmits<{choose:[];settings:[]}>()
 const draft=shallowRef<StudySettings>(),recent=shallowRef<{before:StudySettings;after:StudySettings}>()
 const status=ref(''),confirm=ref<HTMLDialogElement>()
+const roomGroup=ref<HTMLElement>(),receipt=ref<HTMLElement>()
 let proceed:(()=>void)|undefined
 const state=computed(()=>draft.value??study.value)
 const current=computed(()=>studyFor(props.family,state.value))
@@ -55,11 +56,16 @@ function discard(){
  next?.()
 }
 defineExpose({requestExit})
+// 提交和取消都会禁用操作按钮。把键盘留在结果旁，避免滚动到页首。
+function finishTrial(message:string){
+ draft.value=undefined
+ status.value=message
+ void nextTick(()=>receipt.value?.focus({preventScroll:true}))
+}
 function save(){
  if(!dirty.value||!draft.value)return
  if(!commitStudy(draft.value)){status.value='保存失败，试调已保留，请重试。';return}
- draft.value=undefined
- status.value='已应用'
+ finishTrial('已应用')
  emit('choose')
 }
 function nameChanged(event:Event){
@@ -89,6 +95,8 @@ function undo(){
  if(!commitStudy(next)){status.value='撤销失败，请重试。';return}
  recent.value=undefined
  status.value='已撤销'
+ // 撤销按钮此时会禁用，方向键和 Esc 应继续作用于书房面板。
+ void nextTick(()=>roomGroup.value?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus())
 }
 function setShared(){
  status.value=''
@@ -118,7 +126,7 @@ function browseRooms(event:KeyboardEvent){
    <small v-if="settings">{{rooms[current.room]}} · {{display}}</small>
    <small v-else>{{display}} · {{state.extend?themeNames[palette]:'软件配色'}}</small>
   </div>
-  <div class="study-rooms" role="group" aria-label="切换书房" @keydown="browseRooms">
+  <div ref="roomGroup" class="study-rooms" role="group" aria-label="切换书房" @keydown="browseRooms">
    <button v-for="(name,i) in rooms" :key="i" class="scene-card" :data-study="i===current.room?'room':undefined" :data-room-id="i"
      :aria-label="name" :aria-pressed="current.room===i" :title="roomIdeas[i]+' · '+themeNames[i]" @click="match(i)">
     <StudyMiniature :room="i"/>
@@ -192,8 +200,8 @@ function browseRooms(event:KeyboardEvent){
     </div>
    </div>
    <div class="study-line commit">
-    <small role="status">{{status||(dirty?'正在试调，尚未应用':'当前搭配')}}<span v-if="dirty">{{state.shared?' · 共用外观':family==='comic'?' · 漫画书房':' · 小说书房'}}</span></small>
-    <button :disabled="!dirty" @click="draft=undefined;status=''">取消试调</button>
+    <small ref="receipt" tabindex="-1" role="status">{{status||(dirty?'正在试调，尚未应用':'当前搭配')}}<span v-if="dirty">{{state.shared?' · 共用外观':family==='comic'?' · 漫画书房':' · 小说书房'}}</span></small>
+    <button :disabled="!dirty" @click="finishTrial('已取消试调')">取消试调</button>
     <button class="primary" :disabled="!dirty||!!studyIssue" @click="save">应用搭配</button>
    </div>
    <dialog ref="confirm" aria-label="放弃书房试调" @cancel.stop="proceed=undefined" @keydown.tab="cycleDialogFocus">
